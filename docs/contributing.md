@@ -308,7 +308,7 @@ is cross-compiled on Linux; download it on Windows, verify its checksum, and run
 `nose capabilities` before merging release changes. These artifacts allow release
 verification before a publishing tag is pushed; the existing publication quality
 gate remains required. See the [0.21 candidate qualification](release-evidence-0.21.0.md)
-for the current preparation status.
+as a historical qualification example.
 
 The Apple Silicon artifact uses the explicit `macos-15` runner in
 `dist-workspace.toml`; cargo-dist 0.32 defaults to the retired macOS 14 image.

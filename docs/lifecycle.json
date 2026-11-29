@@ -17,7 +17,7 @@
       "kind": "guide",
       "status": "active",
       "owner": "product and CLI maintainers",
-      "last_verified": "2026-07-30",
+      "last_verified": "2026-11-29",
       "review_after_days": 120,
       "pages": [
         "agent-recipe.md",
@@ -41,7 +41,7 @@
       "kind": "guide",
       "status": "active",
       "owner": "repository maintainers",
-      "last_verified": "2026-07-30",
+      "last_verified": "2026-11-29",
       "review_after_days": 120,
       "pages": [
         "agent-instructions.md",
