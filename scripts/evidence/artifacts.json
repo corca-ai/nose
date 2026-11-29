@@ -199,7 +199,7 @@
       "consumers": ["documentation lifecycle and freshness gate"],
       "retention_policy": "Keep the current catalog synchronized with every Markdown page; retain supersession metadata while any historical record points to it.",
       "artifact_count": 1,
-      "inventory_sha256": "e0843146ea03dd6d9a49b042110d9f38343faf5a961288c162c4016edb794f74"
+      "inventory_sha256": "1a909dcff19048ff562e7ad267899911eb87406b1f1f04396e8260c20afd89d5"
     },
     {
       "id": "documentation-examples",

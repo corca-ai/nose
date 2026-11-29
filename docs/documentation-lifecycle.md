@@ -2,8 +2,8 @@
 
 The nose wiki separates current operating guidance from durable historical
 evidence. The checked [lifecycle catalog](lifecycle.json) classifies every
-top-level Markdown page without relying on front matter that older supported
-versions of `awiki` do not understand.
+Markdown page recursively under `docs/` without relying on front matter that
+older supported versions of `awiki` do not understand.
 
 ## Page kinds
 
@@ -71,3 +71,24 @@ when its stable anchors can be preserved or a checked migration is added.
 
 Do not refresh `last_verified` mechanically. It means the collection's current
 claims were actually checked by its named owner.
+
+## Guide review — 2026-11-29
+
+The `user-and-integration-guides` and `maintainer-guides` collections were
+reviewed against the current CLI/configuration sources, gate registry,
+workflow definitions, checked baselines and evidence validators. The review
+covers all 27 pages named by those two collections; the review windows and
+historical evidence remain unchanged.
+
+Live checks cover example queries and family navigation, capabilities and
+query schemas, config inspection, cache/capture reuse, baseline gates,
+structured ignores, Markdown, watch snapshots and semantic-pack examples.
+Maintainer checks cover gate/workflow bindings, auxiliary-tool policy,
+refactoring ratchets, artifact lifecycle and Type-4 pattern artifacts, plus
+wiki inventory and connectivity. Dated performance and release measurements
+retain their original evidence context; they are not new qualification claims.
+
+Corrections update the ordinary query schema to v10, the self-duplication count
+to 18, the getting-started source-comparison example, and references that still
+presented the completed 0.21 release as an upcoming candidate. Baseline creation
+now omits query filters, as required by complete-population acceptance.
