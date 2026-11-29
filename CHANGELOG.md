@@ -6,6 +6,7 @@ break.
 
 ## [Unreleased]
 
+- Cross-compile an x86_64 Windows GNU release archive on Linux.
 - Reuse complete `--save-analysis` results with `--cache-dir` when all source
   contents, membership, analysis settings and the engine binary are unchanged.
   Large captures can skip repeated feature loading and global comparison.
