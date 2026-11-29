@@ -25,8 +25,9 @@ Silicon + Intel) and Linux (x86_64 + arm64) are attached to every
 [release](https://github.com/corca-ai/nose/releases). To build from source
 instead, see [usage → Install](usage.md#install).
 
-For the next release candidate, the [0.21 upgrade notes](release-evidence-0.21.0.md#upgrade-from-0200)
-explain JSON schema, cache rebuild and saved-analysis/semantic-pack compatibility.
+The historical [0.21 upgrade notes](release-evidence-0.21.0.md#upgrade-from-0200)
+record that release's JSON schema, cache rebuild and saved-analysis/semantic-pack compatibility.
+For the installed version, inspect `nose capabilities` and the [changelog](../CHANGELOG.md).
 
 ## Your first run: `nose query`
 
@@ -35,7 +36,9 @@ and it prints a summary of what it found, plus runnable next commands for filter
 grouping, and opening one family. It recurses, respects `.gitignore` files inside the
 analyzed tree, and nothing is written to disk.
 
-```
+Selected output (the dashboard also reports analysis settings and scope navigation):
+
+```text
 $ nose query examples
 nose finds duplication in code and docs.
 nose finds; you judge. Filter, group, sort, or open families to explore.
@@ -57,9 +60,9 @@ verified families (exact behavior or shared computation):
 
 next commands — replace <path> with your path; terms combine with AND:
   filter  nose query <path> witness=exact        keep only the exact-behavior families
-          nose query <path> members>3 path~api   compare with > < , ~ (contains), != (negate)
+          nose query <path> 'members>3' path~api   compare with > < , ~ (contains), != (negate)
   group   nose query <path> group=dir            totals by directory (or: witness, lang, scope, same_symbol)
-  open    nose query <path> id=<id> full         one family: every copy + the extraction skeleton
+  open    nose query <path> id=<id> full         one family: every copy + the bounded source comparison
   sort    nose query <path> sort=value           by duplicated volume (or: extractability [default], members)
   more    nose query <path> all                  include families held back below the default surface
 ```
@@ -106,15 +109,16 @@ tests is still a smell. Slice with `scope=prod` or `scope=test`.
 
 ## Open one family
 
-Add `id=<id>` (any unambiguous prefix) to open a family — its copies, the all-copies extraction
-skeleton, and a diff. Add `full` to render the skeleton inline:
+Add `id=<id>` (any unambiguous prefix) to open a family and its reported copies.
+Add `full` to inspect bounded source comparisons and any available structural
+correspondence. Here is an excerpt from the cross-language example:
 
 ```
 $ nose query examples id=a47c37baa1 full
 nose finds duplication in code and docs.
 nose finds; you judge. Filter, group, sort, or open families to explore.
 a47c37baa1 — exact · prod · 6 copies · cross-language · ~30 repeated
-  → local duplication — extract a helper (cross-language)
+  → Compare the detector relation across languages; direct helper reuse is not established by language tags.
   why this hint:
     - an implementation body was found
   copies:
@@ -124,17 +128,16 @@ a47c37baa1 — exact · prod · 6 copies · cross-language · ~30 repeated
     examples/sum.ts:1-7  sumFor
     examples/sum.ts:9-15  sumOf
     examples/sum.py:10-14  sum_for
-     proposal  extract a shared helper · 0 shared lines · 1 parameter(s) vary (across all 6 copies)
-       │ ⟨param 1: block⟩
-     diff  examples/sum.go:3-9  vs  examples/sum.go:11-17
+     source comparison — 6 / 6 members available · complete · at most 120 lines/member
+     diff examples/sum.go:3 vs examples/sum.go:11 · pair only · truncated=false
        …
 ```
 
-The `→` line is a **hint** grounded in facts (a shared symbol name, how many directories it
-spans), never a guess about what the code means. Every site is listed with its exact
-`file:line-range` — you can't act on a clone you can't see. Each varying spot in the skeleton is
-a `⟨param N: class⟩` placeholder (the coarse value-class — `literal`/`name`/`call`/`expr`/`block`
-— a hint for the helper's signature).
+The `→` line is a **hint** grounded in the reported evidence. It does not
+establish that a shared helper is callable across these languages. Every site
+has a `file:line-range`; inspect source availability and truncation before acting.
+When structural correspondence is available, skeleton holes describe varying
+source regions. They do not prove a helper signature or an edit plan.
 
 ## Slice, facet, and follow links
 
@@ -146,7 +149,7 @@ Every run also prints a cheatsheet of the query grammar. The moves:
 | Narrow to one scope (test and prod rank equally otherwise) | `nose query src scope=prod` (or `scope=test`) |
 | Families in one area | `nose query src path~loaders` |
 | The duplication **hotspot** map (by directory) | `nose query src group=dir` |
-| Open one family with its skeleton | `nose query src id=<id> full` |
+| Open one family with bounded source comparisons | `nose query src id=<id> full` |
 | A ranked report to paste into a PR/issue | `nose query src --format markdown` |
 | The versioned machine contract | `nose query src --format json` |
 | A live local integration stream | `nose query src --watch --format jsonl` |
@@ -212,9 +215,12 @@ gate so its surface stays stable across upgrades:
 
 ```sh
 nose query src --mode syntax --min-size 80 'dup>80' --fail-on any  # jscpd-style gate
-nose query src --mode syntax --min-size 80 'dup>80' --baseline .nose-baseline.json --write-baseline
+nose query src --mode syntax --min-size 80 --baseline .nose-baseline.json --write-baseline
 nose query src --mode syntax --min-size 80 'dup>80' --baseline .nose-baseline.json --fail-on new
 ```
+
+`--write-baseline` records the complete analyzed population and accepts no query
+terms. Apply size filters such as `'dup>80'` only to subsequent inspection or gates.
 
 The full gate, baselines, SARIF, and fast re-runs are in [continuous-integration](continuous-integration.md).
 

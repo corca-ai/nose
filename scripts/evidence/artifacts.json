@@ -188,7 +188,7 @@
       "consumers": ["Type-4 frontier, query-regression, and adversarial gates"],
       "retention_policy": "Preserve current gold/frontier inputs and any sealed or closeout evidence.",
       "artifact_count": 29,
-      "inventory_sha256": "fe54042b051016a183c5f5f24426e5157948f4b0e0ec71f1feff60d8f2a77549"
+      "inventory_sha256": "9284d87b25b37a8e92341525fa645edde0f702ecac23c2aafe061e0132ea254d"
     },
     {
       "id": "documentation-policy",
@@ -199,7 +199,7 @@
       "consumers": ["documentation lifecycle and freshness gate"],
       "retention_policy": "Keep the current catalog synchronized with every Markdown page; retain supersession metadata while any historical record points to it.",
       "artifact_count": 1,
-      "inventory_sha256": "e0843146ea03dd6d9a49b042110d9f38343faf5a961288c162c4016edb794f74"
+      "inventory_sha256": "1a909dcff19048ff562e7ad267899911eb87406b1f1f04396e8260c20afd89d5"
     },
     {
       "id": "documentation-examples",

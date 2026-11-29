@@ -405,9 +405,10 @@ different actions.
 
 ## Harness
 
-For v0.21 prospective release comparisons, the maintainer has explicitly adopted
+For the historical v0.21 candidate comparisons, the maintainer explicitly adopted
 the [current capability baseline](release-evidence-0.21.0.md#adopted-performance-baseline-2026-09-08).
-Use the query harness's `--performance-baseline-manifest` option to verify and
+When reproducing those comparisons, use the query harness's
+`--performance-baseline-manifest` option to verify and
 record that frozen artifact. Preserve the official 0.20 measurements as accepted
 upgrade-cost evidence and retain its binaries for compatibility testing. A
 baseline change never waives correctness or resource limits and cannot be
