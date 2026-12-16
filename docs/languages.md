@@ -1,6 +1,6 @@
 # Languages
 
-nose parses each language with tree-sitter and lowers it into one shared IL, so
+nose parses the programming languages below with tree-sitter and lowers it into one shared IL, so
 clones are found *across* languages, not just within one. The lowering machinery is
 described in [architecture](architecture.md).
 
@@ -39,6 +39,22 @@ erased during [normalization](normalization.md)). Their **JSX markup** is lowere
 the shared declarative markup IL (below), not an imperative call tree — so a React
 component's markup is clone-matched against HTML/Vue/Svelte markup (see
 [cross-dialect markup](#cross-dialect-markup-htmlvuesveltejsxtsx)).
+
+## Lean 4 and TLA+
+
+Use `nose query . --mode syntax` to find repeated runs in `.lean` and
+`.tla` sources. The detector compares full lines within each language,
+preserving indentation, names, literals, comments and operators. LF and CRLF
+line endings compare equally. The size floor counts whitespace-separated
+words, with at least one position per line. Blank lines and lines starting
+with `--` in Lean or `\\*` in TLA+ cannot establish a match on their own.
+
+These files contribute no executable units or semantic evidence. A match
+shows copied text and makes no claim about proof or model equivalence.
+Block comments can match. Inline unit suppression requires a parsed unit.
+Use [query exclusions](configuration.md) for generated modules, for example
+`exclude = ["**/generated/**", "**/*.generated.lean", "**/*.generated.tla"]`.
+The `all` query term respects exclusions.
 
 ## Unit-origin facets
 
