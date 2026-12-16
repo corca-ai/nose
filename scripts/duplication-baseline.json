@@ -185,42 +185,6 @@
       "witness": "subdag"
     },
     {
-      "display_family_id": "ea682c9db2126d8a",
-      "fingerprint": "47b412e5161d356a8c2ad0adfc5352776bf8ab10ca76e75b56637b2697aa9b84",
-      "members": [
-        {
-          "enclosing": null,
-          "file": "crates/nose-semantics/src/language_profile.rs",
-          "region_key": "2f1ab32627f9055378606227896151e386528bced06034b7650554d22474e006",
-          "shared_subdag_offsets": null,
-          "symbol": "language_source_fact_provenance"
-        },
-        {
-          "enclosing": null,
-          "file": "crates/nose-semantics/src/language_profile.rs",
-          "region_key": "4a19c9dd537c7d59c2694ebec388a78a43a02dc060321dce553af8d75f3878b1",
-          "shared_subdag_offsets": null,
-          "symbol": "builtin_language_pack_id"
-        },
-        {
-          "enclosing": null,
-          "file": "crates/nose-semantics/src/language_profile.rs",
-          "region_key": "5342205776c8e6fcac9e38a7483c0e4c14a4d727bbf1453711c32cad5ea30f08",
-          "shared_subdag_offsets": null,
-          "symbol": "language_core_evidence_provenance"
-        },
-        {
-          "enclosing": null,
-          "file": "crates/nose-semantics/src/type_domain.rs",
-          "region_key": "3b811d959bd833dc4e2996ce065c9055bf4910d71f3b35e5fdced3e16401e00d",
-          "shared_subdag_offsets": null,
-          "symbol": "type_domain_from_source_text"
-        }
-      ],
-      "scope": "prod",
-      "witness": "subdag"
-    },
-    {
       "display_family_id": "08bef91578054823",
       "fingerprint": "569af02594db376d6acf0daebd5213b2d08b6a1176edb439ad43c844dfc92992",
       "members": [
@@ -392,6 +356,64 @@
             20
           ],
           "symbol": "preload_base_unit_projections"
+        }
+      ],
+      "scope": "prod",
+      "witness": "subdag"
+    },
+    {
+      "display_family_id": "e397f6f98de2c913",
+      "fingerprint": "7e487cce3dfd1bb17f508d07dc8e009d5edbd8a52736f595d7a845a893ed94bc",
+      "members": [
+        {
+          "enclosing": null,
+          "file": "crates/nose-semantics/src/language_profile.rs",
+          "region_key": "8ad2eac9a6a9440f1c0675f88d5c168d47044875ba45433ccec7128742e049c4",
+          "shared_subdag_offsets": null,
+          "symbol": "language_source_fact_provenance"
+        },
+        {
+          "enclosing": null,
+          "file": "crates/nose-semantics/src/language_profile.rs",
+          "region_key": "a1d14e45f256c8ab2972a072eff276dc9bbb0d6fcd65cb156e40c50fd98369fa",
+          "shared_subdag_offsets": null,
+          "symbol": "language_core_evidence_provenance"
+        },
+        {
+          "enclosing": null,
+          "file": "crates/nose-semantics/src/language_profile.rs",
+          "region_key": "c8909e50f5921af29f368429779c219499b0956d8ea2681fe747d18b9836a173",
+          "shared_subdag_offsets": null,
+          "symbol": "builtin_language_pack_id"
+        },
+        {
+          "enclosing": null,
+          "file": "crates/nose-semantics/src/type_domain.rs",
+          "region_key": "6e36b009cd99812b6312481584d68cb73c37f9fe22383863935e2c56fc495d30",
+          "shared_subdag_offsets": null,
+          "symbol": "type_domain_from_source_text"
+        }
+      ],
+      "scope": "prod",
+      "witness": "subdag"
+    },
+    {
+      "display_family_id": "60f0dd6d98436972",
+      "fingerprint": "956465d907f11a2c3ed33ed36aeb9f51fad3c62c37083e4ba7dad1548b639bfd",
+      "members": [
+        {
+          "enclosing": null,
+          "file": "crates/nose-normalize/src/interp/ops.rs",
+          "region_key": "b68734e8b2211f9ca4039d9c524849a91b2ac339539aa68f953339428808138f",
+          "shared_subdag_offsets": null,
+          "symbol": "int_bin"
+        },
+        {
+          "enclosing": null,
+          "file": "crates/nose-normalize/src/interp/ops.rs",
+          "region_key": "f18243ae703a6f4e532ab7b023d061e3987c0bb1af3fa3fec1cfe3061d73f880",
+          "shared_subdag_offsets": null,
+          "symbol": "float_bin"
         }
       ],
       "scope": "prod",

@@ -71,3 +71,49 @@ fn byte_identical_small_units_form_a_family_issue_1009() {
         .all(|family| family["witness"] != "copy-paste"));
     fs::remove_dir_all(cache).unwrap();
 }
+
+#[test]
+fn formal_runs_preserve_language_and_changed_guards() {
+    let project = TempProject::new("formal");
+    let lean = "def check (n : Nat) : Bool :=
+  if n == 0 then
+    false
+  else if n < 10 then
+    true
+  else
+    n == 20";
+    let tla = "Next ==
+  IF n = 0 THEN
+    n' = 1
+  ELSE IF n < 10 THEN
+    n' = n + 1
+  ELSE
+    n' = 20";
+    for name in ["A", "B", "C"] {
+        let guard = if name == "C" { "11" } else { "10" };
+        project.write(
+            &format!("{name}.lean"),
+            &format!("namespace {name}\n{lean}\nend {name}\n").replace("10", guard),
+        );
+        project.write(
+            &format!("{name}.tla"),
+            &format!("---- MODULE {name} ----\n{tla}\n====\n").replace("10", guard),
+        );
+    }
+    let json = project.query_json("syntax", &["all", "top=0"]);
+    let families = query_families(&json);
+    assert_eq!(families.len(), 2, "{json}");
+    for family in families {
+        let sites = family["locations"].as_array().unwrap();
+        assert_eq!(sites.len(), 2);
+        assert_eq!(sites[0]["lang"], sites[1]["lang"]);
+        for site in sites {
+            let file = Path::new(site["file"].as_str().unwrap());
+            assert!(matches!(
+                file.file_stem().unwrap().to_str(),
+                Some("A" | "B")
+            ));
+            assert_eq!(site["start"], 2);
+        }
+    }
+}

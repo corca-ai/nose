@@ -9,6 +9,7 @@ mod css;
 mod declaration_facts;
 mod discover;
 mod embedded;
+mod formal;
 mod go;
 mod html;
 mod inline_suppression;
@@ -132,6 +133,7 @@ pub fn lower_source_with_policy(
         Lang::C => c::lower(file, path, src, interner),
         Lang::Ruby => ruby::lower(file, path, src, interner),
         Lang::Swift => swift::lower(file, path, src, interner),
+        Lang::Lean | Lang::Tla => formal::lower(file, path, src, lang),
         Lang::Css => css::lower(file, path, src, interner),
         Lang::Vue | Lang::Svelte | Lang::Html => embedded::lower(file, path, src, lang, interner),
     }?;

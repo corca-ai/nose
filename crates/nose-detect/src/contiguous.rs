@@ -18,6 +18,7 @@ use nose_normalize::node_tag_valued;
 use rustc_hash::FxHashMap;
 
 mod boundaries;
+mod formal;
 mod incremental;
 mod run_floors;
 mod whole_source;
@@ -96,6 +97,9 @@ pub(crate) fn stream(il: &Il, interner: &Interner) -> Stream {
         end: Vec::new(),
         op: Vec::new(),
     };
+    if matches!(s.lang, nose_il::Lang::Lean | nose_il::Lang::Tla) {
+        return formal::stream(s);
+    }
     let suppressed = &il.suppressed;
     let is_suppressed = |b: u32| suppressed.iter().any(|&(lo, hi)| b >= lo && b < hi);
     // Iterative pre-order DFS (files nest deeply enough to overflow a recursive walk).

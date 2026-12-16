@@ -6,6 +6,9 @@ break.
 
 ## [Unreleased]
 
+- Find same-language copied lines in Lean 4 and TLA+ with syntax queries.
+  See [formal sources](docs/languages.md#lean-4-and-tla).
+
 - Bind self-duplication approvals to region content and ownership instead of
   source positions. Unrelated line shifts retain approval; changed bodies need
   review even at unchanged positions. Keep new, missing and budget checks.

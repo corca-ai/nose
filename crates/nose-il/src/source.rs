@@ -102,6 +102,11 @@ impl SourceDocument {
         }
     }
 
+    /// Borrow the original text for source-only detection channels.
+    pub fn text(&self) -> Result<&str, std::str::Utf8Error> {
+        std::str::from_utf8(&self.bytes)
+    }
+
     pub fn digest(&self) -> ContentDigest {
         *self
             .digest

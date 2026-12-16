@@ -2,6 +2,8 @@
 
 use super::*;
 
+const LEAN_LANGUAGE_PACK_ID: &str = "nose.lang.lean";
+const TLA_LANGUAGE_PACK_ID: &str = "nose.lang.tla";
 pub const C_LANGUAGE_PACK_ID: &str = "nose.lang.c";
 pub const PYTHON_LANGUAGE_PACK_ID: &str = "nose.lang.python";
 pub const JS_TS_LANGUAGE_PACK_ID: &str = "nose.lang.javascript-typescript";
@@ -56,6 +58,7 @@ pub fn language_source_fact_provenance(lang: Lang) -> (&'static str, &'static st
         Lang::C => (pack_id, C_SOURCE_FACT_PRODUCER_ID),
         Lang::Ruby => (pack_id, RUBY_SOURCE_FACT_PRODUCER_ID),
         Lang::Swift => (pack_id, SWIFT_SOURCE_FACT_PRODUCER_ID),
+        Lang::Lean | Lang::Tla => (pack_id, "formal.source.fact"),
         Lang::Css => (pack_id, CSS_SOURCE_FACT_PRODUCER_ID),
         Lang::Vue | Lang::Svelte | Lang::Html => (pack_id, HTML_EMBEDDED_SOURCE_FACT_PRODUCER_ID),
     }
@@ -72,6 +75,7 @@ pub fn language_core_evidence_provenance(lang: Lang) -> (&'static str, &'static 
         Lang::C => (pack_id, C_LANGUAGE_CORE_PRODUCER_ID),
         Lang::Ruby => (pack_id, RUBY_LANGUAGE_CORE_PRODUCER_ID),
         Lang::Swift => (pack_id, SWIFT_LANGUAGE_CORE_PRODUCER_ID),
+        Lang::Lean | Lang::Tla => (pack_id, "formal.language.core"),
         Lang::Css => (pack_id, CSS_LANGUAGE_CORE_PRODUCER_ID),
         Lang::Vue | Lang::Svelte | Lang::Html => (pack_id, HTML_EMBEDDED_LANGUAGE_CORE_PRODUCER_ID),
     }
@@ -92,6 +96,8 @@ pub fn builtin_language_pack_id(lang: Lang) -> &'static str {
         Lang::C => C_LANGUAGE_PACK_ID,
         Lang::Ruby => RUBY_LANGUAGE_PACK_ID,
         Lang::Swift => SWIFT_LANGUAGE_PACK_ID,
+        Lang::Lean => LEAN_LANGUAGE_PACK_ID,
+        Lang::Tla => TLA_LANGUAGE_PACK_ID,
         Lang::Css => CSS_LANGUAGE_PACK_ID,
         Lang::Vue | Lang::Svelte | Lang::Html => HTML_EMBEDDED_LANGUAGE_PACK_ID,
     }
@@ -106,6 +112,8 @@ pub fn is_builtin_language_pack_hash(pack_hash: u64) -> bool {
         || pack_hash == stable_symbol_hash(C_LANGUAGE_PACK_ID)
         || pack_hash == stable_symbol_hash(RUBY_LANGUAGE_PACK_ID)
         || pack_hash == stable_symbol_hash(SWIFT_LANGUAGE_PACK_ID)
+        || pack_hash == stable_symbol_hash(LEAN_LANGUAGE_PACK_ID)
+        || pack_hash == stable_symbol_hash(TLA_LANGUAGE_PACK_ID)
         || pack_hash == stable_symbol_hash(CSS_LANGUAGE_PACK_ID)
         || pack_hash == stable_symbol_hash(HTML_EMBEDDED_LANGUAGE_PACK_ID)
 }

@@ -108,6 +108,8 @@ pub enum Lang {
     Svelte,
     /// HTML — inline `<script>` blocks are analyzed as JS/TS.
     Html,
+    Lean,
+    Tla,
 }
 
 impl Lang {
@@ -128,6 +130,8 @@ impl Lang {
             Lang::Vue => "vue",
             Lang::Svelte => "svelte",
             Lang::Html => "html",
+            Lang::Lean => "lean",
+            Lang::Tla => "tla",
         }
     }
 
@@ -147,6 +151,8 @@ impl Lang {
             "vue" => Lang::Vue,
             "svelte" => Lang::Svelte,
             "html" | "htm" => Lang::Html,
+            "lean" => Lang::Lean,
+            "tla" => Lang::Tla,
             _ => return None,
         })
     }
