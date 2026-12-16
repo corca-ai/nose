@@ -2462,3 +2462,16 @@ default surface and budget twenty stay unchanged. New, missing and over-budget
 relations still fail. The checker regression tests cover line/byte movement,
 same-span content edits, owner/witness/scope changes, reordered and added copies,
 incomplete provenance, ambiguity, baseline tampering and legacy compatibility.
+
+## Lean and TLA+ source discovery (PR #1022)
+
+The same detector reports 18 default families on 26f681b8 and 19 on the
+expanded tree. Seventeen fingerprints survive unchanged. The four language
+matches in `ea682c9db2126d8a` become `e397f6f98de2c913` (52.6422). Retain the
+exhaustive matches so each language has an explicit pack, source provenance,
+core provenance and type policy. The two new languages supply no type facts.
+
+The previously reviewed numeric pair `60f0dd6d98436972` returns at 41.965.
+The interpreter file still hashes to the value recorded for PR #993.
+Keep wrapping integer operations separate from IEEE floating-point semantics.
+The near channel, default surface, minimum 40 and budget 20 are unchanged.
