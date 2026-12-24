@@ -21,6 +21,7 @@ pub(super) fn write_report(
     path: &Path,
     corpus: &Corpus,
     oracle: &VerifyOracle,
+    unclaimed_false_merges: usize,
     paths: &[PathBuf],
     no_cfg_norm: bool,
     max_violations: Option<usize>,
@@ -30,6 +31,7 @@ pub(super) fn write_report(
         serde_json::to_string_pretty(&build_report(
             corpus,
             oracle,
+            unclaimed_false_merges,
             paths,
             no_cfg_norm,
             max_violations,
@@ -41,11 +43,17 @@ pub(super) fn write_report(
 fn build_report(
     corpus: &Corpus,
     oracle: &VerifyOracle,
+    unclaimed_false_merges: usize,
     paths: &[PathBuf],
     no_cfg_norm: bool,
     max_violations: Option<usize>,
 ) -> RecallLossReport {
-    let soundness = soundness_gate(&oracle.recs, oracle.canon_violations.len(), max_violations);
+    let soundness = soundness_gate(
+        &oracle.recs,
+        unclaimed_false_merges,
+        oracle.canon_violations.len(),
+        max_violations,
+    );
     let (completeness, under_merges) = completeness_report(&oracle.recs);
     let admission_rejections = admission_rejections(&oracle.recs);
     let by_reason = reason_rollups(&admission_rejections);
@@ -88,11 +96,12 @@ fn build_report(
 
 fn soundness_gate(
     recs: &[VerifyRec],
+    unclaimed_false_merges: usize,
     canon_preservation_violations: usize,
     max_violations: Option<usize>,
 ) -> SoundnessGate {
     let soundness = count_verify_soundness(recs);
-    let false_merges = soundness.false_merges;
+    let false_merges = soundness.false_merges + unclaimed_false_merges;
 
     SoundnessGate {
         fingerprint_groups: soundness.fingerprint_groups,

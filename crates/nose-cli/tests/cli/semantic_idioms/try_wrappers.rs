@@ -100,19 +100,19 @@ fn verify_oracle_agrees_with_three_way_selection_canon() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     fs::write(
-        dir.join("Chain.java"),
-        "class Chain {\n    static int max3(int a, int b, int c) {\n        if (b > a) {\n            a = b;\n        }\n        if (c > a) {\n            a = c;\n        }\n        return a;\n    }\n}\n",
+        dir.join("chain.py"),
+        "def chain(a: int, b: int, c: int):\n    if b > a:\n        a = b\n    if c > a:\n        a = c\n    return a\n",
     )
     .unwrap();
     fs::write(
-        dir.join("Nested.java"),
-        "class Nested {\n    static int max3(int a, int b, int c) {\n        return Math.max(Math.max(a, b), c);\n    }\n}\n",
+        dir.join("nested.py"),
+        "def nested(a: int, b: int, c: int):\n    return max(max(a, b), c)\n",
     )
     .unwrap();
 
     let out = run(&["verify", dir.to_str().unwrap()]);
     assert!(
-        out.contains("SOUND: no false merges"),
+        out.contains("compared by result: 2\n") && out.contains("SOUND: no false merges"),
         "the selection canon's twins must agree behaviorally: {out}"
     );
 }

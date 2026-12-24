@@ -167,6 +167,10 @@ break.
   any level: a top-level `deps/` now does, `myvendor/` no longer does.
 - **Changed:** `lines`, `dup` and the five-line minimum of a `copy-paste` family count the lines of
   the copied run, not of the function or file around it.
+- `nose verify` says how many of the units that nose calls `exact` it has compared, including
+  functions that are `exact` because they use the same outer names. It no longer prints `SOUND`
+  when no results were compared, and lists `exact` pairs whose symbolic traces differ apart from
+  the other leads.
 
 ## [0.22.1] - 2026-11-22
 

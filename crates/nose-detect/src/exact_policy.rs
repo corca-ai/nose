@@ -79,6 +79,22 @@ impl Unread {
     }
 }
 
+/// What two units with equal values must agree on besides before the product calls them `exact`.
+/// Units with equal terms are interchangeable.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ExactTerms(Unread);
+
+impl ExactTerms {
+    /// `None` for a unit that is never `exact`.
+    pub fn of(unit: &UnitFeat) -> Option<Self> {
+        exact_claim_eligible(unit).then(|| Self(Unread::of(unit)))
+    }
+
+    pub fn agree(self, other: Self) -> bool {
+        self.0.agrees(other.0)
+    }
+}
+
 /// Languages whose types and annotations can be compared as text.
 fn type_system(lang: Lang) -> Lang {
     match lang {

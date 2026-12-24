@@ -61,7 +61,7 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   parameter, which can select an overload, or the type in `new Box<T>(x)`. A function that reads an outer
   variable and also calls or changes something stays `similar`, since the call may change the
   variable. So does one whose names depend on its place, such as `__func__`, Ruby's `super` or a
-  macro that is redefined in between. `nose verify` does not count these pairs.
+  macro that is redefined in between.
 - **Literal values** are handled deliberately on two axes. The *behavioral* fingerprint
   RETAINS behavior-defining literals (`0` ≠ `1`, `true` ≠ `false`, distinct strings/floats) —
   different literals are different behavior. The *structural* fingerprint abstracts them to
@@ -149,7 +149,8 @@ core canonicalizations, but not a per-run or whole-pipeline proof. See
   [normalization](normalization.md)); general recursion↔iteration remains out of scope.
 - The behavioral *proof* (`nose verify`) covers only interpretable (≈ pure) units; detection
   itself runs on every unit via the fingerprint, but pairs outside that interpretable slice
-  carry no per-pair behavioral proof.
+  carry no per-pair behavioral proof. `nose verify` prints how many units
+  that is, as [benchmark](benchmark.md) explains.
 - Type-4 coverage is a **growing set of modeled equivalences**, not a guarantee about any
   given pair of semantically-equal fragments.
 - **JS loose equality is fail-closed outside the null-ish contract**: `a == b` over

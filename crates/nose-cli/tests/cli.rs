@@ -34,6 +34,8 @@ mod semantic_core;
 mod semantic_idioms;
 #[path = "cli/unmodeled_constructs.rs"]
 mod unmodeled_constructs;
+#[path = "cli/verify_coverage.rs"]
+mod verify_coverage;
 #[path = "cli/watch.rs"]
 mod watch;
 

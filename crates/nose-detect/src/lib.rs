@@ -54,7 +54,7 @@ pub use divergence_policy::{
     DivergencePolicyInput, DivergenceScope, DivergenceTier, SharedLogicEvidence,
     DIVERGENT_EDIT_V2_POLICY,
 };
-pub use exact_policy::{exact_claim_eligible, exact_claim_eligible_parts};
+pub use exact_policy::{exact_claim_eligible, exact_claim_eligible_parts, ExactTerms};
 pub use fragment::{
     fragment_behavior, fragment_input_projections, fragment_observes_mixed_exit, free_input_cids,
     recognized_fragment_contracts, synthesize_wrapper, synthesize_wrapper_with_module_strings,

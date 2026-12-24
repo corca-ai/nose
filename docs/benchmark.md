@@ -153,6 +153,20 @@ units whose estimated work (`IL nodes × battery rows`) exceeds the oracle budge
 nose verify bench/repos --max-violations 0   # SOUND / canon PRESERVED, + a completeness ratio
 ```
 
+Zero violations say something only about the units that were compared, so the report counts the
+units the product calls `exact` with another one, by the best comparison made for each:
+
+- **compared by result** — both ran on the same inputs and gave concrete results. A difference is
+  a false merge and fails the gate.
+- **compared only by symbolic trace or with inputs of unknown type** — a call to an unknown
+  function gives a symbol, not a value. A difference is listed first among the leads but does not
+  fail the gate, since two equal functions can have different traces: `!(a == b)` and `a != b`.
+- **not compared** — the interpreter cannot run a unit (`n++` inside an expression, say), the
+  parameter types differ, or it is a loop, a class or markup, which `verify` does not run.
+
+The verdict is `SOUND` only if results were compared. Otherwise it says that nothing was checked,
+or that only traces were compared; the exit code stays zero.
+
 The repository's nightly `corpus verify` workflow runs the same oracle one
 pinned corpus repo at a time and uploads per-repo logs if the zero-false-merge or
 canon-preservation gate trips. Symbolic-trace disagreements remain advisory and

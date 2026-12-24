@@ -13,9 +13,10 @@ use crate::path_utils::{paths_as_refs, warn_if_empty};
 use crate::query_commands::run_query_cmd;
 use crate::verify_collect::collect_verify_recs;
 use crate::verify_report::{
-    print_verify_exclusions, print_verify_json, report_falsify, report_verify_calibration,
-    report_verify_completeness, report_verify_soundness,
+    print_verify_exclusions, print_verify_json, report_canon_preservation, report_falsify,
+    report_verify_calibration, report_verify_completeness, report_verify_soundness,
 };
+use crate::verify_soundness::ExactPairs;
 use crate::{capabilities, semantic_pack, verify_census};
 
 pub(crate) fn run() -> Result<()> {
@@ -206,11 +207,16 @@ fn cmd_verify(args: VerifyArgs) -> Result<()> {
         verify_census::write_report(path, &oracle.census)?;
         println!("exclusion census written to {}", path.display());
     }
+    if json && recall_loss_report.is_none() {
+        return print_verify_json(&oracle);
+    }
+    let exact = ExactPairs::of(&corpus, no_cfg_norm, &oracle.recs);
     if let Some(path) = &recall_loss_report {
         crate::recall_loss_report::write_report(
             path,
             &corpus,
             &oracle,
+            exact.false_merges.len(),
             &paths,
             no_cfg_norm,
             max_violations,
@@ -230,25 +236,8 @@ fn cmd_verify(args: VerifyArgs) -> Result<()> {
     );
     print_verify_exclusions(&oracle.exclusions);
 
-    // --- Canon preservation: full-normalize behavior must equal pre-canon core behavior. ---
-    println!("\nCANON PRESERVATION — normalization preserves behavior:");
-    println!(
-        "  units checked (interpretable both ways): {}",
-        oracle.canon_checked
-    );
-    if oracle.canon_violations.is_empty() {
-        println!("  PRESERVED: every canon-changed unit computes the same thing ✓");
-    } else {
-        println!(
-            "  [!] {} unit(s) whose behavior CHANGED under canonicalization:",
-            oracle.canon_violations.len()
-        );
-        for loc in &oracle.canon_violations {
-            println!("    {loc}");
-        }
-    }
-
-    let mut n_violations = report_verify_soundness(&oracle.recs);
+    report_canon_preservation(&oracle);
+    let mut n_violations = report_verify_soundness(&oracle.recs, &exact);
     report_verify_completeness(&oracle.recs, leads.as_deref())?;
     report_verify_calibration(&oracle.recs);
     if falsify {
