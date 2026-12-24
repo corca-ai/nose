@@ -50,7 +50,18 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   infers it anyway, as in Java's `int total = 0` within a method that only uses `int`. Where nose
   cannot tell, it counts: `int x = row.today` may convert, so it is not `exact` to using
   `row.today` directly. Two spellings of one type, such as Swift's `[String: Int]` and
-  `Dictionary<String, Int>`, count as different.
+  `Dictionary<String, Int>`, count as different. In C and Go, `&x` and `*x` differ from
+  `x`; in JavaScript and TypeScript, `new A(x)` differs from `A(x)`.
+- **Names from outside** that nose cannot resolve, such as a function from another file, prove
+  nothing on their own: `foo` may mean something else elsewhere. Two functions or methods that
+  stand directly in the same scope of one file see the same definitions, though. They are
+  `exact` if they use the same outer names and are equal otherwise. Because the callee is
+  unknown, more is compared here: the order of calls, field and element reads and loops, and
+  all source text that lowering otherwise takes for granted, such as the container type of a
+  parameter, which can select an overload, or the type in `new Box<T>(x)`. A function that reads an outer
+  variable and also calls or changes something stays `similar`, since the call may change the
+  variable. So does one whose names depend on its place, such as `__func__`, Ruby's `super` or a
+  macro that is redefined in between. `nose verify` does not count these pairs.
 - **Literal values** are handled deliberately on two axes. The *behavioral* fingerprint
   RETAINS behavior-defining literals (`0` ≠ `1`, `true` ≠ `false`, distinct strings/floats) —
   different literals are different behavior. The *structural* fingerprint abstracts them to

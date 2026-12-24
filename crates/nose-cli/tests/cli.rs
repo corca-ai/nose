@@ -18,6 +18,8 @@ mod exact_fragments;
 mod generated_surfaces;
 #[path = "cli/modes.rs"]
 mod modes;
+#[path = "cli/outer_names.rs"]
+mod outer_names;
 #[path = "cli/query_base.rs"]
 mod query_base;
 #[path = "cli/semantic_boundaries.rs"]

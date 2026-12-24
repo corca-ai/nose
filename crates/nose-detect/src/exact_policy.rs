@@ -1,5 +1,5 @@
-use crate::units::UnitFeat;
-use nose_il::{Lang, UnitKind, UnreadDigest};
+use crate::{strict_exact::OuterNames, units::UnitFeat};
+use nose_il::{stable_symbol_hash, Lang, UnitKind, UnreadDigest};
 
 /// Minimum value-fingerprint node count for any exact behavioral claim.
 ///
@@ -19,7 +19,12 @@ pub(crate) fn exact_value_rich(value_len: usize) -> bool {
 /// soundness gate is scoped to this surface; collisions between lossy fingerprints
 /// are diagnostics, not product false merges.
 pub fn exact_claim_eligible(u: &UnitFeat) -> bool {
-    exact_claim_eligible_parts(u.exact_safe, u.value.len())
+    exact_claim_eligible_parts(may_be_exact(u), u.value.len())
+}
+
+/// Whether some other unit can be proven equal to this one: any other, or one in the same scope.
+pub(crate) fn may_be_exact(u: &UnitFeat) -> bool {
+    u.exact_safe || u.outer.is_some()
 }
 
 /// The exact-claim gate when the caller already has the two relevant facts.
@@ -47,18 +52,29 @@ pub(crate) fn same_unread(a: &UnitFeat, b: &UnitFeat) -> bool {
 pub(crate) struct Unread {
     pub types: Option<Lang>,
     pub digest: UnreadDigest,
+    /// Outer names and the file they are used in.
+    pub outer: Option<(OuterNames, u64)>,
 }
 
 impl Unread {
     pub(crate) fn of(unit: &UnitFeat) -> Self {
+        let mut digest = unit.unread;
+        if unit.outer.is_none() {
+            digest.assumed = 0;
+        }
         Self {
             types: Some(type_system(unit.lang)),
-            digest: unit.unread,
+            digest,
+            outer: unit
+                .outer
+                .map(|outer| (outer, stable_symbol_hash(&unit.path))),
         }
     }
 
     pub(crate) fn agrees(self, other: Self) -> bool {
-        self.digest.binding == other.digest.binding
+        self.outer == other.outer
+            && self.digest.assumed == other.digest.assumed
+            && self.digest.binding == other.digest.binding
             && (self.digest.meaning == other.digest.meaning || self.types != other.types)
     }
 }

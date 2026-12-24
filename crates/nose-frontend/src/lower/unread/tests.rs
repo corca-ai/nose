@@ -7,13 +7,18 @@ fn unread(path: &str, lang: Lang, src: &str) -> UnreadDigest {
         il.unread.is_sorted_by_key(|piece| piece.start_byte),
         "{src}"
     );
-    UnreadDigest::of(&il.unread, 0, src.len() as u32, &[])
+    UnreadDigest::of(&il.unread, (0, src.len() as u32), &[], None)
 }
 
-/// Each pair says whether the exact channel may treat the two sources alike.
+/// Each pair says whether the exact channel may treat the two sources alike when it knows every
+/// function they call.
 fn check(path: &str, lang: Lang, pairs: &[(bool, &str, &str)]) {
     for (same, left, right) in pairs {
-        let (a, b) = (unread(path, lang, left), unread(path, lang, right));
+        let known = |src| UnreadDigest {
+            assumed: 0,
+            ..unread(path, lang, src)
+        };
+        let (a, b) = (known(left), known(right));
         assert_eq!(a == b, *same, "{left}\n{right}");
     }
 }
@@ -64,6 +69,53 @@ fn python_parameters_differ_by_how_they_are_filled() {
                 "def f(a):\n    'One.'\n    return a\n",
                 "def f(a):\n    'Two.'\n    return a\n",
             ),
+        ],
+    );
+}
+
+#[test]
+fn the_container_of_a_parameter_is_recorded_apart() {
+    let java = |ty: &str| {
+        let src = format!("import java.util.*; class A {{ int f({ty} a) {{ return g(a); }} }}");
+        unread("A.java", Lang::Java, &src)
+    };
+    let (list, queue) = (java("List<Integer>"), java("Queue<Integer>"));
+    assert_eq!(list.meaning, queue.meaning);
+    assert_ne!(list.assumed, queue.assumed);
+    assert_ne!(java("int[]").meaning, java("Integer[]").meaning);
+    assert_ne!(java("byte[]").meaning, java("char[]").meaning);
+}
+
+#[test]
+fn an_address_is_not_the_value_there() {
+    let c = |body: &str| format!("long f(struct s *e, int *a, int n) {{ return {body}; }}");
+    check(
+        "a.c",
+        Lang::C,
+        &[
+            (false, &c("e->d"), &c("&e->d")),
+            (false, &c("e->p"), &c("*e->p")),
+            (false, &c("a[n] + 2"), &c("&a[n] + 2")),
+            (true, &c("n & 3"), &c("(n & 3)")),
+            (true, &c("n * n"), &c("(n * n)")),
+        ],
+    );
+    check(
+        "a.js",
+        Lang::JavaScript,
+        &[(
+            false,
+            "function f(x) { return new A(x); }",
+            "function f(x) { return A(x); }",
+        )],
+    );
+    let go = |body: &str| format!("package p\nfunc f(e *S) any {{ return {body} }}");
+    check(
+        "a.go",
+        Lang::Go,
+        &[
+            (false, &go("e.d"), &go("&e.d")),
+            (false, &go("e.p"), &go("*e.p")),
         ],
     );
 }
@@ -489,6 +541,43 @@ fn a_type_that_decides_what_is_called_counts() {
                 &java("var x = g(); return h(x);"),
                 &java("return h(g());"),
             ),
+        ],
+    );
+}
+/// The grammar does not know `__owned`, so the type ends up in a syntax error.
+#[test]
+fn text_that_the_grammar_rejects_counts() {
+    let swift = |ty: &str| format!("func f(_ y: {ty}) -> Int {{ return y.count * 3 }}");
+    check(
+        "a.swift",
+        Lang::Swift,
+        &[
+            (false, &swift("__owned String"), &swift("__owned Substring")),
+            (false, &swift("sending String"), &swift("sending Substring")),
+            (true, &swift("__owned String"), &swift("__owned String")),
+        ],
+    );
+    // Flow types do nothing when the program runs.
+    check(
+        "a.js",
+        Lang::JavaScript,
+        &[(
+            true,
+            "function f(i) { var x:number; x = i; return x; }",
+            "function f(i) { var x; x = i; return x; }",
+        )],
+    );
+}
+
+#[test]
+fn new_counts_unless_the_class_is_built_in() {
+    let js = |body: &str| format!("function f(x) {{ return {body}; }}");
+    check(
+        "a.js",
+        Lang::JavaScript,
+        &[
+            (false, &js("new A(x)"), &js("A(x)")),
+            (true, &js("new Map(x)"), &js("x")),
         ],
     );
 }

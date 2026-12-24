@@ -102,6 +102,10 @@ impl SourceDocument {
         }
     }
 
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     pub fn digest(&self) -> ContentDigest {
         *self
             .digest

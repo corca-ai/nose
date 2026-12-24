@@ -14,7 +14,7 @@ pub(super) fn exact_literal_safe(il: &Il, node: NodeId) -> bool {
 pub(super) fn strict_exact_safe_var(il: &Il, facts: &StrictFacts, node: NodeId) -> bool {
     match il.node(node).payload {
         Payload::Cid(_) => true,
-        Payload::Name(name) => facts.exact_value_name(name),
+        Payload::Name(name) => facts.exact_value_name(name) || facts.outer.read(name),
         _ => false,
     }
 }

@@ -593,7 +593,8 @@ A value says what is computed, not when. Two rules add the "when" where it matte
 
 Not covered: the order of two independent calls whose results are both held (`a = f(x);
 b = g(y)`), a read held across a call whose result is used (`n = self.x; t = f(self)`), and a
-read moved out of a loop whose body has effects.
+read moved out of a loop whose body has effects. Functions that use unresolved names from outside
+are compared for these as well before they are `exact`; see [Clone types](clone-types.md).
 
 Out of scope (sound but not yet convergent, or genuinely hard): tree & mutual recursion
 (multiple / non-tail self-calls); list-tail catamorphisms `head ⊕ f(xs[1:])`, whose slice is

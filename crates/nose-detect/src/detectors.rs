@@ -2,7 +2,8 @@ use crate::{
     align,
     candidates::shared_anchor_weight,
     exact_policy::{
-        exact_claim_eligible_parts, exact_value_match_eligible, exact_value_rich, Unread,
+        exact_claim_eligible, exact_claim_eligible_parts, exact_value_match_eligible,
+        exact_value_rich, Unread,
     },
     strict_exact,
     units::UnitFeat,
@@ -129,8 +130,7 @@ impl Detector for ExactBehaviorDetector {
         Some(inputs::classes(units.iter().map(|unit| {
             // Ineligible units score zero in both argument positions against
             // every other unit; their value contents cannot distinguish scores.
-            exact_claim_eligible_parts(unit.exact_safe, unit.value.len())
-                .then(|| (&unit.value, Unread::of(unit)))
+            exact_claim_eligible(unit).then(|| (&unit.value, Unread::of(unit)))
         })))
     }
 }

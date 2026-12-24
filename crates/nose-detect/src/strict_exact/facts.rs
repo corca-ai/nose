@@ -6,6 +6,7 @@ pub(crate) struct StrictFacts<'a> {
     function_spans: FxHashSet<Span>,
     decorated_definition_spans: FxHashSet<Span>,
     receiver_domains: ReceiverDomainEvidenceIndex<'a>,
+    pub(super) outer: OuterRecorder,
 }
 
 impl<'a> StrictFacts<'a> {
@@ -16,6 +17,7 @@ impl<'a> StrictFacts<'a> {
             function_spans: FxHashSet::default(),
             decorated_definition_spans: FxHashSet::default(),
             receiver_domains: ReceiverDomainEvidenceIndex::new(il, interner),
+            outer: OuterRecorder::default(),
         };
         facts.collect_decorated_definition_spans(il);
         facts.collect_immutable_bindings(il, interner);

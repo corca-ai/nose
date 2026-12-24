@@ -17,7 +17,7 @@
     "path-bail": 0,
     "uninterpretable": 160
   },
-  "product_crates_tree": "4cfc90431b7f4f185fffaccc012778b79a1fae9c",
+  "product_crates_tree": "b6e7aa191cd80b9a2abfc310f490be5faf497b31",
   "product_dependencies": {
     "Cargo.lock": "2ba753c4298512785977588a9dac5001fdc00da7",
     "Cargo.toml": "bfcd38c179dd5e4ba10f6755aee284536735bc5c",

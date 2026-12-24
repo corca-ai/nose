@@ -14,10 +14,11 @@ mod timing;
 mod tree;
 mod unproven;
 
+use crate::exact_policy::exact_value_rich;
 #[cfg(test)]
 pub(crate) use crate::exact_policy::EXACT_VALUE_MIN;
 use crate::fragment::{FragmentKind, ProofFacts};
-use crate::strict_exact::{strict_exact_safe_tree, StrictFacts};
+use crate::strict_exact::{outer_names, strict_exact_safe_tree, OuterNames, StrictFacts};
 pub use dags::unit_dags_at;
 use features::{unit_minhash, unit_shape_features};
 #[cfg(test)]
@@ -78,6 +79,7 @@ struct GatedUnit {
     value: Vec<u64>,
     review_value: Option<nose_normalize::ReviewValueFingerprint>,
     unread: UnreadDigest,
+    outer: Option<OuterNames>,
     lits: Vec<u64>,
     returns: Vec<u64>,
     pure_single_return: bool,
@@ -323,6 +325,23 @@ fn unit_fingerprints(
     (features, review, unused)
 }
 
+/// What another unit must share before the two are `exact`, besides the value.
+fn pairwise_conditions(
+    ctx: &UnitExtractCtx<'_>,
+    unit: UnitRoot,
+    unused_params: &[Span],
+    proven: bool,
+) -> (UnreadDigest, Option<OuterNames>) {
+    let span = ctx.il.node(unit.root).span;
+    let range = (span.start_byte, span.end_byte);
+    let name = unit.name.map(|name| ctx.interner.symbol_hash(name));
+    let unread = UnreadDigest::of(&ctx.il.unread, range, unused_params, name);
+    let outer = (!proven)
+        .then(|| outer_names(ctx.il, ctx.interner, ctx.facts, unit.root, unit.kind))
+        .flatten();
+    (unread, outer)
+}
+
 fn gate_unit(
     ctx: &UnitExtractCtx<'_>,
     unit_root: UnitRoot,
@@ -436,8 +455,8 @@ fn gate_unit(
         skip(unit_timer, safe_ms, value_ms);
         return None;
     }
-    let (start, end) = (span.start_byte, span.end_byte);
-    let unread = UnreadDigest::of(&ctx.il.unread, start, end, &unused_params);
+    let proven = exact_safe || exact_fragment || !exact_value_rich(value.len());
+    let (unread, outer) = pairwise_conditions(ctx, unit_root, &unused_params, proven);
     Some(GatedUnit {
         span,
         pre,
@@ -445,6 +464,7 @@ fn gate_unit(
         value,
         review_value,
         unread,
+        outer,
         lits,
         returns,
         pure_single_return,
@@ -479,6 +499,7 @@ fn extract_unit(
         value,
         review_value,
         unread,
+        outer,
         lits,
         returns,
         pure_single_return,
@@ -563,6 +584,7 @@ fn extract_unit(
         semantic_pack_near_protocols: Vec::new(),
         exact_safe,
         unread,
+        outer,
         fragment_kind,
         proof_facts,
     })

@@ -30,7 +30,9 @@ impl Kind {
     pub(super) const CLOSURE_SIGNATURE: Self = Self(1 << 15);
     /// `List<T>` or `[T]`: a type with the type of its elements inside.
     pub(super) const CONTAINER: Self = Self(1 << 16);
-    const KNOWN: Self = Self(1 << 17);
+    /// `T[]`, where the first name is the type of the elements.
+    pub(super) const ARRAY: Self = Self(1 << 17);
+    const KNOWN: Self = Self(1 << 18);
 
     pub(super) fn is(self, other: Self) -> bool {
         self.0 & other.0 != 0
@@ -51,6 +53,7 @@ impl Kind {
                 Self::CONTAINER,
                 matches!(kind, "generic_type" | "array_type"),
             ),
+            (Self::ARRAY, kind == "array_type"),
             (Self::INERT, matches!(kind, "throws" | "lifetime")),
             (
                 Self::DEFAULT,

@@ -1,4 +1,7 @@
-use crate::{exact_policy::Unread, UnitFeat};
+use crate::{
+    exact_policy::{may_be_exact, Unread},
+    UnitFeat,
+};
 use std::hash::Hash;
 
 /// The complete input surface available to structural scoring. Class equality
@@ -49,7 +52,7 @@ impl<'a> From<&'a UnitFeat> for ScoreInputs<'a> {
             linear: crate::align::alignment_input(&unit.linear),
             lits: &unit.lits,
             returns: &unit.returns,
-            exact_safe: unit.exact_safe,
+            exact_safe: may_be_exact(unit),
             unread: Unread::of(unit),
             anchors: ScoreAnchors(&unit.anchors),
             semantic_pack_near_protocols: &unit.semantic_pack_near_protocols,

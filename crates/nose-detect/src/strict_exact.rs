@@ -53,6 +53,7 @@ mod factories;
 mod facts;
 mod hof;
 mod identity;
+mod outer;
 mod primitives;
 mod static_index;
 mod tree;
@@ -92,6 +93,9 @@ use hof::{
     strict_exact_terminal_reduction_arg_safe,
 };
 use identity::{strict_exact_call_args_safe, strict_exact_callee_identity};
+pub(crate) use outer::outer_names;
+pub(crate) use outer::OuterNames;
+use outer::OuterRecorder;
 use primitives::{
     exact_literal_safe, strict_exact_nullish_global_safe, strict_exact_rust_option_none_safe,
     strict_exact_safe_seq, strict_exact_safe_var,

@@ -24,6 +24,14 @@ break.
 - Find copies whose called functions, members or types were renamed. `near` compared these names
   as text, against its documentation. On five projects, 73 % instead of 54 % of the copies
   in a test set are found and none is lost.
+- Report more equal functions as `exact`: two functions in the same scope of one file that use
+  the same names from outside, such as an imported function nose does not know. Before, one such
+  name ruled out the claim. In 45 projects this adds about 230 groups to 5,500.
+- Fix `exact` claims for C and Go code that differs only in `&` or `*` before a field or an
+  element (`return &e->d` and `return e->d`), for JavaScript and TypeScript code that differs
+  only in `new` before an imported name, for text that a grammar does not accept, such as the type
+  in Swift's `x: __owned String`, and for Java array parameters with different
+  element types (`byte[]` and `char[]`).
 - Keep a proven `exact` pair visible when a similar copy exists: the pair is now also reported
   as a family of its own instead of only as part of a `similar` family.
 - Fix analysis that never finished on short nested source: runs of `-` or `+`,

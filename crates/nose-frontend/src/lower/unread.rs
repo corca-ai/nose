@@ -5,6 +5,7 @@
 //! construct, this pass compares the finished IL with the syntax tree and records each token no IL
 //! node stands for, so a construct nobody thought of is recorded as well. The exact channel
 //! compares the record: equal text on both sides keeps the match.
+mod assumed;
 mod grammar;
 mod implied;
 
@@ -70,6 +71,7 @@ pub(super) fn record_unread_source(
         interner,
         read: read_spans(il),
         collections: collection_parameters(il),
+        builtin_classes: builtin_classes(il),
         src,
         lang: il.meta.lang,
         aliases,
@@ -113,6 +115,21 @@ fn collection_parameters(il: &Il) -> FxHashSet<u32> {
             EvidenceAnchor::Param { span } => Some(span.start_byte),
             _ => None,
         })
+        .collect()
+}
+
+/// Uses of JavaScript's own `Map`, `Set` and `Promise`, which must be called with `new`.
+fn builtin_classes(il: &Il) -> FxHashSet<u32> {
+    let known = ["Map", "Set", "Promise"].map(stable_symbol_hash);
+    let records = il.evidence.iter().filter(|record| {
+        let EvidenceKind::Symbol(SymbolEvidenceKind::UnshadowedGlobal { name_hash }) = record.kind
+        else {
+            return false;
+        };
+        known.contains(&name_hash) && record.status == EvidenceStatus::Asserted
+    });
+    records
+        .map(|record| record.anchor.span().start_byte)
         .collect()
 }
 
@@ -212,6 +229,8 @@ struct Walk<'a> {
     read: FxHashMap<(u32, u32), Read>,
     /// Where parameters start whose container type lowering has read.
     collections: FxHashSet<u32>,
+    /// Where names of classes stand that cannot be called without `new`.
+    builtin_classes: FxHashSet<u32>,
     src: &'a [u8],
     lang: Lang,
     aliases: &'a Aliases,
@@ -226,7 +245,8 @@ impl Walk<'_> {
         loop {
             let node = cursor.node();
             let field = self.grammar.field(&cursor);
-            if !node.is_extra() && self.enter(node, field) && cursor.goto_first_child() {
+            let comment = node.is_extra() && !node.is_error();
+            if !comment && self.enter(node, field) && cursor.goto_first_child() {
                 continue;
             }
             while !cursor.goto_next_sibling() {
@@ -240,6 +260,18 @@ impl Walk<'_> {
 
     /// Open `node`, or record it and return `false` when it is a token.
     fn enter(&mut self, node: TsNode, field: Field) -> bool {
+        // In JavaScript this is mostly a Flow type, which does nothing when the program runs.
+        let inert = node.is_extra() && !self.typed();
+        if node.is_error() && (inert || node.child_count() == 0) {
+            // `y: __owned String`, where the grammar does not know the modifier.
+            let kind = if inert {
+                UnreadKind::Assumed
+            } else {
+                UnreadKind::Meaning
+            };
+            self.record(node, kind);
+            return false;
+        }
         let kind = self.grammar.kind(node);
         let named = node.is_named();
         let (outer_role, in_param, outer, position) = match self.open.last_mut() {
@@ -253,7 +285,13 @@ impl Walk<'_> {
         let span = (node.start_byte() as u32, node.end_byte() as u32);
         let children = node.child_count();
         if children == 0 || named && role != Role::Modifier && node.named_child_count() == 0 {
-            if role != Role::Ignored && !is_declared_name(kind, field, outer, in_param) {
+            if is_declared_name(kind, field, outer, in_param) {
+                if role != Role::Ignored && outer.is(Kind::DEFINITION) {
+                    // It only matters for a definition inside the unit, such as a method of an
+                    // object that the unit makes.
+                    self.record(node, UnreadKind::Assumed);
+                }
+            } else if role != Role::Ignored {
                 self.token(&Token {
                     span,
                     named,
@@ -388,9 +426,16 @@ impl Walk<'_> {
                     && !self.is_read_container(token)
             }
             Role::Modifier => word && !listed(INERT_WORDS, text) && !self.is_access_static(text),
-            Role::Code | Role::Binding => marker || word && token.named && !self.is_read(token),
+            Role::Code | Role::Binding => {
+                marker
+                    || self.is_changed_operand(token, text)
+                    || word && token.named && !self.is_read(token)
+            }
         };
         if !counts {
+            if word && self.is_assumed(token, text) {
+                self.push(span.0, UnreadKind::Assumed, stable_symbol_hash(text));
+            }
             return;
         }
         if role == Role::Type && word {
@@ -460,7 +505,9 @@ impl Walk<'_> {
             if open.kind.is(Kind::CONTAINER) {
                 containers += 1;
                 let own = self.open.last().is_some_and(|last| last.span == open.span);
-                if !own || token.named && open.children != 1 {
+                // In `T[]` the name is the one of the elements.
+                let element = open.kind.is(Kind::ARRAY) || open.children != 1;
+                if !own || token.named && element {
                     return false;
                 }
             }
