@@ -171,6 +171,8 @@ break.
   functions that are `exact` because they use the same outer names. It no longer prints `SOUND`
   when no results were compared, and lists `exact` pairs whose symbolic traces differ apart from
   the other leads.
+- Update `serde` to 1.0.230 and `serde_json` to 1.0.157, which fix RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0659. The previous `serde` release was withdrawn.
 
 ## [0.22.1] - 2026-11-22
 
