@@ -18,6 +18,8 @@ use crate::variable_writes::{
 const DESTRUCTURED_TAG: u64 = 0x4445_5354_5255;
 /// `[old, new]`: a write on only one path of the expression.
 const MAYBE_WRITTEN_TAG: u64 = 0x4D41_5942_4557;
+/// `[result]`: an operator whose operand reads memory after an earlier operand stored to it.
+const READ_AFTER_STORE_TAG: u64 = 0x5245_4144_5354;
 /// `[old, closure]`: a closure that assigns the variable exists.
 const CAPTURED_TAG: u64 = 0x4341_5054_5552;
 /// `[old]`: a call that may have run such a closure.
@@ -50,6 +52,50 @@ impl<'a> Builder<'a> {
                 let is_call = self.il.kind(node) == NodeKind::Call;
                 writes || (is_call && kids.iter().any(|kid| passed(kid).is_some()))
             }
+        }
+    }
+
+    /// Keep the operand order of `o[0]++ * o[0]`: both reads of `o[0]` are one value here, but
+    /// the second one sees the store. `value` is what `expr` evaluated to.
+    pub(in crate::value_graph) fn keep_store_order(
+        &mut self,
+        expr: NodeId,
+        value: ValueId,
+    ) -> ValueId {
+        let may_reorder = match self.il.node(expr).payload {
+            Payload::Op(op) => !matches!(op, Op::And | Op::Or),
+            _ => false,
+        };
+        let stored = |&kid: &NodeId| self.any_below(kid, |node| self.stores_to_memory(node));
+        let mut kids = self.il.children(expr).iter();
+        let read_later = kids.any(stored)
+            && kids.any(|&kid| self.any_below(kid, |node| self.reads_memory(node)));
+        if !(may_reorder && read_later) {
+            return value;
+        }
+        let tag = combine(READ_AFTER_STORE_TAG, self.valued_subtree_hash(expr));
+        self.mk(ValOp::Opaque(tag), vec![value])
+    }
+
+    fn any_below(&self, node: NodeId, holds: impl Fn(NodeId) -> bool + Copy) -> bool {
+        let mut kids = self.il.children(node).iter();
+        holds(node) || kids.any(|&kid| self.any_below(kid, holds))
+    }
+
+    fn stores_to_memory(&self, node: NodeId) -> bool {
+        let target = self.il.children(node).first();
+        self.il.kind(node) == NodeKind::Assign
+            && target.is_some_and(|&target| self.any_below(target, |node| self.reads_memory(node)))
+    }
+
+    fn reads_memory(&self, node: NodeId) -> bool {
+        match (self.il.kind(node), self.il.node(node).payload) {
+            (NodeKind::Index, _) => true,
+            // `n++` is a field that lowering made up.
+            (NodeKind::Field, Payload::Name(name)) => {
+                !self.interner.resolve(name).starts_with('\\')
+            }
+            _ => false,
         }
     }
 

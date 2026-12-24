@@ -3,19 +3,26 @@
 //! `log(a) > log(b)` and `log(b) < log(a)` have equal values, but they run the two calls in a
 //! different order. Sorting or mirroring operands must keep that order when it can be observed.
 
-use nose_il::{Builtin, Il, NodeId, NodeKind, Op, Payload};
+use crate::variable_writes::Writes;
+use nose_il::{Builtin, Il, Interner, NodeId, NodeKind, Op, Payload};
+use rustc_hash::FxHashSet;
 
 /// Whether evaluating `operands` in another order gives the same values and effects: at most
 /// one of them has an effect, and then no other one can observe it.
-pub(super) fn any_order(il: &Il, operands: &[NodeId]) -> bool {
+pub(super) fn any_order(il: &Il, interner: &Interner, operands: &[NodeId]) -> bool {
     let mut effectful = operands.iter().filter(|&&n| has_effect(il, n));
     let Some(first) = effectful.next() else {
         return true;
     };
-    effectful.next().is_none()
-        && operands
-            .iter()
-            .all(|n| n == first || !observes_effects(il, *n))
+    if effectful.next().is_some() {
+        return false;
+    }
+    // `n++ < n` compares the old value with the new one, and `n > n++` the old with the old.
+    let mut writes = Writes::default();
+    writes.add(il, interner, *first, &FxHashSet::default());
+    operands
+        .iter()
+        .all(|n| n == first || !(observes_effects(il, *n) || writes.change(il, *n)))
 }
 
 fn has_effect(il: &Il, node: NodeId) -> bool {

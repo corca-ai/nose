@@ -282,7 +282,7 @@ impl Rewriter<'_> {
                 return self.fold_arith(op, span, &leaves);
             }
             let operands: Vec<(NodeId, u64)> = leaves.iter().map(|&c| self.rewrite(c)).collect();
-            let any_order = operand_order::any_order(self.old, &leaves);
+            let any_order = operand_order::any_order(self.old, self.interner, &leaves);
             return self.build_assoc(op, span, operands, any_order);
         }
         let kids = self.old.children(old_id).to_vec();
@@ -292,7 +292,7 @@ impl Rewriter<'_> {
         let operators = semantics(self.old.meta.lang).operators();
         let mirrored = operators
             .comparison_direction(op)
-            .filter(|_| operand_order::any_order(self.old, &kids));
+            .filter(|_| operand_order::any_order(self.old, self.interner, &kids));
         if let Some(contract) = mirrored {
             // Canonicalize comparison direction by reflecting the order: `a > b` → `b < a`
             // (`normalize.value_graph.compare`), `a >= b` → `b <= a`.
@@ -338,11 +338,12 @@ impl Rewriter<'_> {
     ) -> (NodeId, u64) {
         let (l, lh) = self.rewrite(k0);
         let (r, rh) = self.rewrite(k1);
-        let (a, ah, bb, bh) = if lh <= rh || !operand_order::any_order(self.old, &[k0, k1]) {
-            (l, lh, r, rh)
-        } else {
-            (r, rh, l, lh)
-        };
+        let (a, ah, bb, bh) =
+            if lh <= rh || !operand_order::any_order(self.old, self.interner, &[k0, k1]) {
+                (l, lh, r, rh)
+            } else {
+                (r, rh, l, lh)
+            };
         self.emit(NodeKind::BinOp, Payload::Op(op), span, &[a, bb], &[ah, bh])
     }
 
@@ -386,7 +387,7 @@ impl Rewriter<'_> {
             0 => self.emit_lit_int(konst.unwrap_or(identity), span),
             1 => rest.into_iter().next().expect("len 1"),
             _ => {
-                let any_order = operand_order::any_order(self.old, leaves);
+                let any_order = operand_order::any_order(self.old, self.interner, leaves);
                 self.build_assoc(op, span, rest, any_order)
             }
         }

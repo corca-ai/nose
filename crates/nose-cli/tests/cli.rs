@@ -20,6 +20,8 @@ mod generated_surfaces;
 mod initial_values;
 #[path = "cli/modes.rs"]
 mod modes;
+#[path = "cli/operand_writes.rs"]
+mod operand_writes;
 #[path = "cli/outer_names.rs"]
 mod outer_names;
 #[path = "cli/query_base.rs"]

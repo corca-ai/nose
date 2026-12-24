@@ -38,6 +38,8 @@ break.
   such as two lists that start empty (`befores.append(x)` and `afters.append(x)`). The initial
   value now stands for the variable only if the file does nothing but read it; a Swift `var`
   never qualifies.
+- Fix `exact` claims for operators whose one operand changes what the other one reads
+  (`n++ < n` and `n > n++`, `a[0]++ * a[0]` and `a[0] * a[0]++`).
 - Keep a proven `exact` pair visible when a similar copy exists: the pair is now also reported
   as a family of its own instead of only as part of a `similar` family.
 - Fix analysis that never finished on short nested source: runs of `-` or `+`,

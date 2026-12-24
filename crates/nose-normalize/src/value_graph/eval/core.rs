@@ -50,7 +50,10 @@ impl<'a> Builder<'a> {
         // current kind the node whose handler mints an `Opaque`, not a just-evaluated child.
         let prev_kind = self.cur_il_kind;
         self.cur_il_kind = Some(self.il.node(expr).kind);
-        let v = self.eval_inner(expr, env);
+        let mut v = self.eval_inner(expr, env);
+        if self.writing_operands.contains(&expr) {
+            v = self.keep_store_order(expr, v);
+        }
         if let Some(spans) = &mut self.witness_spans {
             spans.observe(v, self.il.node(expr).span);
         }

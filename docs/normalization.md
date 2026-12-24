@@ -201,6 +201,9 @@ Guiding constraints for every pass:
   Module-binding facts respect alpha's per-function cid spaces: top-level assignment cids may
   resolve back to module symbols, but cids inside functions and lambdas are local and never
   prove or shadow a module binding by table index alone.
+  Operands trade places only when neither can notice: in `n++ < n` the second operand reads what
+  the first one wrote, so it is not mirrored to `n > n++`. An operator that reads memory after
+  an earlier operand stored to memory keeps its written form.
   The initial value of such a binding replaces its name only when it also tells what the name
   holds later. A collection qualifies if it starts with elements and every use in the file
   only reads it; storing it elsewhere, returning it or calling an unknown method on it rules it
