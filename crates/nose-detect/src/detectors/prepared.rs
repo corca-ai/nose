@@ -1,5 +1,6 @@
 //! Exact multiset intersections shared across a row of structural comparisons.
 use super::{ScoreInputs, StructuralDetector, UnitFeat};
+use crate::exact_policy::Unread;
 use rustc_hash::FxHashMap;
 use std::cell::OnceCell;
 
@@ -17,7 +18,7 @@ pub trait PreparedScores: Sync {
     fn row(&self, left: usize, right: &[usize]) -> Vec<f64>;
 }
 
-pub(super) struct ExactScores(Vec<Option<usize>>);
+pub(super) struct ExactScores(Vec<Option<(usize, Unread)>>);
 
 impl ExactScores {
     pub(super) fn new(units: &[&UnitFeat]) -> Self {
@@ -30,7 +31,8 @@ impl ExactScores {
                         return None;
                     }
                     let next = values.len();
-                    Some(*values.entry(unit.value.as_slice()).or_insert(next))
+                    let value = *values.entry(unit.value.as_slice()).or_insert(next);
+                    Some((value, Unread::of(unit)))
                 })
                 .collect(),
         )
@@ -41,12 +43,9 @@ impl PreparedScores for ExactScores {
     fn row(&self, left: usize, right: &[usize]) -> Vec<f64> {
         right
             .iter()
-            .map(|&right| {
-                if self.0[left].is_some() && self.0[left] == self.0[right] {
-                    1.0
-                } else {
-                    0.0
-                }
+            .map(|&right| match (self.0[left], self.0[right]) {
+                (Some(a), Some(b)) if a.0 == b.0 && a.1.agrees(b.1) => 1.0,
+                _ => 0.0,
             })
             .collect()
     }

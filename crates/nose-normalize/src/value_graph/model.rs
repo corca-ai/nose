@@ -199,6 +199,8 @@ pub(super) struct Builder<'a> {
     pub(super) cur_span: Option<Span>,
     /// Operation keys that stand for an unproven operation or fold one in.
     pub(super) unproven_keys: FxHashSet<u64>,
+    /// Operands that a key without arguments stands for; see `review.rs`.
+    pub(super) hidden_operands: Vec<ValueId>,
     /// Per node: its hash depends on an unproven operation.
     pub(super) unproven: Vec<bool>,
     /// Label unproven occurrences by first use instead of by source position.

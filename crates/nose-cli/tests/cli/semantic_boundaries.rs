@@ -6,6 +6,8 @@ mod python_async_protocol;
 mod ruby_yield_protocol;
 #[path = "semantic_boundaries/source_effects.rs"]
 mod source_effects;
+#[path = "semantic_boundaries/unread_source.rs"]
+mod unread_source;
 
 #[test]
 fn query_mode_semantic_rejects_cross_receiver_field_state() {

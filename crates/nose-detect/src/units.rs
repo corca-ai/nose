@@ -32,7 +32,7 @@ use gates::{
 pub use gates::{unit_path_class, ProductUnitAdmission};
 pub(crate) use model::abstraction_family_witness;
 pub use model::UnitFeat;
-use nose_il::{Il, Interner, NodeId, NodeKind, Payload, Span, UnitKind};
+use nose_il::{Il, Interner, NodeId, NodeKind, Payload, Span, UnitKind, UnreadDigest};
 use nose_semantics::ValueLaw;
 #[cfg(test)]
 pub(crate) use product::default_product_oracle_fragments;
@@ -77,6 +77,7 @@ struct GatedUnit {
     exact_safe: bool,
     value: Vec<u64>,
     review_value: Option<nose_normalize::ReviewValueFingerprint>,
+    unread: UnreadDigest,
     lits: Vec<u64>,
     returns: Vec<u64>,
     pure_single_return: bool,
@@ -306,8 +307,9 @@ fn unit_fingerprints(
 ) -> (
     nose_normalize::FingerprintLawBundle,
     Option<nose_normalize::ReviewValueFingerprint>,
+    Vec<Span>,
 ) {
-    let (mut features, mut review) = nose_normalize::value_fingerprint_with_review(
+    let (mut features, mut review, unused) = nose_normalize::value_fingerprint_with_review(
         ctx.il,
         root,
         header,
@@ -318,7 +320,7 @@ fn unit_fingerprints(
     if let Some(review) = &mut review {
         bind_optional_fragment_control_identity(ctx.il, root, fragment, &mut review.values);
     }
-    (features, review)
+    (features, review, unused)
 }
 
 fn gate_unit(
@@ -400,6 +402,7 @@ fn gate_unit(
             (pure_single_return, cond_sinks, used_length_contract),
         ),
         review_value,
+        unused_params,
     ) = unit_fingerprints(ctx, root, header, fragment_kind);
     let value_ms = UnitTimer::elapsed(value_start);
 
@@ -433,12 +436,15 @@ fn gate_unit(
         skip(unit_timer, safe_ms, value_ms);
         return None;
     }
+    let (start, end) = (span.start_byte, span.end_byte);
+    let unread = UnreadDigest::of(&ctx.il.unread, start, end, &unused_params);
     Some(GatedUnit {
         span,
         pre,
         exact_safe,
         value,
         review_value,
+        unread,
         lits,
         returns,
         pure_single_return,
@@ -472,6 +478,7 @@ fn extract_unit(
         exact_safe,
         value,
         review_value,
+        unread,
         lits,
         returns,
         pure_single_return,
@@ -555,6 +562,7 @@ fn extract_unit(
         semantic_laws,
         semantic_pack_near_protocols: Vec::new(),
         exact_safe,
+        unread,
         fragment_kind,
         proof_facts,
     })

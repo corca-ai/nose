@@ -38,7 +38,8 @@ mod value_graph;
 mod variable_writes;
 
 pub use commutative::{
-    node_tag, node_tag_valued, shape_tag, shape_tag_valued, subtree_hashes, valued_tree_hash,
+    node_tag, node_tag_valued, renamed_shape_tag, shape_tag, shape_tag_valued, subtree_hashes,
+    valued_tree_hash,
 };
 pub use interp::{
     behavior_equiv, behavior_has_sym, keyed_membership_value, run_unit, run_unit_observing_exit,
@@ -181,6 +182,7 @@ pub(crate) fn finalize_rebuild(
     };
     let mut out = builder.finish(new_root, meta, units, cid_names);
     (*out.evidence_mut()) = old.evidence.clone();
+    out.edit().unread = old.unread.clone();
     out
 }
 

@@ -213,6 +213,10 @@ fn syntax_regions_preserve_original_bytes_and_embedded_offsets() {
 }
 
 fn mode_query(project: &Project, mode: &str, cache: bool) -> Value {
+    sized_query(project, mode, "8", cache)
+}
+
+fn sized_query(project: &Project, mode: &str, min_size: &str, cache: bool) -> Value {
     let mut args = vec![
         "query",
         ".",
@@ -221,7 +225,7 @@ fn mode_query(project: &Project, mode: &str, cache: bool) -> Value {
         "--mode",
         mode,
         "--min-size",
-        "8",
+        min_size,
         "--min-lines",
         "3",
         "--format",
@@ -275,25 +279,23 @@ fn abstraction_review_survives_moves_and_representative_reversal() {
 
 #[test]
 fn bounded_windows_keep_original_bytes_on_cached_movement_and_reject_edits() {
+    // Smaller units would match by themselves and need no window.
     let project = Project::new();
     let source = r#"int set_option(const char *name, const char *value) {
-  if (!strcmp(name, "progress")) {
-    if (!strcmp(value, "true")) options.progress = 1;
-    else if (!strcmp(value, "false")) options.progress = 0;
-    else return -1;
-    return 0;
-  }
-  if (!strcmp(name, "deepen-relative")) {
-    if (!strcmp(value, "true")) options.deepen_relative = 1;
-    else if (!strcmp(value, "false")) options.deepen_relative = 0;
-    else return -1;
-    return 0;
-  }
-  return 1;
+  int seen = 0;
+  if (!strcmp(value, "true")) options.progress = 1;
+  else if (!strcmp(value, "false")) options.progress = 0;
+  else return -1;
+  seen = remember(name, options.progress);
+  for (int i = 0; i < seen; i++) limits[i] = fetch(name, i);
+  if (!strcmp(value, "true")) options.deepen_relative = 1;
+  else if (!strcmp(value, "false")) options.deepen_relative = 0;
+  else return -1;
+  return seen;
 }
 "#;
     project.write("options.c", source);
-    let before = mode_query(&project, "near", false);
+    let before = sized_query(&project, "near", "32", false);
     assert!(before["families"]
         .as_array()
         .unwrap()
@@ -301,12 +303,12 @@ fn bounded_windows_keep_original_bytes_on_cached_movement_and_reject_edits() {
         .any(|f| f["witness"] == "bounded-window"));
     let keys = review_keys(&before);
     for _ in 0..2 {
-        assert_same_analysis(&before, &mode_query(&project, "near", true));
+        assert_same_analysis(&before, &sized_query(&project, "near", "32", true));
     }
     let shifted = format!("// α header\r\n{source}");
     project.write("options.c", &shifted);
-    let moved = mode_query(&project, "near", true);
-    assert_same_analysis(&moved, &mode_query(&project, "near", false));
+    let moved = sized_query(&project, "near", "32", true);
+    assert_same_analysis(&moved, &sized_query(&project, "near", "32", false));
     assert_eq!(review_keys(&moved), keys);
     for family in moved["families"].as_array().unwrap() {
         for loc in family["locations"].as_array().unwrap() {
@@ -320,9 +322,15 @@ fn bounded_windows_keep_original_bytes_on_cached_movement_and_reject_edits() {
         }
     }
     std::fs::rename(project.0.join("options.c"), project.0.join("moved.c")).unwrap();
-    assert_eq!(review_keys(&mode_query(&project, "near", true)), keys);
+    assert_eq!(
+        review_keys(&sized_query(&project, "near", "32", true)),
+        keys
+    );
     project.write("moved.c", &source.replace("return -1", "return -2"));
-    assert_ne!(review_keys(&mode_query(&project, "near", false)), keys);
+    assert_ne!(
+        review_keys(&sized_query(&project, "near", "32", false)),
+        keys
+    );
 }
 
 #[test]

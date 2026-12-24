@@ -231,6 +231,7 @@ pub fn rank_families(report: &Report) -> Vec<RefactorFamily> {
                             && !is_same_unit(&kept[ki])
                             && (!is_connected(&kept[ki]) || is_connected(&f))
                             && (!is_same_unit(&f) || same_sites(&kept[ki], &f))
+                            && !hides_proof(&kept[ki], &f)
                             && subsumes(&kept[ki], &f))
                         .then_some(ki)
                     })
@@ -325,6 +326,23 @@ fn site_ranges(f: &RefactorFamily) -> Vec<(&str, u32, u32)> {
         .collect::<Vec<_>>();
     sites.sort_unstable();
     sites
+}
+
+/// Whether `inner` proves equal what `outer` calls similar at the very same sites. Dropping it
+/// would drop the claim; a proof about smaller parts of the sites stays covered.
+fn hides_proof(outer: &RefactorFamily, inner: &RefactorFamily) -> bool {
+    let kind = |family: &RefactorFamily| family.witness.as_ref().map(|witness| witness.kind());
+    kind(inner) == Some("exact-value-graph")
+        && matches!(
+            kind(outer),
+            Some("structural-similarity" | "shared-sub-dag")
+        )
+        && inner.locations.iter().all(|i| {
+            outer
+                .locations
+                .iter()
+                .any(|o| (&o.file, o.start_line, o.end_line) == (&i.file, i.start_line, i.end_line))
+        })
 }
 
 /// Does family `outer` subsume `inner` — i.e. every `inner` site lands on (mostly

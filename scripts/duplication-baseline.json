@@ -1,6 +1,277 @@
 {
   "accepted_families": [
     {
+      "fingerprint": "06adbb3d97063e68090a914a850ebd0eeeda5f0dd3960a6ee4724d2f73bf14ea",
+      "display_family_id": "5cc506244f0d988f",
+      "scope": "prod",
+      "witness": "similar",
+      "members": [
+        {
+          "file": "crates/nose-frontend/src/go.rs",
+          "symbol": "lower",
+          "region_key": "3b20d0bad7fba6a9c275feed385835ffd466f9b82e7533c6a37cc216003be3af",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/java.rs",
+          "symbol": "lower",
+          "region_key": "8e89c0faa537b3ebd0a24db2e01c0de7a9ad6da884aca9c7fbee39ab15037225",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/python.rs",
+          "symbol": "lower",
+          "region_key": "ed4f352b3ed4342f9e6f24082c5d536b8f6cb8472a2523db847207a79f891861",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/rust.rs",
+          "symbol": "lower",
+          "region_key": "601410bf68c0e7860f762995eaf2056149c727a3d643a005723982315efe1de8",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/swift.rs",
+          "symbol": "lower",
+          "region_key": "075108a9c522ae603a4c556713c9b85108b32fee1c945159cebbbbfd278af79b",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        }
+      ]
+    },
+    {
+      "fingerprint": "b77c16311aa7dd2999348de641a8b5adfdc7b2b7107968be7a0647c13c73948b",
+      "display_family_id": "a7de2032f65d585c",
+      "scope": "test",
+      "witness": "similar",
+      "members": [
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "js_like_builtin_array_evidence",
+          "region_key": "00121b8f524663550cbd7aa06e0984f23b2ac7cc57dc545cb32982214fb66fb0",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "java_stdlib_math_evidence",
+          "region_key": "035afcc2aec15987962e8a6f3060e0ccd5a8c9b40b6611cd4c9260b789b94324",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "rust_stdlib_integer_method_evidence",
+          "region_key": "435b424dc463909ef24b74796b3ac006400d4b6792eda2702d6091252cd352f7",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "js_like_builtin_static_index_membership_evidence",
+          "region_key": "5b33dffb24f7349117e64ab08b2613479548b892b7ff982b363ea1e845964fd7",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "js_like_builtin_collection_constructor_evidence",
+          "region_key": "7ea6a88f6e2f030223fbfdf376fe879c01a3d1bca3365238a96b405f1e6a814d",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "java_guava_immutable_collection_factory_evidence",
+          "region_key": "99403115a987c7e30892fdcfc75f58f4adb455bf890e753bc2a63a551de0883c",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "rust_sequence_hof_adapter_evidence",
+          "region_key": "a2593debf808536b5dd63076787ffd6f380fc86841576e2c065b9047bbee3658",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "map_key_view_protocol_evidence",
+          "region_key": "e1cd19a7f565a5c6b5d54fdd00b7a1bba06b3f4d0de7990a3af7fc0a92696cbe",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "map_get_protocol_evidence",
+          "region_key": "e7f0bb194af2596f9922f1f5374b63c038da5bde0a6774b01bac06533b21f624",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        }
+      ]
+    },
+    {
+      "fingerprint": "36369018d917f41babb1f0a7c6b911e227b1808cce65fdc6dfc8f2722d44f4ef",
+      "display_family_id": "06f4a81da1fb1bf3",
+      "scope": "test",
+      "witness": "similar",
+      "members": [
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "swift_stdlib_map_factory_evidence",
+          "region_key": "0a259910cb32826ab5961e3b2131f601abcd85f4687bcc9c6b9ec7bd1d06e843",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "java_stdlib_map_factory_evidence",
+          "region_key": "0d35d1a8cd40da1e4739b1c85f067a61f1ed0eb9bb68d5d4aa822828f6e80057",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "python_builtin_collection_factory_evidence",
+          "region_key": "4589b72683f0ce948ee8106d9b42905c2790713492847d4324cc0cbdaaff57ab",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "swift_stdlib_collection_factory_evidence",
+          "region_key": "544288ffff3751b5df8476fae1414fd9e41787dab3e6cfa7b72b014996dbcb3e",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "python_stdlib_collection_factory_evidence",
+          "region_key": "5f72a565563ca537e9a5f7abeba5d360d5c1396023c3489b29251beb4b748a71",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "python_iterator_builtin_protocol_builtin_evidence",
+          "region_key": "8dbc9f67c7be613f2ae080c25b770efd079e930cb65d49d7de2672f7b4be92ae",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "java_stdlib_collection_factory_evidence",
+          "region_key": "8fbe542ad6339109cb38cfefc09804bd4fb53084f7f2b4c0edb38c462ee6978d",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "java_stdlib_collection_constructor_evidence",
+          "region_key": "d84704106e559fa3f0d484b39449ae80d749b893bec3ff312907abab2ed72e84",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/tests/support/library_api.rs",
+          "symbol": "python_iterator_builtin_protocol_evidence",
+          "region_key": "e7eeedea5fa1b6946384ab55912d789d07ca0049468310c0f61b1ff526a94fd6",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        }
+      ]
+    },
+    {
+      "fingerprint": "bf7d388436bb806ec31bf181b97b5ecfd908ad8d7ace8775c6d3957455aff729",
+      "display_family_id": "76b0ad6870ef87d8",
+      "scope": "test",
+      "witness": "similar",
+      "members": [
+        {
+          "file": "crates/nose-semantics/src/tests/library_api_evidence/records.rs",
+          "symbol": "rust_stdlib_integer_method_record",
+          "region_key": "01163207bcfb30f9e6759257a65d1517a91e64bd71f694fbfaeebf9c44eeed23",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-semantics/src/tests/library_api_evidence/records.rs",
+          "symbol": "java_stdlib_math_record",
+          "region_key": "77f1f4cfaa14979e4effd427c2e0ffbb4564a90723ecb3597dd82e3e9cf42662",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-semantics/src/tests/library_api_evidence/records.rs",
+          "symbol": "rust_stdlib_option_record",
+          "region_key": "c77ad37848e29b825aa35ddc31fb0429244360e97f6cfb4258d88d45070dfed9",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-semantics/src/tests/library_api_evidence/records.rs",
+          "symbol": "rust_stdlib_result_record",
+          "region_key": "dec63a61ffb00bb07b61f492779943f1f96cfcacd21dc092d33fa23866167788",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-semantics/src/tests/library_api_evidence/records.rs",
+          "symbol": "python_iterator_builtin_protocol_record",
+          "region_key": "f56fd03890c4ea1eadab44574dabd21d561bee45eddcc0c38e0ecdfc7530671a",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-semantics/src/tests/library_api_evidence/records/receiver_records.rs",
+          "symbol": "iterator_identity_adapter_record",
+          "region_key": "42e148831515f2f0d9d8e4045e72a07699a17df782637a422f67e102906164be",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        }
+      ]
+    },
+    {
+      "fingerprint": "b92328e6f8e6e640c40c1208859fcfbebe59340e10d14bdf6c6f94d251148dc7",
+      "display_family_id": "80748caf8d8f3685",
+      "scope": "test",
+      "witness": "similar",
+      "members": [
+        {
+          "file": "crates/nose-frontend/src/js_ts/tests/support.rs",
+          "symbol": "source_binding_count",
+          "region_key": "71c50408eba4e6eaf22fa3fdb8a05b7100baf1f46522f7ffea4d4dcca5208040",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/js_ts/tests/support.rs",
+          "symbol": "source_operator_evidence_count",
+          "region_key": "732a6b46d299ebc504e23a04409a9ebaf95c2b8e761f9bc22090bec1e7ceaf2f",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/rust/tests.rs",
+          "symbol": "source_range_count",
+          "region_key": "5e41c5d544b22ad2fd326c7270110bdc871338007669d7658d4d760ca272e16e",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/rust/tests.rs",
+          "symbol": "source_pattern_count",
+          "region_key": "b5f09558f2de3a7f04badccc0de46e1023fd277b20971a4341ef6a4ebf63bb15",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        }
+      ]
+    },
+    {
       "fingerprint": "314abcf092c675aebfb0a64f661d384a5b24ef5c8ab8d51cbc7f069386aa6cd8",
       "display_family_id": "9afe4f9ea695863d",
       "scope": "prod",
@@ -89,6 +360,49 @@
       ]
     },
     {
+      "fingerprint": "43213a3bff57e6a5e0c6cdf692992e635dccb5856aab9812a4e34c93b3047dce",
+      "display_family_id": "d0c797261cd8854f",
+      "scope": "test",
+      "witness": "similar",
+      "members": [
+        {
+          "file": "crates/nose-frontend/src/swift/tests/async_protocols.rs",
+          "symbol": "throwing_closure_preserves_source_backed_exception_boundary",
+          "region_key": "286533aadad64643b05faca042175a991e0b71eb96c9ee400af02af7becdab2b",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/swift/tests/async_protocols.rs",
+          "symbol": "async_function_preserves_source_backed_async_boundary",
+          "region_key": "38f92ae1a901feeffaed70d13036f64161e7881fc7b35d4677ac385168375d91",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/swift/tests/async_protocols.rs",
+          "symbol": "rethrowing_function_preserves_source_backed_exception_boundary",
+          "region_key": "9356cac5c6fb4a978376f4d977ce214ac2a82061017f63636db4fbd87f57b9a1",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/swift/tests/async_protocols.rs",
+          "symbol": "throwing_function_preserves_source_backed_exception_boundary",
+          "region_key": "ca37da8b33ee51869c3469ea1be99ed9ca412bd823f6f9b2b64f388551e15b69",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/swift/tests/async_protocols.rs",
+          "symbol": "typed_throwing_function_preserves_source_backed_exception_boundary",
+          "region_key": "d6d4ca8fc3d9f65111e9a3f2199fc1ea78f703e561a358403bbd8b0cbe980225",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        }
+      ]
+    },
+    {
       "fingerprint": "4495d8a73067f6b281ca5a5495021c72344ded22fd4cad059ecfe573630146b5",
       "display_family_id": "6a3a34293d55dfb1",
       "scope": "prod",
@@ -161,6 +475,28 @@
       ]
     },
     {
+      "fingerprint": "4de50d961c926f0086baf9aad894c55b63a61953a62b66f4532e75c063ca0f83",
+      "display_family_id": "15b3a8e13923d625",
+      "scope": "test",
+      "witness": "similar",
+      "members": [
+        {
+          "file": "crates/nose-semantics/src/tests/library_api_evidence/admission_resolvers/pack_resolvers_2.rs",
+          "symbol": "admitted_collection_factory_resolver_requires_api_occurrence_evidence",
+          "region_key": "b64cf18d512971227118bad459f627a9c8ef401df9e85fcd7d867b589cde06f1",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-semantics/src/tests/library_api_evidence/admission_resolvers/pack_resolvers_2.rs",
+          "symbol": "admitted_rust_std_collection_factory_resolver_requires_pack_provenance",
+          "region_key": "ed213acffd99bcc90309334f49b83cf773b8971ccf5b81da2655deb20f85cabb",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        }
+      ]
+    },
+    {
       "fingerprint": "726919b3bc1ad60dba3760c25fccda4829c7dce81c9404219ef52e708ddd7e16",
       "display_family_id": "97d79350b346d30f",
       "scope": "test",
@@ -213,6 +549,28 @@
             11,
             16
           ]
+        }
+      ]
+    },
+    {
+      "fingerprint": "155e08141bfb6c364be6621c2177f7183b160cd1366a087c694fceec1e9cab36",
+      "display_family_id": "a98fcc37fe65b1f5",
+      "scope": "test",
+      "witness": "similar",
+      "members": [
+        {
+          "file": "crates/nose-semantics/src/tests/library_api_evidence/admission_resolvers/array.rs",
+          "symbol": "admitted_array_from_resolver_requires_array_builtin_pack_provenance",
+          "region_key": "a969302f426ef182e84bf2769359eb042182b5c323f6948bab1d8163a6f1b794",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-semantics/src/tests/library_api_evidence/admission_resolvers/promise.rs",
+          "symbol": "admitted_promise_resolve_resolver_requires_qualified_global_proof",
+          "region_key": "f3d110973fd8886a684442caa12fbc49a995ebb4194bf023514b43135d10ac28",
+          "enclosing": null,
+          "shared_subdag_offsets": null
         }
       ]
     },
@@ -797,15 +1155,43 @@
       ]
     },
     {
-      "fingerprint": "30bda9914306fa167cd9c07576274581eb4ca046172903b9c8789188b38f453b",
-      "display_family_id": "f7930f07c08252f5",
+      "fingerprint": "228efc0cf4418f73f39c7a601ad663975425f6383cc4587e7c5f901dd1ca529a",
+      "display_family_id": "a83cec3560a3b5bd",
+      "scope": "prod",
+      "witness": "subdag",
+      "members": [
+        {
+          "file": "crates/nose-normalize/src/value_graph/collections/elements.rs",
+          "symbol": null,
+          "region_key": "5c923761e33d4c1dcf82e6e5a8bb8fcd45ed170efc5cc76c0db9beaa77342339",
+          "enclosing": null,
+          "shared_subdag_offsets": [
+            58,
+            58
+          ]
+        },
+        {
+          "file": "crates/nose-normalize/src/value_graph/control/returns.rs",
+          "symbol": null,
+          "region_key": "a6f474f31fbc935b31691fac197f0635034bd5ae3008a04b982d1f9460f86aee",
+          "enclosing": null,
+          "shared_subdag_offsets": [
+            308,
+            308
+          ]
+        }
+      ]
+    },
+    {
+      "fingerprint": "e775367b7f392742dbddd2a7a6a9d10e753d193d13aaaf3c71ff0cc6faeec082",
+      "display_family_id": "9c87f6adc40ff7ce",
       "scope": "prod",
       "witness": "similar",
       "members": [
         {
           "file": "crates/nose-normalize/src/value_graph/canonicalize/ordering.rs",
-          "symbol": "any_in_value",
-          "region_key": "e3a4ae9ba40be3528657fa689f4cae96dd014de817006791d4085b5c468ca250",
+          "symbol": null,
+          "region_key": "9c8dfa531dfe5574020f3070ab2d7e5ce117a4a6961ec9d2e4ad08995bede833",
           "enclosing": null,
           "shared_subdag_offsets": null
         },
@@ -847,6 +1233,67 @@
       ]
     },
     {
+      "fingerprint": "f069e92256b920d2421c75608017ce0abadc68b7b7f3298eeab34663ec3268d3",
+      "display_family_id": "31bc1bc72ce374c4",
+      "scope": "prod",
+      "witness": "similar",
+      "members": [
+        {
+          "file": "crates/nose-normalize/src/algebra.rs",
+          "symbol": "generic",
+          "region_key": "a2519d84dd31d4ebae541fd47165487add17f5ff5a81c9a460e019e9e74ff581",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/cfg_norm.rs",
+          "symbol": null,
+          "region_key": "a19c6621fb785fa08d8d69f9579b5050b34a3d612d555e6c40474a5ab8bab777",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/dataflow.rs",
+          "symbol": null,
+          "region_key": "b23d52d706a9b427205fe35ef24ca820d9cfa23f2d7c5dca8b9af0ff1c3f6b80",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/dce.rs",
+          "symbol": null,
+          "region_key": "e2584ba7d758fe2483ba0cecdcce0e3fdbf6d6f56fda64c192dbf7b66b2d3438",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/desugar.rs",
+          "symbol": "block",
+          "region_key": "d83afafddf5da2b7f8322b82e12ba2da4899b8f84ed9012edd2f127f21ff2418",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/recursion.rs",
+          "symbol": null,
+          "region_key": "3fbb44f6d421f4b86b8f86312747735f6efb3d53c83ab16fc6834734573fe2ab",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-normalize/src/desugar.rs",
+          "symbol": null,
+          "region_key": "0eb1e2bfbc03e125f3f5e7766c47189239b95d4555b27d2233fbcaf99e84b185",
+          "enclosing": {
+            "file": "crates/nose-normalize/src/desugar.rs",
+            "symbol": "emit_stmt",
+            "kind": "Function"
+          },
+          "shared_subdag_offsets": null
+        }
+      ]
+    },
+    {
       "fingerprint": "e6387ac76a0218e7b613f6337b51cf8b7e62344030d83114f2321142d1a26c42",
       "display_family_id": "12733370aba5dcad",
       "scope": "prod",
@@ -875,6 +1322,183 @@
             "symbol": "proven_local_binding_initializer_value",
             "kind": "Function"
           },
+          "shared_subdag_offsets": null
+        }
+      ]
+    },
+    {
+      "fingerprint": "e68503a9da5ab2da8c47881426d2c2456218f317ec0fdfc4f375c99904a60374",
+      "display_family_id": "5e97d8dd13ba26f2",
+      "scope": "test",
+      "witness": "exact",
+      "members": [
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/prefix.go",
+          "symbol": "Prefix",
+          "region_key": "e3727da7e43cf71d99ee49b3d077ba67540c303d0c64de3a0935c526888e98a2",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/prefix.java",
+          "symbol": "prefix",
+          "region_key": "0c72a42714ce5f1f579eb84f03ce72a3f7b6fb230ccede7672715eaf51501c96",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/prefix.py",
+          "symbol": "prefix",
+          "region_key": "306851e7bba79339079775e637fdba372efe5c00e1c0e9b6830c3bb0c08a2a45",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/prefix.rs",
+          "symbol": "prefix",
+          "region_key": "61dffcda74de699a1dc9fd9501fcd4c5406dd609b6962e2bad1629197ed98f95",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/prefix.swift",
+          "symbol": "prefix",
+          "region_key": "cd693c76ad9cce82421a3f045f5db477dfa3ba70f4b6145181ad35fcea026872",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/prefix.ts",
+          "symbol": "prefix",
+          "region_key": "553d441713c10a346e4bc3c3a3ccb28b456c416d7c4e08f47d3eaad2e8ef38dc",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/shadowed_constructor_patch.ts",
+          "symbol": "shadowedPatch",
+          "region_key": "545b4e4ba36c00f14392847dfc8656bd7a3817e307596d7b771a802aa0ed46cf",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_552/literal_py.py",
+          "symbol": "literal_prefix",
+          "region_key": "0fc34044596463f907c1945bfb55a4e4f91cad12fbd31b0315fe1912e5659c72",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_552/local_binding_swift.swift",
+          "symbol": "localBindingPrefix",
+          "region_key": "371a3f6131f5753dbd3305b902d398b50e06235521324ab7f42ba32abf37502b",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_552/local_binding_ts.ts",
+          "symbol": "localBindingPrefix",
+          "region_key": "48708e50ad4e6714c84f02fee81131940acae2f3ebd17c074ff808832d01e133",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_552/module_binding_py.py",
+          "symbol": "module_binding_prefix",
+          "region_key": "283cc6486850ffa49b6d363712849b65a6ddee3f6f14d1719a6702138cdc6e09",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_552/module_binding_swift.swift",
+          "symbol": "moduleBindingPrefix",
+          "region_key": "9ed910a158562b0b21526f33f4626b69fcbac816107f844bd4799b2298f73d0a",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        }
+      ]
+    },
+    {
+      "fingerprint": "cafe1658450cb477dd21f9b31615c574a6ba60f0a1f6c49450e3579050da3ed8",
+      "display_family_id": "44aef70059712dff",
+      "scope": "test",
+      "witness": "exact",
+      "members": [
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/block_scoped_object_then_define_property.ts",
+          "symbol": "blockScopedObjectPatch",
+          "region_key": "edfca1e4e6d782f712f7562a1a0079aebc83d74ad63ef2a23658a7e1327f909b",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/block_scoped_string_then_global_patch.ts",
+          "symbol": "blockScopedStringPatch",
+          "region_key": "f59211980781554710fdde6dbb8d210b00f553e7b11686152b201a2478bd1ec4",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/conditional_patch.ts",
+          "symbol": "conditionalPatch",
+          "region_key": "e7fe1d72d4cdb51787b42489b3d10bbd6557bb8c38f445ddf5f9fa0152f5ba5b",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/define_property_patch.ts",
+          "symbol": "definePropertyPatch",
+          "region_key": "6b8702719b5d7c0d4a2dbda96f7b0c6cffe06e44d6e8a8d8dba001936d47310b",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/nested_param_object_define_property_patch.ts",
+          "symbol": "nestedParamObjectPatch",
+          "region_key": "06290e6f369ccc9c032cecac9d34698e742c9ac50906f63cb5228cbf6cc01f8c",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/nested_param_string_patch.ts",
+          "symbol": "nestedParamStringPatch",
+          "region_key": "9ff28e375390067916eec9eed49bbb65ae8a864bd833aff8e33cbb55886c53f8",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/nullable.ts",
+          "symbol": "nullable",
+          "region_key": "92a770b2ec43244125b1c302ada1024c551b6bcf8327f69965a4f417c9a33f3e",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/patched.ts",
+          "symbol": "patched",
+          "region_key": "954b7c805907605b688cc9429bde5267857f310af633503e3ce2fb66d7e6c487",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/patched_after.ts",
+          "symbol": "patchedAfter",
+          "region_key": "6941e8b35f1bc9d120d3cb6eab0927181c4095a5ecdceb9b4676fc69f0888178",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/prefix.js",
+          "symbol": "prefix",
+          "region_key": "c80af88d3856c94cd185473a0196967f361334310ecf6b89713e3dc2c455d853",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-cli/tests/fixtures/string_affix_550/string_object_wrapper.ts",
+          "symbol": "wrapper",
+          "region_key": "66d50a5e37acead0a5123920db09ecee7d9c6a266478575bc13500743014c00c",
+          "enclosing": null,
           "shared_subdag_offsets": null
         }
       ]
@@ -1137,9 +1761,38 @@
           "shared_subdag_offsets": null
         }
       ]
+    },
+    {
+      "fingerprint": "ce75d2994ac1b7808c65e8bcbeb3987fa11f12720f463a41b628afaaba1aae34",
+      "display_family_id": "3024ebbcb089b740",
+      "scope": "test",
+      "witness": "similar",
+      "members": [
+        {
+          "file": "crates/nose-frontend/src/c/tests.rs",
+          "symbol": "binops",
+          "region_key": "3b3c8fb4c8f0300cf1db6a553d3ec7968468668616e4f53200fcc1f40732ebee",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/c/tests.rs",
+          "symbol": "unary_ops",
+          "region_key": "fd556efab0e5fb112a329b14d991929785594a1e7bdce6d61211a1ad9801c8b1",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-frontend/src/c_test_update.rs",
+          "symbol": "binop_ops",
+          "region_key": "97739fff9f874655753796390fce01c16dcab92193ecb0c4e81dc8da21fd677e",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        }
+      ]
     }
   ],
-  "budget": 35,
+  "budget": 48,
   "fingerprint_schema": "nose.duplication-review.v1",
   "generated_by": "target/release/nose query crates all top=0 --mode near --min-value 40 --format json",
   "min_value": 40,

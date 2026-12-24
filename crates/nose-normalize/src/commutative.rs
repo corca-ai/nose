@@ -115,6 +115,25 @@ pub fn shape_tag_valued(kind: NodeKind, payload: Payload, interner: &Interner) -
     node_tag_valued(kind, shape_payload(kind, payload, interner), interner)
 }
 
+/// [`shape_tag`] for finding renamed copies: a name that is no canonical id, such as that of a
+/// called function, a member or a type, counts as some name, like a literal counts as some literal.
+/// What the names are is part of the value fingerprint, which exact matches compare.
+pub fn renamed_shape_tag(kind: NodeKind, payload: Payload, interner: &Interner) -> u64 {
+    match (kind, payload) {
+        (NodeKind::Var | NodeKind::Field | NodeKind::Call, Payload::Name(_)) => {
+            combine((kind as u64).wrapping_mul(0xF00D), 2_000_000)
+        }
+        // The name of unread syntax is its kind, for a literal followed by its text.
+        (NodeKind::Raw, Payload::Name(name)) => {
+            let name = interner.resolve(name);
+            let kind_name = name.split(':').next().unwrap_or(name);
+            let kind_hash = nose_il::stable_symbol_hash(kind_name);
+            combine((kind as u64).wrapping_mul(0xF00D), 2_000_000 ^ kind_hash)
+        }
+        _ => shape_tag(kind, payload, interner),
+    }
+}
+
 fn shape_payload(kind: NodeKind, payload: Payload, interner: &Interner) -> Payload {
     match payload {
         Payload::Cid(cid) => Payload::Cid(cid & ((1 << HIDING_SHIFT) - 1)),

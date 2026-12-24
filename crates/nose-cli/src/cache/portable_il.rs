@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
-const PORTABLE_IL_SCHEMA: u32 = 5;
+const PORTABLE_IL_SCHEMA: u32 = 6;
 const MAX_PORTABLE_IL_BYTES: usize = 512 * 1024 * 1024;
 // Portable IL is written on the foreground query path. Level 1 retains most of
 // the space saving for syntax trees while avoiding a large cold-cache CPU tax.
@@ -37,7 +37,7 @@ pub(super) fn source_digest(lang: nose_il::Lang, source: &[u8]) -> ContentDigest
 /// Full semantic/reporting identity of an IL, excluding only checkout-local path
 /// and process-local FileId/interner ids. Evidence records are hashed in full.
 pub(super) fn semantic_digest(il: &Il, interner: &Interner) -> ContentDigest {
-    let mut hasher = StableSha256::new(b"nose.portable-il.semantic.v1");
+    let mut hasher = StableSha256::new(b"nose.portable-il.semantic.v2");
     il.meta.lang.hash(&mut hasher);
     il.root.hash(&mut hasher);
     hash_len(&mut hasher, il.nodes.len());
@@ -80,6 +80,7 @@ pub(super) fn semantic_digest(il: &Il, interner: &Interner) -> ContentDigest {
     for record in &il.evidence {
         canonical_evidence(record, FileId(0)).hash(&mut hasher);
     }
+    il.unread.hash(&mut hasher);
     hasher.finish_digest()
 }
 

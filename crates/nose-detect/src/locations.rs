@@ -64,7 +64,7 @@ fn loc_with_analysis_key(
     loc
 }
 
-fn can_enclose_fragment(u: &UnitFeat) -> bool {
+pub(crate) fn can_enclose_fragment(u: &UnitFeat) -> bool {
     u.fragment_kind.is_none()
         && matches!(
             u.kind,

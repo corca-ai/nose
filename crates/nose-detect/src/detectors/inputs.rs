@@ -1,4 +1,4 @@
-use crate::UnitFeat;
+use crate::{exact_policy::Unread, UnitFeat};
 use std::hash::Hash;
 
 /// The complete input surface available to structural scoring. Class equality
@@ -11,6 +11,7 @@ pub(super) struct ScoreInputs<'a> {
     pub lits: &'a [u64],
     pub returns: &'a [u64],
     pub exact_safe: bool,
+    pub unread: Unread,
     pub anchors: ScoreAnchors<'a>,
     pub semantic_pack_near_protocols: &'a [nose_semantics::SemanticPackNearProtocol],
 }
@@ -49,6 +50,7 @@ impl<'a> From<&'a UnitFeat> for ScoreInputs<'a> {
             lits: &unit.lits,
             returns: &unit.returns,
             exact_safe: unit.exact_safe,
+            unread: Unread::of(unit),
             anchors: ScoreAnchors(&unit.anchors),
             semantic_pack_near_protocols: &unit.semantic_pack_near_protocols,
         }
@@ -228,6 +230,7 @@ mod tests {
             lits: &[],
             returns: &[],
             exact_safe: false,
+            unread: Unread::default(),
             anchors: ScoreAnchors(&[]),
             semantic_pack_near_protocols: &[],
         };

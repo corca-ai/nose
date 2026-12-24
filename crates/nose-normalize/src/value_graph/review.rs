@@ -20,6 +20,8 @@ pub struct ReviewValueFingerprint {
 ///
 /// `header` holds statements that run before `root` and belong to the same source region.
 ///
+/// The spans are those of parameters that no value depends on.
+///
 /// The returned features still hold the position-free hashes. A caller that compares
 /// units must first make every `unproven` hash distinct per unit.
 pub fn value_fingerprint_with_review(
@@ -28,11 +30,16 @@ pub fn value_fingerprint_with_review(
     header: &[NodeId],
     interner: &Interner,
     context: Option<&ValueFingerprintContext>,
-) -> (FingerprintLawBundle, Option<ReviewValueFingerprint>) {
+) -> (
+    FingerprintLawBundle,
+    Option<ReviewValueFingerprint>,
+    Vec<Span>,
+) {
     if let Some((v, l, r)) = crate::declarative_fingerprint(il, root, interner) {
         return (
             (v, l, r, Vec::new(), Vec::new(), (false, Vec::new(), false)),
             None,
+            Vec::new(),
         );
     }
     let mut builder = match context {
@@ -43,6 +50,7 @@ pub fn value_fingerprint_with_review(
     builder.region_header = header.to_vec();
     builder.build_unit_with_context(root, context);
     let unproven = (!builder.unproven_keys.is_empty()).then(|| builder.unproven_hashes());
+    let unused = builder.unused_parameters(root);
     let bundle = api::finish_fingerprint_law_bundle(builder);
     let review = unproven.map(|unproven| ReviewValueFingerprint {
         values: bundle.0.clone(),
@@ -50,10 +58,48 @@ pub fn value_fingerprint_with_review(
         cond_sinks: bundle.5 .1.clone(),
         unproven,
     });
-    (bundle, review)
+    (bundle, review, unused)
 }
 
 impl Builder<'_> {
+    /// Parameters of the function `root` that no value was made from, not even one that was
+    /// dropped later. Empty when a value does not say what it was made from.
+    fn unused_parameters(&self, root: NodeId) -> Vec<Span> {
+        let is_param = |id: &&NodeId| self.il.kind(**id) == NodeKind::Param;
+        let params: Vec<_> = self.il.children(root).iter().filter(is_param).collect();
+        let positional = |id: &&NodeId| matches!(self.il.node(**id).payload, Payload::Cid(_));
+        if self.il.kind(root) != NodeKind::Func
+            || !params.iter().all(positional)
+            || !self.contracts.is_empty()
+            || self.has_unknown_operands()
+        {
+            return Vec::new();
+        }
+        let operands = self.nodes.iter().flat_map(|node| node.args.iter().copied());
+        let sinks = self.sinks.iter().map(|sink| sink.value);
+        let mut used = FxHashSet::default();
+        for value in operands
+            .chain(sinks)
+            .chain(self.hidden_operands.iter().copied())
+        {
+            if let ValOp::Input(position) = self.nodes[value as usize].op {
+                used.insert(position);
+            }
+        }
+        let unused = (0u32..).zip(params).filter(|(at, _)| !used.contains(at));
+        unused.map(|(_, id)| self.il.node(*id).span).collect()
+    }
+
+    fn has_unknown_operands(&self) -> bool {
+        self.nodes
+            .iter()
+            .zip(self.reachable_values())
+            .any(|(node, reachable)| {
+                let opaque = matches!(node.op, ValOp::Lambda(_) | ValOp::Opaque(_));
+                reachable && opaque && node.args.is_empty()
+            })
+    }
+
     pub(super) fn is_unproven_node(&self, op: &ValOp, args: &[ValueId]) -> bool {
         !self.unproven_keys.is_empty()
             && (args.iter().any(|&arg| self.unproven[arg as usize])
@@ -64,6 +110,7 @@ impl Builder<'_> {
     /// `key` replaces `operands` in a node without arguments, so the dependency that
     /// arguments would show must be recorded on the key.
     pub(super) fn inherit_unproven(&mut self, key: u64, operands: &[ValueId]) {
+        self.hidden_operands.extend_from_slice(operands);
         if operands
             .iter()
             .any(|&operand| self.unproven[operand as usize])

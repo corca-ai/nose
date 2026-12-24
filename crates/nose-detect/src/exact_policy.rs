@@ -1,5 +1,5 @@
 use crate::units::UnitFeat;
-use nose_il::UnitKind;
+use nose_il::{Lang, UnitKind, UnreadDigest};
 
 /// Minimum value-fingerprint node count for any exact behavioral claim.
 ///
@@ -28,7 +28,47 @@ pub fn exact_claim_eligible_parts(exact_safe: bool, value_len: usize) -> bool {
 }
 
 pub(crate) fn exact_value_match_eligible(a: &UnitFeat, b: &UnitFeat) -> bool {
-    exact_claim_eligible(a) && exact_claim_eligible(b) && a.value == b.value
+    exact_claim_eligible(a) && exact_claim_eligible(b) && a.value == b.value && same_unread(a, b)
+}
+
+/// Whether what lowering left out allows an exact claim about units with equal values.
+///
+/// Defaults and `*rest` markers have a meaning in every language. Types and the like are compared
+/// within one language only: across languages the claim is about the shared numeric model, and
+/// their spellings never agree.
+///
+/// This is no equivalence relation: two types that differ may both agree with a third language.
+pub(crate) fn same_unread(a: &UnitFeat, b: &UnitFeat) -> bool {
+    Unread::of(a).agrees(Unread::of(b))
+}
+
+/// The part of a unit that [`same_unread`] looks at. Units with equal parts are interchangeable.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) struct Unread {
+    pub types: Option<Lang>,
+    pub digest: UnreadDigest,
+}
+
+impl Unread {
+    pub(crate) fn of(unit: &UnitFeat) -> Self {
+        Self {
+            types: Some(type_system(unit.lang)),
+            digest: unit.unread,
+        }
+    }
+
+    pub(crate) fn agrees(self, other: Self) -> bool {
+        self.digest.binding == other.digest.binding
+            && (self.digest.meaning == other.digest.meaning || self.types != other.types)
+    }
+}
+
+/// Languages whose types and annotations can be compared as text.
+fn type_system(lang: Lang) -> Lang {
+    match lang {
+        Lang::TypeScript | Lang::Vue | Lang::Svelte => Lang::JavaScript,
+        other => other,
+    }
 }
 
 pub(crate) fn dense_unit_admitted(

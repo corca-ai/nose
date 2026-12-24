@@ -33,11 +33,24 @@ An existing unit family covering the same complete source lines remains the
 preferred boundary. `copy-paste` is a source-copy witness; `exact` remains the
 modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select one.
 
-## Type-2 — identifiers and types fully; literals on a two-axis split
+## Type-2 — identifiers in both channels; types and literals on a two-axis split
 
 - **Identifiers** are alpha-renamed to canonical ids in the normalized unit channels, so
-  renamed copies can converge under `semantic` or `near`.
-- **Types** are erased during normalization.
+  renamed copies can converge under `semantic` or `near`. A name that is not local, such as
+  that of a called function, a member or a type, is part of the behavior, so `semantic` keeps
+  it. `near` counts it as some name, like a literal counts as some literal.
+- **Types** are not part of the normalized code. `near` ignores them. `semantic` compares them
+  apart from the code: when lowering is done, nose records each source token that no part of the
+  normalized code stands for, above all types, defaults and `*rest` markers. Units with equal
+  code are `exact` only if this record is equal too. Types count within one language only, and
+  not in Python, JavaScript, TypeScript and Ruby, which do not use them when the program runs.
+  Access modifiers, `throws` clauses and annotations such as `@Override` never count.
+  A type also does not count where it adds nothing: it belongs to a parameter that no value
+  depends on, lowering has read it (`List<T>` and `Queue<T>` are both sequences), or the compiler
+  infers it anyway, as in Java's `int total = 0` within a method that only uses `int`. Where nose
+  cannot tell, it counts: `int x = row.today` may convert, so it is not `exact` to using
+  `row.today` directly. Two spellings of one type, such as Swift's `[String: Int]` and
+  `Dictionary<String, Int>`, count as different.
 - **Literal values** are handled deliberately on two axes. The *behavioral* fingerprint
   RETAINS behavior-defining literals (`0` ≠ `1`, `true` ≠ `false`, distinct strings/floats) —
   different literals are different behavior. The *structural* fingerprint abstracts them to
@@ -114,9 +127,9 @@ core canonicalizations, but not a per-run or whole-pipeline proof. See
   shadowing/import, arity, and effect/demand obligations for that API are proven.
 - **Unproven method calls share an opaque identity keyed by the method name.** An
   unresolved `obj.foo(x)` is modeled as one opaque operation keyed by `foo`, so two
-  callers of same-named methods on *different* receiver types — or whose `foo` bodies
-  differ but nose cannot resolve which is called — converge. Resolving them needs
-  receiver-type analysis the value model erases. A consequence: a behavior-changing
+  callers of same-named methods whose `foo` bodies differ, but where nose cannot resolve
+  which is called, converge. Receivers that are parameters with different declared types
+  stay apart; for other receivers this needs type analysis that the value model lacks. A consequence: a behavior-changing
   decorator on a method (`@cached`, `@retry`) is invisible to its callers' fingerprints
   (the decorator is dropped in lowering and the call is name-keyed) — see
   [experiments §CG](experiments.md). Free-function calls do NOT share this hazard:

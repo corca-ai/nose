@@ -1,6 +1,7 @@
 use super::library_api_post_lower::record_post_lower_library_api_evidence;
 use super::post_lower_evidence::record_post_lower_bound_order_guard_evidence;
 use super::suppression::record_suppressed_units;
+use super::unread::{record_unread_source, type_aliases};
 use super::*;
 
 /// Largest subtree, in nodes, that a lowering may repeat under several parents. In real
@@ -62,6 +63,7 @@ pub(crate) fn lower_file_with_setup(
         path: path.to_string(),
         lang,
     };
+    let aliases = type_aliases(&lo);
     let units = std::mem::take(&mut lo.units);
     let evidence = std::mem::take(&mut lo.evidence);
     let opaque = lo.sym("repeated operand");
@@ -71,5 +73,6 @@ pub(crate) fn lower_file_with_setup(
     record_post_lower_bound_order_guard_evidence(&mut il, interner);
     record_post_lower_library_api_evidence(&mut il, interner);
     record_suppressed_units(&mut il, tree.root_node(), src);
+    record_unread_source(&mut il, tree.root_node(), src, interner, &aliases);
     Ok(il)
 }

@@ -22,6 +22,7 @@ mod unit;
 mod unit_domains;
 mod unit_evidence;
 mod unit_facets;
+mod unread;
 
 pub use builder::IlBuilder;
 pub use corpus::{Corpus, IncompleteCorpus, SourceDiagnostic};
@@ -55,3 +56,4 @@ pub use unit_facets::{
 
 mod source;
 pub use source::{ContentDigest, SourceDocument, SourceRegion};
+pub use unread::{unread_hash, UnreadDigest, UnreadKind, UnreadSource};

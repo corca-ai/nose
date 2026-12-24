@@ -2490,3 +2490,29 @@ binary shows too, not a reviewed extraction candidate.
 
 The budget moves from twenty to thirty-five to match the reviewed set. New,
 missing and over-budget relations still fail.
+
+## Names by class and the reviewed baseline (2026-12-24)
+
+`near` now compares the names of called functions, members and types by class, as
+it always did for literals. The four combinations of binary and source, with the
+settings of the previous section:
+
+| binary | source before the change | new source |
+|---|---|---|
+| before the change | 31 | 35 |
+| new | 42 | 48 |
+
+The new code adds no relation of its own under the old binary's thirty-five. Of the
+fourteen relations that are new in the baseline, ten join test helpers or fixtures,
+for example the evidence builders for one library API each and the string prefix
+fixtures. Four are production code:
+
+- the `lower` entry points of five frontends, separate for the reasons recorded above;
+- the `Builder` blocks with a walk over the value graph, now with one more member;
+- a part shared by `collections/elements.rs` and `control/returns.rs`, from the same walk;
+- the statement walks of seven normalization passes, which rebuild a tree and differ in what
+  they do at each node.
+
+The value-graph walk is a real copy and stays the first extraction candidate. The
+budget moves from thirty-five to forty-eight to match the reviewed set. New,
+missing and over-budget relations still fail.

@@ -172,6 +172,7 @@ mod shadowing;
 mod suppression;
 mod switch;
 mod symbol_evidence;
+mod unread;
 
 pub(crate) use bound_places::{read_name, with_bound_places};
 pub(crate) use children::{first_named_non_comment, last_named_non_comment};

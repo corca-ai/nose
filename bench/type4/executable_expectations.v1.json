@@ -4309,7 +4309,7 @@
           }
         ],
         "value": 48.6,
-        "witness": "exact"
+        "witness": "similar"
       },
       "observed": "same-family",
       "ok": true
@@ -4347,7 +4347,7 @@
           }
         ],
         "value": 48.6,
-        "witness": "exact"
+        "witness": "similar"
       },
       "observed": "same-family",
       "ok": true
@@ -4385,7 +4385,7 @@
           }
         ],
         "value": 48.6,
-        "witness": "exact"
+        "witness": "similar"
       },
       "observed": "same-family",
       "ok": true

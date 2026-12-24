@@ -16,6 +16,16 @@ break.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.
+- Fix `exact` claims for units that differ only in what the normalized code leaves out:
+  parameter, return and local types, default values, `*rest` and keyword-only parameters,
+  constructed Go types and JSX event handlers. nose now records all source text that lowering
+  did not read and compares it before it claims `exact`. Such pairs are still reported as
+  `similar`. Existing caches are rebuilt once.
+- Find copies whose called functions, members or types were renamed. `near` compared these names
+  as text, against its documentation. On five projects, 73 % instead of 54 % of the copies
+  in a test set are found and none is lost.
+- Keep a proven `exact` pair visible when a similar copy exists: the pair is now also reported
+  as a family of its own instead of only as part of a `similar` family.
 - Fix analysis that never finished on short nested source: runs of `-` or `+`,
   nested compound assignments and updates, long `??` chains, chains of operators
   without a core operator (`@`, `>>>`), and nested signed sums or membership tests.

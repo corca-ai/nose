@@ -1,7 +1,9 @@
 use crate::{
     align,
     candidates::shared_anchor_weight,
-    exact_policy::{exact_claim_eligible_parts, exact_value_match_eligible, exact_value_rich},
+    exact_policy::{
+        exact_claim_eligible_parts, exact_value_match_eligible, exact_value_rich, Unread,
+    },
     strict_exact,
     units::UnitFeat,
 };
@@ -127,7 +129,8 @@ impl Detector for ExactBehaviorDetector {
         Some(inputs::classes(units.iter().map(|unit| {
             // Ineligible units score zero in both argument positions against
             // every other unit; their value contents cannot distinguish scores.
-            exact_claim_eligible_parts(unit.exact_safe, unit.value.len()).then_some(&unit.value)
+            exact_claim_eligible_parts(unit.exact_safe, unit.value.len())
+                .then(|| (&unit.value, Unread::of(unit)))
         })))
     }
 }
@@ -211,7 +214,13 @@ impl Detector for StructuralDetector {
     }
 
     fn score_classes(&self, units: &[UnitFeat]) -> Option<Vec<usize>> {
-        Some(inputs::classes(units.iter().map(ScoreInputs::from)))
+        Some(inputs::classes(units.iter().map(|unit| {
+            let mut inputs = ScoreInputs::from(unit);
+            if !self.exact_behavior {
+                inputs.unread = Unread::default();
+            }
+            inputs
+        })))
     }
 
     fn prepare_scores<'a>(
@@ -274,6 +283,7 @@ impl StructuralDetector {
         if self.exact_behavior
             && exact_claim_eligible_parts(a.exact_safe, a.value.len())
             && exact_claim_eligible_parts(b.exact_safe, b.value.len())
+            && a.unread.agrees(b.unread)
             && overlap.map_or_else(|| a.value == b.value, |x| x.equal_value)
         {
             return 1.0;

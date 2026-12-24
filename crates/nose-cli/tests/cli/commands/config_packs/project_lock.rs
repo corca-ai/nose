@@ -152,6 +152,7 @@ fn locked_near_row_changes_only_the_supported_near_family_with_provenance() {
                      Object values = List.of(first, second);\n\
                      int size = first.hashCode() + second.hashCode();\n\
                      if (size > 0) { return values; }\n\
+                     size = size * 31;\n\
                      return List.of(first);\n\
                    }\n\
                  }\n",

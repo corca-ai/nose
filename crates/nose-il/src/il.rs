@@ -90,6 +90,10 @@ pub struct IlContents {
     /// consumers must not use side-table mirrors as alternate proof channels.
     #[serde(default)]
     pub evidence: Vec<EvidenceRecord>,
+    /// Source text no node stands for, in source order. Equal value fingerprints prove equal
+    /// behaviour only for units that agree on it.
+    #[serde(default)]
+    pub unread: Vec<crate::UnreadSource>,
 }
 
 impl std::ops::Deref for Il {
@@ -148,6 +152,7 @@ impl Il {
                 cid_names,
                 suppressed: Vec::new(),
                 evidence: Vec::new(),
+                unread: Vec::new(),
             },
             scope_index: std::sync::OnceLock::new(),
             scope_parent_index: std::sync::OnceLock::new(),

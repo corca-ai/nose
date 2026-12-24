@@ -106,6 +106,9 @@ pub struct UnitFeat {
     /// units can still participate in `near` via structural scoring.
     #[serde(default)]
     pub exact_safe: bool,
+    /// What lowering left out of `value`: only an exact claim compares it.
+    #[serde(default)]
+    pub unread: nose_il::UnreadDigest,
     /// The exact-fragment classification, when this unit is a sub-function fragment.
     ///
     /// `None` for ordinary function/method/class/block units; `Some(_)` names *why* the
@@ -130,7 +133,7 @@ impl serde::Serialize for UnitFeat {
     {
         use serde::ser::SerializeStruct;
 
-        let mut state = serializer.serialize_struct("UnitFeat", 30)?;
+        let mut state = serializer.serialize_struct("UnitFeat", 31)?;
         state.serialize_field("path", &self.path)?;
         state.serialize_field("lang", &self.lang)?;
         state.serialize_field("kind", &self.kind)?;
@@ -162,6 +165,7 @@ impl serde::Serialize for UnitFeat {
             &self.semantic_pack_near_protocols,
         )?;
         state.serialize_field("exact_safe", &self.exact_safe)?;
+        state.serialize_field("unread", &self.unread)?;
         state.serialize_field("fragment_kind", &self.fragment_kind)?;
         state.serialize_field("proof_facts", &self.proof_facts)?;
         state.end()

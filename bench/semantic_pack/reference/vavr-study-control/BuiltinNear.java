@@ -9,6 +9,7 @@ final class BuiltinNear {
         if (size > 0) {
             return values;
         }
+        size = size * 31;
         return Arrays.asList(first, second, third, null);
     }
 }

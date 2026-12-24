@@ -7832,8 +7832,8 @@
     },
     "executable_expectations": {
       "path": "bench/type4/executable_expectations.v1.json",
-      "sha256": "dd25284593cd98de0d212db1e3b75bd298d69d3304aa592c36e8bb98c22c7c13",
-      "size_bytes": 156012
+      "sha256": "20c5951e8a70fec07912a37d13eccf2c6269b609bec9fca86aac5d202d6509a6",
+      "size_bytes": 156018
     },
     "focused_cases": {
       "path": "bench/type4/adversarial/cases/cases.v1.json",
