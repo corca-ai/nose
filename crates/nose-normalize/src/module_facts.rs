@@ -6,6 +6,7 @@ use nose_semantics::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod immutable_string;
+mod read_only;
 pub use immutable_string::{immutable_module_string_bindings, ImmutableModuleStringBinding};
 
 pub(crate) fn top_level_node_bitmap(il: &Il, top_level: &[NodeId]) -> Vec<bool> {
@@ -65,6 +66,26 @@ pub fn module_binding_mutated_in_file(
     }
     // `global x; x = …` in some function.
     if nose_semantics::module_rebound_symbols(il, interner).contains(&name) {
+        return true;
+    }
+    let definitions: Vec<(Symbol, NodeId)> = top_level
+        .iter()
+        .filter(|&&node| assignment_name_in_scope(il, node, local_scope_nodes) == Some(name))
+        .map(|&node| (name, node))
+        .collect();
+    let shadowed_names = shadowed
+        .iter()
+        .map(|&node| (node, FxHashSet::from_iter([name])))
+        .collect();
+    if !read_only::names_not_settled_by_initial_value(
+        il,
+        interner,
+        &definitions,
+        &shadowed_names,
+        local_scope_nodes,
+    )
+    .is_empty()
+    {
         return true;
     }
     il.nodes.iter().enumerate().any(|(idx, node)| {
@@ -230,6 +251,18 @@ pub(crate) fn collect_module_mutations_in_scope_with_direct_definitions(
             _ => {}
         }
     }
+    let definitions: Vec<(Symbol, NodeId)> = direct_definitions
+        .iter()
+        .filter_map(|&node| Some((assignment_name_in_scope(il, node, local_scope)?, node)))
+        .filter(|(name, _)| candidates.contains(name))
+        .collect();
+    mutated.extend(read_only::names_not_settled_by_initial_value(
+        il,
+        interner,
+        &definitions,
+        &shadowed,
+        local_scope,
+    ));
     // `global x; x = …` in some function.
     let rebound = nose_semantics::module_rebound_symbols(il, interner);
     mutated.extend(candidates.intersection(&rebound));

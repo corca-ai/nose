@@ -201,6 +201,11 @@ Guiding constraints for every pass:
   Module-binding facts respect alpha's per-function cid spaces: top-level assignment cids may
   resolve back to module symbols, but cids inside functions and lambdas are local and never
   prove or shadow a module binding by table index alone.
+  The initial value of such a binding replaces its name only when it also tells what the name
+  holds later. A collection qualifies if it starts with elements and every use in the file
+  only reads it; storing it elsewhere, returning it or calling an unknown method on it rules it
+  out. A Swift `var` never qualifies, because another file can assign it. Otherwise the name
+  stands for itself, so two lists that both start as `[]` stay two lists.
   The oracle also propagates `Err` through append receivers (including computed and
   field receivers) and arguments, so list-building effects do not silently absorb failed
   target or item computations; binary left operands and index bases fail before later

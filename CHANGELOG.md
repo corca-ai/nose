@@ -32,6 +32,12 @@ break.
   only in `new` before an imported name, for text that a grammar does not accept, such as the type
   in Swift's `x: __owned String`, and for Java array parameters with different
   element types (`byte[]` and `char[]`).
+- Fix `exact` claims for Go functions that differ only in a returned value after the first
+  (`return x, true` and `return x, false`).
+- Fix `exact` claims for code that uses two different outer variables with equal initial values,
+  such as two lists that start empty (`befores.append(x)` and `afters.append(x)`). The initial
+  value now stands for the variable only if the file does nothing but read it; a Swift `var`
+  never qualifies.
 - Keep a proven `exact` pair visible when a similar copy exists: the pair is now also reported
   as a family of its own instead of only as part of a `similar` family.
 - Fix analysis that never finished on short nested source: runs of `-` or `+`,

@@ -17,7 +17,7 @@ fn claimed(tag: &str, files: &[(&str, &str)]) -> bool {
     found
 }
 
-fn check(tag: &str, file: &str, cases: &[(bool, String)]) {
+pub(super) fn check(tag: &str, file: &str, cases: &[(bool, String)]) {
     for (index, (exact, source)) in cases.iter().enumerate() {
         let found = claimed(&format!("{tag}_{index}"), &[(file, source)]);
         assert_eq!(found, *exact, "{source}");

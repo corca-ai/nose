@@ -16,6 +16,8 @@ mod declaration_surfaces;
 mod exact_fragments;
 #[path = "cli/generated_surfaces.rs"]
 mod generated_surfaces;
+#[path = "cli/initial_values.rs"]
+mod initial_values;
 #[path = "cli/modes.rs"]
 mod modes;
 #[path = "cli/outer_names.rs"]

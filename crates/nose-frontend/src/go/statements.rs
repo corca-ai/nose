@@ -48,6 +48,11 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
                     kids.push(lower_expr(lo, item));
                 }
             }
+            // `return a, b` gives back both, so they travel as one value.
+            if kids.len() > 1 {
+                let tag = lo.sym("tuple");
+                kids = vec![lo.add(NodeKind::Seq, Payload::Name(tag), span, &kids)];
+            }
             Some(lo.add(NodeKind::Return, Payload::None, span, &kids))
         }
         "break_statement" | "continue_statement" => Some(lower_jump(lo, node)),
