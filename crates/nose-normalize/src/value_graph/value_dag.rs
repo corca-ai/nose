@@ -212,7 +212,7 @@ fn payload_key(il: &Il, node: NodeId, interner: &Interner) -> u64 {
         Payload::Name(s) => fxh(&[7, str_hash(interner.resolve(s))]),
         Payload::Cid(c) => match il.cid_names.get(c as usize) {
             Some(&s) => fxh(&[8, str_hash(interner.resolve(s))]),
-            None => fxh(&[8]),
+            None => fxh(&[8, u64::from(c), 0]),
         },
         Payload::Builtin(b) => fxh(&[9, b as u64]),
         Payload::HoF(k) => fxh(&[10, k as u64]),
@@ -561,6 +561,11 @@ pub fn value_dag(
             value: s.value,
             effect_ord: s.effect_ord,
         })
+        .chain(b.call_markers().iter().map(|&value| VgSink {
+            kind: sink_kind(SinkKind::Cond),
+            value,
+            effect_ord: None,
+        }))
         .collect();
     ValueDag {
         nodes,

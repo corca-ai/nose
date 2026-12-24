@@ -106,6 +106,7 @@ fn whole_seed(index: usize, stream: &Stream) -> LocSeed {
         start_line: 1,
         end_line: end,
         sem: stream.tags.len(),
+        lines: end,
         source_lines: (1, end),
     }
 }

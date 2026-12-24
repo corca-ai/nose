@@ -5,7 +5,8 @@ use rayon::prelude::*;
 use super::{
     model::{AcceptedCoverage, AcceptedEdge, RefactorFamily},
     paths::{
-        is_generated_loc, is_test_loc, module_of, overlap_frac, refactor_discount, span_lines,
+        is_generated_loc, is_test_loc, module_of, overlap_frac, range_lines, refactor_discount,
+        span_lines,
     },
     score::refactor_value,
 };
@@ -180,11 +181,6 @@ pub fn rank_families(report: &Report) -> Vec<RefactorFamily> {
             .map(|(index, group)| {
                 family_of_with_edges(group, report.accepted_group_edges.get(index))
             })
-            // Drop families living entirely in generated / vendored / ambient-declaration
-            // files (`vendor/`, `.min.`, `*.d.ts`, `// Generated`-style paths): you don't
-            // refactor code a tool regenerates. A *partly*-generated family is kept — that's
-            // a real leak of hand-written logic into generated output.
-            .filter(|f| !f.locations.iter().all(is_generated_loc))
             // A raw group can collapse to one reported site when all of its matches are
             // overlapping windows in the same file. That is not a clone family, and it must
             // not subsume a real multi-site family before the CLI's min-member gate drops it.
@@ -207,9 +203,12 @@ pub fn rank_families(report: &Report) -> Vec<RefactorFamily> {
         fams.sort_by(|a, b| {
             total_span(b)
                 .cmp(&total_span(a))
+                // A connected family hides no other kind, so it must come after one at its sites.
+                .then_with(|| is_connected(a).cmp(&is_connected(b)))
                 .then_with(|| is_same_unit(a).cmp(&is_same_unit(b)))
                 .then(b.value.total_cmp(&a.value))
                 .then_with(|| family_min_loc(a).cmp(&family_min_loc(b)))
+                .then_with(|| site_ranges(a).cmp(&site_ranges(b)))
         })
     });
     // Keep a family unless an already-kept (larger) one subsumes it. `subsumes(k, f)`
@@ -227,11 +226,11 @@ pub fn rank_families(report: &Report) -> Vec<RefactorFamily> {
                 by_file.get(first.file.as_str()).and_then(|spans| {
                     let mut seen = rustc_hash::FxHashSet::default();
                     spans.iter().find_map(|&(start, end, ki)| {
-                        (seen.insert(ki)
+                        (overlap_frac_span(start, end, first) >= SUBSUME_COVER
+                            && seen.insert(ki)
                             && !is_same_unit(&kept[ki])
                             && (!is_connected(&kept[ki]) || is_connected(&f))
                             && (!is_same_unit(&f) || same_sites(&kept[ki], &f))
-                            && overlap_frac_span(start, end, first) >= SUBSUME_COVER
                             && subsumes(&kept[ki], &f))
                         .then_some(ki)
                     })
@@ -304,7 +303,7 @@ fn merge_accepted_coverage(existing: &mut Vec<AcceptedCoverage>, incoming: Vec<A
 
 /// Total source lines a family spans across all its sites — its "size" for dedup.
 fn total_span(f: &RefactorFamily) -> u32 {
-    f.locations.iter().map(span_lines).sum()
+    f.locations.iter().map(range_lines).sum()
 }
 
 /// A family's lexicographically smallest site `(file, start_line, end_line)` — a stable identity
@@ -315,6 +314,17 @@ pub(super) fn family_min_loc(f: &RefactorFamily) -> Option<(&str, u32, u32)> {
         .iter()
         .map(|l| (l.file.as_str(), l.start_line, l.end_line))
         .min()
+}
+
+/// Every site of a family in source order: the last word when two families start alike.
+fn site_ranges(f: &RefactorFamily) -> Vec<(&str, u32, u32)> {
+    let mut sites = f
+        .locations
+        .iter()
+        .map(|l| (l.file.as_str(), l.start_line, l.end_line))
+        .collect::<Vec<_>>();
+    sites.sort_unstable();
+    sites
 }
 
 /// Does family `outer` subsume `inner` — i.e. every `inner` site lands on (mostly
@@ -347,5 +357,5 @@ fn overlap_frac_span(start_line: u32, end_line: u32, inner: &Loc) -> f64 {
     if end < start {
         return 0.0;
     }
-    (end - start + 1) as f64 / span_lines(inner).max(1) as f64
+    (end - start + 1) as f64 / range_lines(inner) as f64
 }

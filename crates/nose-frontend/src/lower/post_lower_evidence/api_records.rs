@@ -86,7 +86,7 @@ pub(in crate::lower) fn post_lower_sequence_surface_evidence_id(
     surface: SequenceSurfaceKind,
 ) -> Option<EvidenceId> {
     let span = il.node(node).span;
-    il.evidence.iter().find_map(|record| {
+    il.evidence_anchored_at(span).find_map(|record| {
         (record.anchor == EvidenceAnchor::sequence(span)
             && record.kind == EvidenceKind::SequenceSurface(surface)
             && record.status == EvidenceStatus::Asserted)

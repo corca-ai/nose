@@ -1,7 +1,8 @@
 //! The structural rebuild pass: walks the raw IL and emits a new arena with
 //!
-//! - C-style loops rewritten to `while` (init hoisted before, update appended to
-//!   the body) so they converge with hand-written `while` loops;
+//! - C-style loops rewritten to `while` (init hoisted before, update on every path
+//!   to the next iteration, see [`for_loops`]) so they converge with hand-written
+//!   `while` loops;
 //! - cross-language builtins canonicalized (see [`crate::idioms`]);
 //! - exact-safe `length` field reads folded to the `Len` builtin;
 //! - statement-position blocks flattened, empty blocks dropped;
@@ -21,6 +22,8 @@ use nose_semantics::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
+mod for_loops;
+
 pub(crate) fn run(old: &Il, interner: &Interner, opts: &NormalizeOptions) -> Il {
     let unit_root_set: FxHashSet<u32> = old.units.iter().map(|u| u.root.0).collect();
     let mut rb = Rebuilder {
@@ -31,6 +34,7 @@ pub(crate) fn run(old: &Il, interner: &Interner, opts: &NormalizeOptions) -> Il 
         remap: FxHashMap::default(),
         unit_root_set,
         receiver_domains: ReceiverDomainEvidenceIndex::new(old, interner),
+        continue_update: None,
     };
     let new_root = rb.go(old.root);
 
@@ -46,6 +50,8 @@ struct Rebuilder<'a> {
     remap: FxHashMap<u32, NodeId>,
     unit_root_set: FxHashSet<u32>,
     receiver_domains: ReceiverDomainEvidenceIndex<'a>,
+    /// The `for` update that a `continue` of the current loop has to run first.
+    continue_update: Option<NodeId>,
 }
 
 impl Rebuilder<'_> {
@@ -56,7 +62,14 @@ impl Rebuilder<'_> {
             NodeKind::Block => self.block(old_id),
             NodeKind::Call => self.call(old_id),
             NodeKind::Field => self.field(old_id),
-            NodeKind::Loop => self.loop_expr(old_id),
+            NodeKind::Loop => self.outside_loop(|rb| rb.loop_expr(old_id)),
+            NodeKind::Lambda | NodeKind::Func => self.outside_loop(|rb| rb.generic(old_id)),
+            NodeKind::Continue if self.continue_update.is_some() => {
+                let mut out = Vec::new();
+                self.emit_stmt(old_id, &mut out);
+                let span = self.old.node(old_id).span;
+                self.b.add(NodeKind::Block, Payload::None, span, &out)
+            }
             _ => self.generic(old_id),
         };
         if self.unit_root_set.contains(&old_id.0) {
@@ -67,6 +80,14 @@ impl Rebuilder<'_> {
 
     // Rebuild children verbatim, copying kind/payload/span (via the shared macro).
     crate::rebuild_generic!();
+
+    /// Rebuild a node whose own `continue`s do not belong to the current loop.
+    fn outside_loop<T>(&mut self, rebuild: impl FnOnce(&mut Self) -> T) -> T {
+        let update = self.continue_update.take();
+        let rebuilt = rebuild(self);
+        self.continue_update = update;
+        rebuilt
+    }
 
     fn block(&mut self, old_id: NodeId) -> NodeId {
         let span = self.old.node(old_id).span;
@@ -93,7 +114,13 @@ impl Rebuilder<'_> {
                     self.emit_stmt(c, out);
                 }
             }
-            NodeKind::Loop => self.emit_loop(old_id, out),
+            NodeKind::Loop => self.outside_loop(|rb| rb.emit_loop(old_id, out)),
+            NodeKind::Continue => {
+                if let Some(update) = self.continue_update {
+                    self.emit_stmt(update, out);
+                }
+                out.push(self.generic(old_id));
+            }
             NodeKind::If if self.opts.cfg_norm => self.emit_if(old_id, out),
             // Canonicalize `ExprStmt(Return|Throw)` to the bare statement. Languages whose
             // `return`/`throw` are expressions (Rust, …) lower them wrapped in an `ExprStmt`;
@@ -123,21 +150,8 @@ impl Rebuilder<'_> {
         let kids = self.old.children(old_id).to_vec();
         match kind {
             LoopKind::CStyle if kids.len() == 4 => {
-                // [init, cond, update, body] -> init; while(cond) { body; update }
                 self.emit_stmt(kids[0], out); // hoist init (flattened, empties dropped)
-                let cond = self.go(kids[1]);
-                let mut body_stmts = Vec::new();
-                self.emit_stmt(kids[3], &mut body_stmts); // body (flattened)
-                self.emit_stmt(kids[2], &mut body_stmts); // append update
-                let body = self
-                    .b
-                    .add(NodeKind::Block, Payload::None, span, &body_stmts);
-                let wl = self.b.add(
-                    NodeKind::Loop,
-                    Payload::Loop(LoopKind::While),
-                    span,
-                    &[cond, body],
-                );
+                let wl = self.while_from_for(&kids, span);
                 out.push(wl);
             }
             _ => out.push(self.go(old_id)),
@@ -188,18 +202,7 @@ impl Rebuilder<'_> {
         let kids = self.old.children(old_id).to_vec();
         if kind == LoopKind::CStyle && kids.len() == 4 {
             let init = self.go(kids[0]);
-            let cond = self.go(kids[1]);
-            let update = self.go(kids[2]);
-            let body_inner = self.go(kids[3]);
-            let body = self
-                .b
-                .add(NodeKind::Block, Payload::None, span, &[body_inner, update]);
-            let wl = self.b.add(
-                NodeKind::Loop,
-                Payload::Loop(LoopKind::While),
-                span,
-                &[cond, body],
-            );
+            let wl = self.while_from_for(&kids, span);
             return self
                 .b
                 .add(NodeKind::Block, Payload::None, span, &[init, wl]);

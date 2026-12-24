@@ -16,7 +16,7 @@ include!("resolved/fast_report.rs");
 mod state;
 
 const EXPORT_DEPENDENCY_SCHEMA: u32 = 1;
-const RESOLVED_IL_SCHEMA: u32 = 4;
+const RESOLVED_IL_SCHEMA: u32 = 5;
 
 pub(crate) struct CachedCorpus {
     pub(crate) corpus: Corpus,

@@ -11,12 +11,10 @@
 //! NOTE: full NFC/NFKC is a measured follow-up (would add `unicode-normalization`); the
 //! fullwidth fold covers the dominant CJK width-variant case found in the corpus.
 
+use crate::code;
 use regex::Regex;
 use std::sync::LazyLock;
 
-static CODE_FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)```.*?```").unwrap());
-static CODE_FENCE_CAP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)```(.*?)```").unwrap());
-static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`]*`").unwrap());
 static IMG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[([^\]]*)\]\([^)]*\)").unwrap());
 static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\]]*)\]\([^)]*\)").unwrap());
 static HEADING_HASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^#{1,6}\s+").unwrap());
@@ -28,6 +26,8 @@ static BLOCKQUOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*>\s?"
 static TABLE_SEP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^[ \t|:-]*-[ \t|:-]*$").unwrap());
 static WS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
+static DASHES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-+").unwrap());
+static CELL_EDGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*\|[ \t]*").unwrap());
 
 /// True for characters from no-space scripts (CJK, Hangul, Thai) where there are no word
 /// boundaries — these are tokenized per-character so char-grams capture local context.
@@ -62,10 +62,17 @@ fn fold_width(s: &str) -> String {
 pub fn normalize_text(raw: &str, strip_md: bool) -> String {
     let mut t = raw.to_string();
     if strip_md {
-        t = CODE_FENCE.replace_all(&t, " ").into_owned();
-        t = IMG.replace_all(&t, " ${1} ").into_owned();
-        t = LINK.replace_all(&t, " ${1} ").into_owned();
-        t = INLINE_CODE.replace_all(&t, " ").into_owned();
+        // Code between backtick fences is no prose. Code between tildes stays: whole manuals
+        // write their examples that way, and copies of those are worth reporting too.
+        t = code::map_prose(
+            &t,
+            |fence| fence.contains("```"),
+            |block| {
+                let block = IMG.replace_all(block, " ${1} ");
+                let block = LINK.replace_all(&block, " ${1} ");
+                code::map_spans(&block, |_| " ".to_string())
+            },
+        );
         t = HEADING_HASH.replace_all(&t, "").into_owned();
         t = BLOCKQUOTE.replace_all(&t, "").into_owned();
         t = LIST_MARK.replace_all(&t, "").into_owned();
@@ -83,12 +90,49 @@ pub fn normalize_text(raw: &str, strip_md: bool) -> String {
 /// Concatenate the verbatim contents of fenced code blocks (kept separate from prose
 /// because code and prose have different n-gram distributions — code/prose split).
 pub fn extract_code(raw: &str) -> String {
-    let mut out = String::new();
-    for cap in CODE_FENCE_CAP.captures_iter(raw) {
-        if let Some(m) = cap.get(1) {
-            out.push_str(m.as_str().trim());
-            out.push('\n');
-        }
+    code::fenced_code(raw)
+}
+
+/// The text of a chunk as a reader sees it, the basis of an `exact` claim: words with their
+/// case, inline code, and link targets. Only the spelling of the markup is unified: bullet and
+/// emphasis characters, heading depth, table padding, and line wrapping. Fenced code is left
+/// to [`extract_code`].
+pub(crate) fn rendered_text(raw: &str) -> String {
+    let text = code::map_prose(
+        raw,
+        |_| true,
+        |block| {
+            let block = HEADING_HASH.replace_all(block, "# ");
+            let block = LIST_MARK.replace_all(&block, |mark: &regex::Captures| {
+                let numbered = mark[1].starts_with(|c: char| c.is_ascii_digit());
+                if numbered {
+                    "1. "
+                } else {
+                    "- "
+                }
+            });
+            let block = TABLE_SEP.replace_all(&block, |row: &regex::Captures| {
+                DASHES.replace_all(&row[0], "-").into_owned()
+            });
+            let block = CELL_EDGE.replace_all(&block, "|");
+            unify_emphasis(&block)
+        },
+    );
+    WS.replace_all(text.trim(), " ").into_owned()
+}
+
+/// Spell `_emphasis_` as `*emphasis*`, but not the underscore of `snake_case` or of code.
+fn unify_emphasis(block: &str) -> String {
+    let mut out = String::with_capacity(block.len());
+    let mut before = None;
+    let mut chars = block.chars().peekable();
+    let mut code = false;
+    while let Some(c) = chars.next() {
+        code ^= c == '`';
+        let in_word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        let emphasis = c == '_' && !code && !(in_word(before) && in_word(chars.peek().copied()));
+        out.push(if emphasis { '*' } else { c });
+        before = Some(c);
     }
     out
 }
@@ -110,29 +154,27 @@ pub(crate) fn word_token_slices(norm: &str) -> impl Iterator<Item = &str> {
 
 /// Character n-grams over the normalized string (the universal substrate). Operates on
 /// Unicode scalar values, not bytes, so multibyte scripts are not split mid-character.
-pub fn char_ngrams(norm: &str, n: usize) -> Vec<String> {
+pub fn char_ngrams(norm: &str) -> Vec<String> {
     let chars: Vec<char> = norm.chars().collect();
-    if chars.len() < n {
-        return if chars.is_empty() {
-            Vec::new()
-        } else {
-            vec![chars.iter().collect()]
-        };
-    }
-    (0..=chars.len() - n)
-        .map(|i| chars[i..i + n].iter().collect())
+    gram_slices(&chars)
+        .map(|gram| gram.iter().collect())
         .collect()
 }
 
-/// Recommended char-gram size for a normalized string: 3 if it is predominantly a
-/// no-space script (CJK/Thai), else 5 (the measured Latin/CJK optima from the survey).
-pub fn gram_size_for(norm: &str) -> usize {
-    let letters = norm.chars().filter(|c| c.is_alphabetic()).count();
-    if letters == 0 {
-        return 5;
-    }
-    let nospace = norm.chars().filter(|&c| is_nospace_char(c)).count();
-    if nospace * 100 / letters.max(1) > 30 {
+/// One gram per position, or the whole text if it is shorter than any.
+pub(crate) fn gram_slices(chars: &[char]) -> impl Iterator<Item = &[char]> {
+    let short = !chars.is_empty() && chars.len() < gram_size_at(chars);
+    (0..chars.len())
+        .filter_map(|at| chars[at..].get(..gram_size_at(&chars[at..])))
+        .chain(short.then_some(chars))
+}
+
+/// Size of the gram at the start of `chars`: 3 where that touches a no-space script (CJK/Thai),
+/// else 5 (the measured Latin/CJK optima from the survey). The choice depends on nothing but
+/// the passage itself, so a passage has the same grams in every document, whatever the mix of
+/// scripts around it.
+fn gram_size_at(chars: &[char]) -> usize {
+    if chars.iter().take(3).any(|&c| is_nospace_char(c)) {
         3
     } else {
         5
@@ -175,15 +217,50 @@ mod tests {
     fn cjk_tokenizes_per_character() {
         let toks = word_tokens("안녕하세요");
         assert_eq!(toks.len(), 5); // each Hangul syllable a token
-        assert!(gram_size_for("안녕하세요 세계") == 3);
-        assert!(gram_size_for("hello world this is latin prose") == 5);
+        assert_eq!(char_ngrams("안녕하세요 세계")[0], "안녕하");
+        assert_eq!(char_ngrams("hello world this is latin prose")[0], "hello");
     }
 
     #[test]
     fn char_ngrams_are_unicode_safe() {
-        let g = char_ngrams("héllo", 3);
-        assert_eq!(g[0], "hél"); // 3 scalar values, not bytes
+        let g = char_ngrams("héllo w");
+        assert_eq!(g[0], "héllo"); // 5 scalar values, not bytes
         assert_eq!(g.len(), 3);
+        assert_eq!(char_ngrams("hé"), ["hé"]);
+        assert!(char_ngrams("").is_empty());
+    }
+
+    #[test]
+    fn a_passage_has_the_same_grams_beside_any_script() {
+        let passage = "서버를 재시작한 뒤 restart the worker 상태를 확인합니다";
+        let latin = format!("{passage} {}", "and then some english prose ".repeat(20));
+        let hangul = format!("{passage} {}", "그리고 다음 단계를 진행합니다 ".repeat(20));
+        let (latin, hangul) = (char_ngrams(&latin), char_ngrams(&hangul));
+        for gram in char_ngrams(passage) {
+            assert!(latin.contains(&gram) && hangul.contains(&gram), "{gram}");
+        }
+    }
+
+    #[test]
+    fn rendered_text_unifies_only_the_spelling_of_markup() {
+        for (a, b) in [
+            ("- one\n- two", "* one\n+ two"),
+            ("**x** and _y_", "__x__ and *y*"),
+            ("## A\n\ntext\nwrapped", "# A\ntext wrapped"),
+            ("| a | b |\n|---|---|", "|a|b|\n| ----- | - |"),
+            ("1. a\n2. b", "1. a\n1. b"),
+        ] {
+            assert_eq!(rendered_text(a), rendered_text(b), "{a:?}");
+        }
+        for (a, b) in [
+            ("run `rm -rf x`", "run `ls`"),
+            ("see [a](b)", "see [a](c)"),
+            ("Polish", "polish"),
+            ("snake_case", "snake*case"),
+            ("**x**", "x"),
+        ] {
+            assert_ne!(rendered_text(a), rendered_text(b), "{a:?}");
+        }
     }
 
     #[test]

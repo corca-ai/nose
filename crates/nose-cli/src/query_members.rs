@@ -45,7 +45,10 @@ impl Members {
                 self.group = Some(value.into());
             }
             "dir" => self.dir = Some(value.into()),
-            "lang" => self.lang = Some(value.into()),
+            "lang" => {
+                crate::query_terms::validate_language(value)?;
+                self.lang = Some(value.into());
+            }
             "scope" => {
                 anyhow::ensure!(
                     ["prod", "test"].contains(&value),

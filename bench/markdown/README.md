@@ -59,15 +59,24 @@ trust signal). The multi-domain set is genuinely harder to label (more `not`, mo
 
 | | golden.v1 (CoC) | golden.docs.v1 (multi-domain) |
 |---|---|---|
-| PR-AUC (primary) | 0.995 | **0.944** |
-| ROC-AUC | 0.992 | 0.970 |
-| Recall@P95 | 0.96 | **0.737** |
-| Recall@P99 | 0.93 | 0.632 |
-| candidate-recall | 1.0 | 1.0 |
+| PR-AUC (primary) | 0.808 | **0.911** |
+| ROC-AUC | 0.507 | 0.946 |
+| Recall@P95 | 0.476 | **0.737** |
+| Recall@P99 | 0.464 | 0.000 |
+| candidate-recall | 0.500 | 0.974 |
 
-**The multi-domain golden is the honest baseline.** The CoC-only golden *over-stated* precision
-(0.995) because all its negatives are one boilerplate family; on real multi-domain docs the
-templated-but-different pairs are harder, and precision is meaningfully lower (PR-AUC 0.944,
-R@P95 0.74). Candidate-recall stays 1.0 (Stage-1 misses nothing). `golden.docs.v1` is wired into
-a precision regression gate (`eval::docs_golden_precision_floor`), and `synth` gates recall.
+Measured 2026-12-24. Pairs with equal scores are ranked together. The numbers published with the
+sets in June 2026 were higher (PR-AUC 0.995 and 0.944); the detector and its sections have changed since.
+
+A pair counts as scored only if the candidate search proposes exactly that pair:
+
+- **golden.v1** holds 30 near-copies of one text. The search does not propose every pair in such a
+  crowd, and a pair that it does not propose scores 0. In the reported families, 57 of the 84
+  positives share a family and none of the 51 negatives do.
+- **golden.docs.v1** is the more representative set: 35 of the 38 positives and 3 of the 91 negatives share a family.
+  Three of its labels name sections that no longer exist, because a `#` comment inside a code
+  block is no longer a heading. One of them is a positive, which is the missing candidate-recall.
+
+`golden.docs.v1` is wired into a precision regression gate (`eval::docs_golden_precision_floor`:
+PR-AUC at least 0.88, candidate-recall at least 0.95), and `synth` gates recall.
 Deterministic; byte-identical across runs.

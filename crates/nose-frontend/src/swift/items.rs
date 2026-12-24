@@ -165,6 +165,14 @@ pub(super) fn record_typealias_shadow(lo: &mut Lowering, node: TsNode) {
     }
 }
 pub(super) fn lower_function(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
+    let source = lo.src;
+    let name_use =
+        |node: TsNode, child: TsNode, field: Option<&str>| name_use(source, node, child, field);
+    crate::lower::with_scoped_names(lo, node, name_use, declared_scope, |lo| {
+        lower_callable(lo, node, method)
+    })
+}
+fn lower_callable(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
     let span = lo.span(node);
     let name = swift_decl_name(lo, node);
     let protocol_modifiers = swift_function_protocol_modifiers(node);
@@ -442,7 +450,7 @@ pub(super) fn lower_param(
     let name = parameter_binding_name(param);
     let payload = name
         .filter(|n| lo.text(*n) != "_")
-        .map(|n| Payload::Name(lo.sym(lo.text(n))))
+        .map(|n| Payload::Name(lo.sym(&lo.scoped_name(n))))
         .unwrap_or(Payload::None);
     let type_node = param.child_by_field_name("type");
     let has_parameter_modifiers = Lowering::named_children(param)
@@ -535,7 +543,7 @@ pub(super) fn lower_function_body(lo: &mut Lowering, node: TsNode) -> NodeId {
         .into_iter()
         .find(|child| child.kind() == "statements")
         .unwrap_or(node);
-    let children = Lowering::named_children(statements);
+    let children = value_children(statements);
     let last_index = children.len().saturating_sub(1);
     let mut stmts = Vec::new();
     for (idx, child) in children.into_iter().enumerate() {

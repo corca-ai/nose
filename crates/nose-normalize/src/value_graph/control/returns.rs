@@ -27,6 +27,9 @@ impl<'a> Builder<'a> {
         let bot = self.sentinel_const(sentinel::BOTTOM);
         let tru = self.bool_const_value(true);
         let fls = self.bool_const_value(false);
+        // C predicates return `1`/`0`. In a language with its own Boolean type a caller can
+        // tell `1` from `true`.
+        let int_booleans = self.il.meta.lang == Lang::C;
         let int_one = self.int_const(1);
         let int_zero = self.int_const(0);
         for &(guarded, plain) in &[(r0, r1), (r1, r0)] {
@@ -38,10 +41,10 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let (guard, ret) = (a[0], a[1]);
-            let ret_true = ret == tru || ret == int_one;
-            let ret_false = ret == fls || ret == int_zero;
-            let plain_true = plain == tru || plain == int_one;
-            let plain_false = plain == fls || plain == int_zero;
+            let ret_true = ret == tru || (int_booleans && ret == int_one);
+            let ret_false = ret == fls || (int_booleans && ret == int_zero);
+            let plain_true = plain == tru || (int_booleans && plain == int_one);
+            let plain_false = plain == fls || (int_booleans && plain == int_zero);
             let (code, pred) = if ret_true && plain_false {
                 (REDUCE_ANY, guard)
             } else if ret_false && plain_true {
@@ -124,10 +127,7 @@ impl<'a> Builder<'a> {
         if present || guard_key != key || guard_map != map {
             return None;
         }
-        Some(self.mk(
-            ValOp::Call(builtin_tag(Builtin::GetOrDefault)),
-            vec![map, key, fallback_ret],
-        ))
+        Some(self.mk_lazy_map_default(map, key, fallback_ret))
     }
 
     pub(in crate::value_graph) fn map_default_from_guarded_pair(
@@ -153,10 +153,7 @@ impl<'a> Builder<'a> {
             }
             ret_a
         };
-        Some(self.mk(
-            ValOp::Call(builtin_tag(Builtin::GetOrDefault)),
-            vec![map_a, key_a, default],
-        ))
+        Some(self.mk_lazy_map_default(map_a, key_a, default))
     }
 
     pub(in crate::value_graph) fn map_default_from_guarded_fallthrough(
@@ -177,10 +174,7 @@ impl<'a> Builder<'a> {
             }
             guarded_ret
         };
-        Some(self.mk(
-            ValOp::Call(builtin_tag(Builtin::GetOrDefault)),
-            vec![map, key, default],
-        ))
+        Some(self.mk_lazy_map_default(map, key, default))
     }
 
     pub(in crate::value_graph) fn value_default_from_guarded_pair(
@@ -299,6 +293,8 @@ impl<'a> Builder<'a> {
         for i in base..self.path.len() {
             h = combine(h, self.vhash[self.path[i] as usize]);
         }
+        let conditions = self.path[base..].to_vec();
+        self.inherit_unproven(h, &conditions);
         self.mk(ValOp::Formula(h), vec![])
     }
 

@@ -65,6 +65,9 @@ pub(crate) struct CachedSourceFile {
     pub(crate) source_kind: source::SourceIdentityKind,
     #[serde(default)]
     pub(crate) skip_reason: Option<String>,
+    /// Other files whose content is part of `digest`.
+    #[serde(default)]
+    pub(crate) consulted: Vec<String>,
 }
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
@@ -196,13 +199,19 @@ pub(crate) fn semantic_pack_digest(packs: &nose_semantics::SemanticPackSet) -> C
         })
         .collect::<Vec<_>>();
     rows.sort();
+    // The project lock decides which pack rows may influence detection.
+    rows.extend(
+        packs
+            .project_lock()
+            .map(|lock| format!("lock\0{}", lock.decision_digest())),
+    );
     let rows = rows.iter().map(String::as_bytes).collect::<Vec<_>>();
     ContentDigest::derive(b"nose.semantic-pack-influence.v1", &rows)
 }
 
 /// Bump when unit/stream serialization, extraction, or feature hashing changes.
-const UNITS_SYNTAX_SCHEMA: u32 = 9;
-const UNITS_PACK_SCHEMA: u32 = 5;
+const UNITS_SYNTAX_SCHEMA: u32 = 10;
+const UNITS_PACK_SCHEMA: u32 = 6;
 const UNITS_PACK_MAGIC: &[u8; 8] = b"NOSEUPK2";
 const UNITS_PACK_HEADER_LEN: usize = 8 + 4 + 32 + 32;
 const UNITS_PACK_ENTRY_LEN: usize = 32 + 4 + 8 + 8;
@@ -238,7 +247,7 @@ pub(crate) struct CacheStats {
 /// content-derived); a miss recomputes and writes back.
 #[cfg(test)]
 fn build_units_cached(mut corpus: Corpus, opts: &DetectOptions, dir: &Path) -> CachedUnits {
-    build_units_cached_inner(&mut corpus, opts, &CacheRun::new(dir), None).into_public()
+    build_units_cached_inner(&mut corpus, opts, &CacheRun::new(dir), None, false).into_public()
 }
 
 pub(crate) fn build_units_cached_with_context(
@@ -246,9 +255,11 @@ pub(crate) fn build_units_cached_with_context(
     opts: &DetectOptions,
     run: &CacheRun,
     mut snapshot: CachedUnitSnapshot,
+    external_exact: bool,
 ) -> CachedUnits {
     assert_eq!(corpus.files.len(), snapshot.contexts.len());
-    let cached = build_units_cached_inner(corpus, opts, run, Some(&snapshot.contexts));
+    let contexts = Some(snapshot.contexts.as_slice());
+    let cached = build_units_cached_inner(corpus, opts, run, contexts, external_exact);
     snapshot.artifacts.clone_from(&cached.region_artifacts);
     snapshot.unit_pack = cached.unit_pack;
     fast_units::store_snapshot(run, opts, &snapshot);
@@ -257,6 +268,7 @@ pub(crate) fn build_units_cached_with_context(
 
 struct CachedUnitsInner {
     public: CachedUnits,
+    region_unit_counts: Vec<usize>,
     region_artifacts: Vec<[u8; 32]>,
     unit_pack: Option<[u8; 32]>,
 }
@@ -289,6 +301,7 @@ fn build_units_cached_inner(
     opts: &DetectOptions,
     run: &CacheRun,
     contexts: Option<&[CachedUnitContext]>,
+    external_exact: bool,
 ) -> CachedUnitsInner {
     let cas = run.cas();
     let options = options_digest(opts);
@@ -307,17 +320,7 @@ fn build_units_cached_inner(
     let restore = |(index, il): (usize, nose_il::Il)| {
         let path = il.meta.path.clone();
         let context = contexts.map(|contexts| &contexts[index]);
-        let key = match context {
-            Some(context) => unit_artifact_key(context, options),
-            None => {
-                let resolved = portable_il::semantic_digest(&il, interner);
-                ArtifactKey::derive(
-                    ArtifactStage::UnitsSyntax,
-                    UNITS_SYNTAX_SCHEMA,
-                    &[resolved.as_bytes(), options.as_bytes()],
-                )
-            }
-        };
+        let key = region_key(&il, context, interner, options, external_exact);
 
         if let Some(entry) = cas.load(key) {
             read_bytes.fetch_add(entry.stored_bytes, Ordering::Relaxed);
@@ -408,6 +411,29 @@ fn build_units_cached_inner(
     )
 }
 
+fn region_key(
+    il: &nose_il::Il,
+    context: Option<&CachedUnitContext>,
+    interner: &nose_il::Interner,
+    options: ContentDigest,
+    external_exact: bool,
+) -> ArtifactKey {
+    let Some(context) = context else {
+        return ArtifactKey::derive(
+            ArtifactStage::UnitsSyntax,
+            UNITS_SYNTAX_SCHEMA,
+            &[
+                portable_il::semantic_digest(il, interner).as_bytes(),
+                options.as_bytes(),
+                &nose_detect::unit_path_class(&il.meta.path),
+            ],
+        );
+    };
+    // External evidence is applied after the source contexts were formed.
+    let influenced = external_exact.then(|| portable_il::semantic_digest(il, interner));
+    unit_artifact_key(context, options, influenced)
+}
+
 fn assemble_cached_units(
     per_file: Vec<RestoredUnitFile>,
     region_artifacts: Vec<[u8; 32]>,
@@ -417,6 +443,7 @@ fn assemble_cached_units(
     let mut all_units = Vec::new();
     let mut unit_keys = Vec::new();
     let mut all_streams = Vec::new();
+    let region_unit_counts = per_file.iter().map(|region| region.units.len()).collect();
     for region in per_file {
         for index in 0..region.units.len() {
             let ordinal = (index as u64).to_be_bytes();
@@ -439,6 +466,7 @@ fn assemble_cached_units(
             files: stats.files,
             stats,
         },
+        region_unit_counts,
         region_artifacts,
         unit_pack,
     }
@@ -501,7 +529,11 @@ fn publish_unit_pack(cas: &store::LayeredCas, pack: PreparedUnitPack) -> std::io
     cas.store_chunked(pack.key, &parts)
 }
 
-fn unit_artifact_key(context: &CachedUnitContext, options: ContentDigest) -> ArtifactKey {
+fn unit_artifact_key(
+    context: &CachedUnitContext,
+    options: ContentDigest,
+    influenced: Option<ContentDigest>,
+) -> ArtifactKey {
     ArtifactKey::derive(
         ArtifactStage::UnitsSyntax,
         UNITS_SYNTAX_SCHEMA,
@@ -510,13 +542,15 @@ fn unit_artifact_key(context: &CachedUnitContext, options: ContentDigest) -> Art
             context.region_id.as_bytes(),
             &context.resolution_digest,
             options.as_bytes(),
+            &nose_detect::unit_path_class(&context.region_path),
+            influenced.as_ref().map_or(&[], |il| il.as_bytes()),
         ],
     )
 }
 
 fn retarget(units: &mut [UnitFeat], stream: &mut Stream, path: &str) {
+    nose_detect::retarget_units(units, path);
     for unit in units {
-        path.clone_into(&mut unit.path);
         unit.source_document = stream.source_document();
     }
     stream.set_path(path.to_owned());
@@ -535,10 +569,15 @@ fn options_digest(opts: &DetectOptions) -> ContentDigest {
         opts.shape_features as u64,
         opts.connected_witnesses as u64,
         opts.abstraction_witnesses as u64,
+        // Units keep the anchors that either consumer accepts.
+        nose_normalize::containment_anchor_min_weight().min(nose_normalize::anchor_min_weight())
+            as u64,
+        // Snapshots and packs address units by digest, so their identity needs it too.
+        UNITS_SYNTAX_SCHEMA as u64,
     ];
     let mut bytes = Vec::with_capacity(values.len() * 8);
     for value in values {
         bytes.extend_from_slice(&value.to_be_bytes());
     }
-    ContentDigest::derive(b"nose.units-syntax-options.v1", &[&bytes])
+    ContentDigest::derive(b"nose.units-syntax-options.v2", &[&bytes])
 }

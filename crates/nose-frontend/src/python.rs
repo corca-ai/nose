@@ -7,7 +7,7 @@
 //! for it), and ternary lowers to an expression-position `If`. `await e` stays
 //! as a source-backed async boundary until a protocol contract proves erasure.
 
-use crate::lower::Lowering;
+use crate::lower::{Lowering, OperatorPart, Precedence};
 use nose_il::{
     stable_symbol_hash, Builtin, EvidenceAnchor, EvidenceKind, FileId, HoFKind, Il,
     ImportEvidenceKind, Interner, Lang, LitClass, LoopKind, NodeId, NodeKind, Op, Payload,
@@ -20,9 +20,12 @@ mod comprehensions;
 mod control;
 mod expressions;
 mod functions;
+mod patterns;
 mod statements;
 
-use self::{comprehensions::*, control::*, expressions::*, functions::*, statements::*};
+use self::{
+    comprehensions::*, control::*, expressions::*, functions::*, patterns::*, statements::*,
+};
 
 pub(super) fn semantic_named_children(node: TsNode) -> Vec<TsNode> {
     Lowering::named_children(node)

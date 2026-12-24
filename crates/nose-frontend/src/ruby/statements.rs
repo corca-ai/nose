@@ -65,7 +65,7 @@ pub(super) fn exceptional_body_with_return(
     span: Span,
     children: Vec<TsNode>,
 ) -> NodeId {
-    let try_node = exceptional_body_try(lo, span, children);
+    let try_node = lower_exception_parts(lo, span, children);
     let ret = lo.add(NodeKind::Return, Payload::None, span, &[try_node]);
     lo.add(NodeKind::Block, Payload::None, span, &[ret])
 }
@@ -74,27 +74,8 @@ pub(super) fn exceptional_block_body(
     span: Span,
     children: Vec<TsNode>,
 ) -> NodeId {
-    let try_node = exceptional_body_try(lo, span, children);
+    let try_node = lower_exception_parts(lo, span, children);
     lo.add(NodeKind::Block, Payload::None, span, &[try_node])
-}
-pub(super) fn exceptional_body_try(lo: &mut Lowering, span: Span, children: Vec<TsNode>) -> NodeId {
-    let first_clause = children
-        .iter()
-        .position(|child| matches!(child.kind(), "rescue" | "ensure" | "else"))
-        .unwrap_or(children.len());
-    let mut body_children = children[..first_clause].to_vec();
-    let mut handlers = Vec::new();
-    for child in children[first_clause..].iter().copied() {
-        match child.kind() {
-            "rescue" | "ensure" => handlers.push(lower_clause_body(lo, child)),
-            "else" => body_children.extend(Lowering::named_children(child)),
-            _ => body_children.push(child),
-        }
-    }
-    let body = block_children_as_statements(lo, span, body_children);
-    let mut kids = vec![body];
-    kids.extend(handlers);
-    lo.add(NodeKind::Try, Payload::None, span, &kids)
 }
 pub(super) fn block_children_as_statements(
     lo: &mut Lowering,
@@ -136,7 +117,7 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
         "case" => Some(lower_case(lo, node)),
         "return" => {
             let mut kids = Vec::new();
-            if let Some(v) = node.named_child(0) {
+            if let Some(v) = first_named_non_comment(node) {
                 kids.push(lower_return_value(lo, v));
             }
             Some(lo.add(NodeKind::Return, Payload::None, span, &kids))
@@ -149,8 +130,8 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
         {
             Some(lower_raise_call(lo, node, span))
         }
-        "break" => Some(lo.add(NodeKind::Break, Payload::None, span, &[])),
-        "next" => Some(lo.add(NodeKind::Continue, Payload::None, span, &[])),
+        "break" => Some(lower_exit(lo, node, NodeKind::Break, "ruby_break_value")),
+        "next" => Some(lower_exit(lo, node, NodeKind::Continue, "ruby_next_value")),
         // `begin … rescue … ensure … end` → Try (body + handler/ensure blocks).
         "begin" | "do" => Some(lower_begin(lo, node)),
         "alias" | "undef" => ruby_alias_or_undef_marker(lo, node),
@@ -168,6 +149,19 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
             Some(lo.add(NodeKind::ExprStmt, Payload::None, span, &[e]))
         }
     }
+}
+
+/// `break v` and `next v` give `v` to the loop or block they leave.
+fn lower_exit(lo: &mut Lowering, node: TsNode, kind: NodeKind, value_tag: &str) -> NodeId {
+    let span = lo.span(node);
+    let exit = lo.add(kind, Payload::None, span, &[]);
+    let Some(value) = first_named_non_comment(node) else {
+        return exit;
+    };
+    let value = lower_return_value(lo, value);
+    let value = lo.tagged_operand(value_tag, span, value);
+    let value = lo.add(NodeKind::ExprStmt, Payload::None, span, &[value]);
+    lo.add(NodeKind::Block, Payload::None, span, &[value, exit])
 }
 
 fn ruby_alias_or_undef_marker(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
@@ -235,12 +229,10 @@ pub(super) fn lower_param_node(lo: &mut Lowering, param: TsNode) -> NodeId {
     lo.add(NodeKind::Param, payload, span, &children)
 }
 pub(super) fn lower_return_value(lo: &mut Lowering, node: TsNode) -> NodeId {
-    if node.kind() == "argument_list" && node.named_child_count() == 1 {
-        if let Some(v) = node.named_child(0) {
-            return lower_expr(lo, v);
-        }
+    match Lowering::named_children(node).as_slice() {
+        [value] if node.kind() == "argument_list" => lower_expr(lo, *value),
+        _ => lower_expr(lo, node),
     }
-    lower_expr(lo, node)
 }
 pub(super) fn lower_class(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);

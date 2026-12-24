@@ -43,6 +43,9 @@ pub struct Il {
     /// in arena order. Invalidated alongside `scope_index`.
     #[serde(skip)]
     assign_scope_index: std::sync::OnceLock<rustc_hash::FxHashMap<u32, Vec<NodeId>>>,
+    /// The same by the name of the target (see [`Il::assigns_binding_name`]).
+    #[serde(skip)]
+    assign_name_index: std::sync::OnceLock<scope_index::AssignNameIndex>,
     /// Lazy canonical-id → parameter-node index (see [`Il::params_with_cid`]).
     /// Used by the synthetic/no-source-scope fallback without a per-reference
     /// arena walk.
@@ -53,6 +56,9 @@ pub struct Il {
     /// complete without per-reference subtree walks.
     #[serde(skip)]
     scope_binding_index: std::sync::OnceLock<scope_index::ScopeBindingIndex>,
+    /// Lazy file → defined names index (see [`Il::defined_names`]).
+    #[serde(skip)]
+    defined_name_index: std::sync::OnceLock<rustc_hash::FxHashMap<u32, scope_index::DefinedNames>>,
     /// Lazy evidence lookup index (see [`Il::evidence_anchored_at`]). Appends to
     /// `evidence` through `push_evidence` are picked up incrementally; editing
     /// existing records invalidates the index automatically. Never serialized.
@@ -111,8 +117,10 @@ impl Clone for Il {
             unique_parent_index: std::sync::OnceLock::new(),
             span_index: std::sync::OnceLock::new(),
             assign_scope_index: std::sync::OnceLock::new(),
+            assign_name_index: std::sync::OnceLock::new(),
             param_cid_index: std::sync::OnceLock::new(),
             scope_binding_index: std::sync::OnceLock::new(),
+            defined_name_index: std::sync::OnceLock::new(),
             evidence_index: std::sync::RwLock::new(None),
         }
     }
@@ -146,8 +154,10 @@ impl Il {
             unique_parent_index: std::sync::OnceLock::new(),
             span_index: std::sync::OnceLock::new(),
             assign_scope_index: std::sync::OnceLock::new(),
+            assign_name_index: std::sync::OnceLock::new(),
             param_cid_index: std::sync::OnceLock::new(),
             scope_binding_index: std::sync::OnceLock::new(),
+            defined_name_index: std::sync::OnceLock::new(),
             evidence_index: std::sync::RwLock::new(None),
         }
     }
@@ -161,8 +171,10 @@ impl Il {
         self.unique_parent_index.take();
         self.span_index.take();
         self.assign_scope_index.take();
+        self.assign_name_index.take();
         self.param_cid_index.take();
         self.scope_binding_index.take();
+        self.defined_name_index.take();
         self.invalidate_evidence_index();
         &mut self.contents
     }

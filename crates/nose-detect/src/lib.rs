@@ -20,6 +20,7 @@ mod detectors;
 mod divergence_policy;
 mod exact_policy;
 mod fragment;
+mod generated_paths;
 mod il_utils;
 mod incremental;
 mod locations;
@@ -77,13 +78,14 @@ pub use orchestration::{
 };
 pub use reinvented::{reinvented_helpers, ReinventedHelper};
 pub use report::{
-    is_test_loc, is_test_path, rank_families, AcceptedCoverage, AcceptedEdge, AcceptedEdges,
-    GroupEdges, RefactorFamily, SiteEdges, VaryingSpot,
+    is_generated_loc, is_generated_path, is_test_loc, is_test_path, rank_families,
+    AcceptedCoverage, AcceptedEdge, AcceptedEdges, GroupEdges, RefactorFamily, SiteEdges,
+    VaryingSpot,
 };
 pub use units::{
     default_product_oracle_fragment_candidates, default_product_unit_admission,
-    default_product_value_fingerprint_context, unit_dags_at, ProductOracleFragment,
-    ProductUnitAdmission, ProductUnitAdmissionInput, UnitFeat,
+    default_product_value_fingerprint_context, retarget_units, unit_dags_at, unit_path_class,
+    ProductOracleFragment, ProductUnitAdmission, ProductUnitAdmissionInput, UnitFeat,
 };
 pub use witness::{graded_witness, GradedWitness, WitnessHole};
 

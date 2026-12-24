@@ -199,9 +199,18 @@ mod tests {
     fn captures_follow_the_managed_storage_budget() {
         let (_project, mut cache) = cache();
         cache.max_bytes = 1;
-        cache.store(cache.current_sources(), b"larger than the budget");
+        // Pruning is skipped while the store is in use. A process that another test starts holds a
+        // copy of the open lease until it runs its own program, so give it a moment.
+        let within_budget = (0..100).any(|_| {
+            cache.store(cache.current_sources(), b"larger than the budget");
+            let pruned = super::super::admin::status(&cache.dir, cache.max_bytes).bytes <= 1;
+            if !pruned {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            pruned
+        });
+        assert!(within_budget);
         assert!(cache.load().is_none());
-        assert!(super::super::admin::status(&cache.dir, cache.max_bytes).bytes <= 1);
     }
 
     #[test]

@@ -20,7 +20,7 @@ pub(super) fn lower_match(lo: &mut Lowering, node: TsNode) -> NodeId {
         .unwrap_or_default();
     let mut branches = Vec::new();
     let mut default_body = None;
-    for arm in arms {
+    for &arm in &arms {
         let body_node = arm.child_by_field_name("value");
         let body_node_id = body_node.map(|v| v.id());
         let pattern = arm.child_by_field_name("pattern").or_else(|| {
@@ -40,9 +40,10 @@ pub(super) fn lower_match(lo: &mut Lowering, node: TsNode) -> NodeId {
         // Bind the pattern's payload locals (`Some(v)` → `v = scrutinee.0`) ahead of the arm
         // body so its uses of them alpha-canonicalize — converging two copies that differ only
         // in the binding name (`Some(a) => f(a)` with `Some(b) => f(b)`), the #390 follow-up.
-        if let Some(mut binds) =
-            pattern.and_then(|pattern| rust_bind_arm_pattern(lo, pattern, scrutinee, span))
-        {
+        let mut binds = pattern
+            .map(|pattern| rust_bind_pattern(lo, pattern, scrutinee, span))
+            .unwrap_or_default();
+        if !binds.is_empty() {
             binds.push(body);
             body = lo.add(NodeKind::Block, Payload::None, span, &binds);
         }
@@ -55,20 +56,27 @@ pub(super) fn lower_match(lo: &mut Lowering, node: TsNode) -> NodeId {
                 Lowering::named_children(arm)
                     .into_iter()
                     .find(|child| is_match_guard(*child))
-                    .and_then(|guard| guard.named_child(0))
+                    .and_then(first_named_non_comment)
             })
-            .map(|guard| lower_expr(lo, guard));
+            .map(|guard| match pattern {
+                Some(pattern) => {
+                    let places = pattern_places(lo, pattern, scrutinee, span);
+                    lower_condition_with(lo, guard, &places)
+                }
+                None => lower_expr(lo, guard),
+            });
         let Some(cond) =
             crate::lower::combine_optional_conditions(lo, span, pattern_cond, guard_cond)
         else {
             default_body = Some(body);
             continue;
         };
-        branches.push((cond, body));
+        let chain_span = crate::lower::arm_chain_span(lo, span, &arms, arm);
+        branches.push((chain_span, cond, body));
     }
     let mut acc = default_body.unwrap_or_else(|| lo.empty_block(span));
-    for (cond, body) in branches.into_iter().rev() {
-        acc = lo.add(NodeKind::If, Payload::None, span, &[cond, body, acc]);
+    for (chain_span, cond, body) in branches.into_iter().rev() {
+        acc = lo.add(NodeKind::If, Payload::None, chain_span, &[cond, body, acc]);
     }
     acc
 }
@@ -81,7 +89,7 @@ pub(super) fn lower_match_pattern_condition(
     pattern: TsNode,
     span: Span,
 ) -> Option<NodeId> {
-    if lo.text(pattern).trim() == "_" || pattern.kind() == "wildcard_pattern" {
+    if lo.text(pattern).trim() == "_" || is_irrefutable(lo, pattern) {
         return None;
     }
     if pattern.kind() == "match_pattern" {
@@ -95,7 +103,10 @@ pub(super) fn lower_match_pattern_condition(
                     .find(|child| Some(child.id()) != guard_id)
             })
             .and_then(|child| lower_match_pattern_condition(lo, scrutinee, child, span));
-        let guard_cond = guard.map(|guard| lower_expr(lo, guard));
+        let guard_cond = guard.map(|guard| {
+            let places = pattern_places(lo, pattern, scrutinee, span);
+            lower_condition_with(lo, guard, &places)
+        });
         return crate::lower::combine_optional_conditions(lo, span, pattern_cond, guard_cond);
     }
     if pattern.kind() == "or_pattern" {
@@ -108,6 +119,14 @@ pub(super) fn lower_match_pattern_condition(
     }
     if pattern.kind() == "range_pattern" {
         return lower_range_pattern_condition(lo, scrutinee, pattern, span);
+    }
+    if pattern.kind() == "tuple_pattern" {
+        let tests = rust_part_tests(lo, pattern, scrutinee, span);
+        return fold_and(lo, span, tests);
+    }
+    if pattern.kind() == "captured_pattern" {
+        let inner = crate::lower::last_named_non_comment(pattern)?;
+        return lower_match_pattern_condition(lo, scrutinee, inner, span);
     }
     // `Some(_)`-style single-wildcard patterns are a recognized *presence* test: the source
     // fact lets a downstream idiom converge `if let Some(_)` with `.is_some()`. Keep the
@@ -127,6 +146,7 @@ pub(super) fn lower_match_pattern_condition(
     // opaque `Raw` node (the dominant Rust pattern coverage loss, #390 §CP) and (b) keys the
     // test on the binding name's subtree hash, splitting two copies that differ only in
     // `Some(x)` vs `Some(y)`. Lowering the path makes the variant test binding-name-invariant.
+    // A payload part that is itself refutable (`Some(0)`) adds its own test.
     let pat = if presence_wildcard {
         lower_expr(lo, pattern)
     } else if matches!(pattern.kind(), "tuple_struct_pattern" | "struct_pattern") {
@@ -135,58 +155,22 @@ pub(super) fn lower_match_pattern_condition(
     } else {
         lower_expr(lo, pattern)
     };
-    Some(lo.add(
+    let test = lo.add(
         NodeKind::BinOp,
         Payload::Op(Op::Eq),
         span,
         &[scrutinee, pat],
-    ))
-}
-/// Bind a constructor pattern's payload locals as assignment targets so the arm body's uses of
-/// them alpha-canonicalize (`alpha.rs` renames a `Var` only when it is *bound* in scope) —
-/// converging copies that differ only in the binding name. Returns the binding assignments to
-/// prepend to the arm body, or `None` to leave the body unchanged.
-///
-/// Deliberately conservative — it must never emit a *wrong* projection (an unsound binding could
-/// seed a false merge):
-/// - `struct_pattern` (`Point { x, y }`): reuse the field-named projection (position-independent).
-/// - `tuple_struct_pattern` with exactly ONE payload element that is a simple binding (`Some(v)`,
-///   `Ok(v)`, `Err(e)`): bind it to field `0`, an unambiguous position. Multi-element tuple
-///   structs (where a `_` wildcard could shift positions) and nested/complex payloads are left
-///   unbound — no convergence, but no soundness risk.
-pub(super) fn rust_bind_arm_pattern(
-    lo: &mut Lowering,
-    pattern: TsNode,
-    scrutinee: NodeId,
-    span: Span,
-) -> Option<Vec<NodeId>> {
-    match pattern.kind() {
-        // A match arm's pattern is wrapped in `match_pattern` (with an optional `if` guard);
-        // unwrap to the inner pattern, like `lower_match_pattern_condition`. The guard adds no
-        // bindings we project, so binding from the inner pattern alone is correct.
-        "match_pattern" => {
-            let inner = pattern
-                .child_by_field_name("pattern")
-                .or_else(|| Lowering::named_children(pattern).into_iter().next())?;
-            rust_bind_arm_pattern(lo, inner, scrutinee, span)
-        }
-        "struct_pattern" => lower_static_projection_pattern(lo, pattern, scrutinee, span),
-        "tuple_struct_pattern" => {
-            let path_id = constructor_path_node(pattern).map(|p| p.id());
-            let payload: Vec<TsNode> = Lowering::named_children(pattern)
-                .into_iter()
-                .filter(|child| Some(child.id()) != path_id)
-                .collect();
-            let [only] = payload[..] else {
-                return None;
-            };
-            let name = rust_binding_name(lo, only)?;
-            Some(vec![rust_projection_assign(
-                lo, scrutinee, "0", &name, span,
-            )])
-        }
-        _ => None,
+    );
+    let mut tests = vec![test];
+    if matches!(pattern.kind(), "tuple_struct_pattern" | "struct_pattern") {
+        tests.extend(rust_part_tests(lo, pattern, scrutinee, span));
     }
+    fold_and(lo, span, tests)
+}
+fn fold_and(lo: &mut Lowering, span: Span, tests: Vec<NodeId>) -> Option<NodeId> {
+    tests
+        .into_iter()
+        .reduce(|left, right| lo.add(NodeKind::BinOp, Payload::Op(Op::And), span, &[left, right]))
 }
 /// The constructor path of a tuple-struct / struct pattern (`Some`, `Ok`, `mod::Point`) — the
 /// discriminant a variant test keys on, with the inner bindings dropped. `None` if no path

@@ -5,7 +5,7 @@
 //! post-order (children precede parents), so a single forward pass suffices.
 
 use crate::combine;
-use nose_il::{Il, Interner, NodeId, NodeKind, Payload};
+use nose_il::{Il, Interner, NodeId, NodeKind, Payload, HIDING_VARIABLE};
 
 /// Structural hash of every node, indexed by `NodeId`. Identifier *names* are
 /// hashed by their string content (via the interner) so the result is
@@ -13,6 +13,12 @@ use nose_il::{Il, Interner, NodeId, NodeKind, Payload};
 /// alpha-invariant after the `alpha` pass has run.
 pub fn subtree_hashes(il: &Il, interner: &Interner) -> Vec<u64> {
     per_node_hashes(il, interner, node_tag)
+}
+
+/// [`subtree_hashes`] that do not tell a hiding variable from the one it hides, for an order that
+/// must not depend on the code around a copy.
+pub(crate) fn subtree_shapes(il: &Il, interner: &Interner) -> Vec<u64> {
+    per_node_hashes(il, interner, shape_tag)
 }
 
 /// An interner-INDEPENDENT content hash of `il`'s whole tree that RETAINS literal
@@ -81,9 +87,47 @@ pub fn node_tag(kind: NodeKind, payload: Payload, interner: &Interner) -> u64 {
         Payload::Name(_) if matches!(kind, NodeKind::Lit | NodeKind::HtmlText) => {
             100 + nose_il::LitClass::Str as u64
         }
+        // A component (`<Select>`) has the shape of the element it is named after.
+        Payload::Name(s)
+            if kind == NodeKind::HtmlElement
+                && interner
+                    .resolve(s)
+                    .starts_with(|c: char| c.is_ascii_uppercase()) =>
+        {
+            2_000_000 ^ nose_il::stable_symbol_hash(&interner.resolve(s).to_ascii_lowercase())
+        }
         Payload::Name(s) => 2_000_000 ^ interner.symbol_hash(s),
     };
     combine(k.wrapping_mul(0xF00D), p)
+}
+
+/// Where the number of a variable counts the outer variables of the same name that it hides.
+pub(crate) const HIDING_SHIFT: u32 = 24;
+
+/// [`node_tag`] for comparing shapes: a variable that hides an outer one of the same name counts as
+/// that one, so a copied block matches whether or not the code around it uses the name.
+pub fn shape_tag(kind: NodeKind, payload: Payload, interner: &Interner) -> u64 {
+    node_tag(kind, shape_payload(kind, payload, interner), interner)
+}
+
+/// [`node_tag_valued`] for comparing shapes, like [`shape_tag`].
+pub fn shape_tag_valued(kind: NodeKind, payload: Payload, interner: &Interner) -> u64 {
+    node_tag_valued(kind, shape_payload(kind, payload, interner), interner)
+}
+
+fn shape_payload(kind: NodeKind, payload: Payload, interner: &Interner) -> Payload {
+    match payload {
+        Payload::Cid(cid) => Payload::Cid(cid & ((1 << HIDING_SHIFT) - 1)),
+        // Copied text is compared before the variables get their numbers.
+        Payload::Name(name) if matches!(kind, NodeKind::Var | NodeKind::Param) => {
+            let hiding = interner.resolve(name);
+            match hiding.trim_start_matches(HIDING_VARIABLE) {
+                outer if outer.len() < hiding.len() => Payload::Name(interner.intern(outer)),
+                _ => payload,
+            }
+        }
+        payload => payload,
+    }
 }
 
 /// Like [`node_tag`] but **value-sensitive** for literals: a retained int/bool/string
@@ -103,4 +147,28 @@ pub fn node_tag_valued(kind: NodeKind, payload: Payload, interner: &Interner) ->
         other => return node_tag(kind, other, interner),
     };
     combine((kind as u64).wrapping_mul(0xF00D), p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hiding_variable_has_the_shape_of_the_outer_one_only() {
+        let interner = Interner::new();
+        let name = |hiding: usize| {
+            let name = format!("{}v", HIDING_VARIABLE.repeat(hiding));
+            Payload::Name(interner.intern(&name))
+        };
+        let shape = |payload| shape_tag_valued(NodeKind::Var, payload, &interner);
+        let node = |payload| node_tag_valued(NodeKind::Var, payload, &interner);
+        for (outer, inner) in [
+            (Payload::Cid(3), Payload::Cid(3 + (1 << HIDING_SHIFT))),
+            (name(0), name(1)),
+            (name(0), name(2)),
+        ] {
+            assert_eq!(shape(outer), shape(inner));
+            assert_ne!(node(outer), node(inner));
+        }
+    }
 }

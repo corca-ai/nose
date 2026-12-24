@@ -119,6 +119,8 @@ pub(crate) fn validate_exclude_globs(exclude: &[String]) -> Result<()> {
     }
     let mut builder = ignore::overrides::OverrideBuilder::new(".");
     for glob in exclude {
+        // An empty pattern negates to a bare `!`, which excludes every file.
+        anyhow::ensure!(!glob.trim().is_empty(), "exclude glob must not be empty");
         builder
             .add(&format!("!{glob}"))
             .with_context(|| format!("invalid exclude glob {glob:?}"))?;

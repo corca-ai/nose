@@ -50,18 +50,17 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
             }
             Some(lo.add(NodeKind::Return, Payload::None, span, &kids))
         }
-        "break_statement" => Some(lo.add(NodeKind::Break, Payload::None, span, &[])),
-        "continue_statement" => Some(lo.add(NodeKind::Continue, Payload::None, span, &[])),
+        "break_statement" | "continue_statement" => Some(lower_jump(lo, node)),
         "fallthrough_statement" => Some(lo.raw("fallthrough_statement", span, &[])),
         "goto_statement" => Some(lower_goto_statement(lo, node)),
         "receive_statement" => Some(lower_receive_statement(lo, node)),
         "send_statement" => Some(lower_send_statement(lo, node)),
-        "go_statement" => node.named_child(0).map(|c| {
+        "go_statement" => first_named_non_comment(node).map(|c| {
             let call = lower_expr(lo, c);
             let boundary = lo.protocol_boundary(span, SourceProtocolKind::GoRoutine, "go", &[call]);
             lo.add(NodeKind::ExprStmt, Payload::None, span, &[boundary])
         }),
-        "defer_statement" => node.named_child(0).map(|c| {
+        "defer_statement" => first_named_non_comment(node).map(|c| {
             let call = lower_expr(lo, c);
             let boundary = lo.protocol_boundary(span, SourceProtocolKind::Defer, "defer", &[call]);
             lo.add(NodeKind::ExprStmt, Payload::None, span, &[boundary])
@@ -94,7 +93,7 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
             }
         }
         "expression_statement" => {
-            let c = node.named_child(0)?;
+            let c = first_named_non_comment(node)?;
             let e = lower_expr(lo, c);
             Some(lo.add(NodeKind::ExprStmt, Payload::None, span, &[e]))
         }
@@ -117,6 +116,45 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
             }
         }
     }
+}
+/// `break` / `continue`. With a label, only a jump out of (or to) the innermost loop is the
+/// IL's `Break` / `Continue`; any other stays closed.
+fn lower_jump(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
+    let (kind, tag) = if node.kind() == "break_statement" {
+        (NodeKind::Break, "go_labeled_break")
+    } else {
+        (NodeKind::Continue, "go_labeled_continue")
+    };
+    match first_named_non_comment(node) {
+        Some(label) if !labels_innermost_loop(lo, node, label) => {
+            let label = lo.str_content(lo.text(label), lo.span(label));
+            lo.add(NodeKind::Seq, Payload::Name(lo.sym(tag)), span, &[label])
+        }
+        _ => lo.add(kind, Payload::None, span, &[]),
+    }
+}
+fn labels_innermost_loop(lo: &Lowering, jump: TsNode, label: TsNode) -> bool {
+    let mut current = jump;
+    while let Some(parent) = current.parent() {
+        match parent.kind() {
+            "for_statement" => {
+                return parent.parent().is_some_and(|labeled| {
+                    labeled.kind() == "labeled_statement"
+                        && first_named_non_comment(labeled)
+                            .is_some_and(|name| lo.text(name) == lo.text(label))
+                });
+            }
+            // A `Break` in a case would be read as the switch's own.
+            "expression_case" | "default_case" | "type_case" | "communication_case"
+                if jump.kind() == "break_statement" =>
+            {
+                return false;
+            }
+            _ => current = parent,
+        }
+    }
+    false
 }
 pub(super) fn lower_goto_statement(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
@@ -241,5 +279,8 @@ pub(super) fn is_expr_kind(k: &str) -> bool {
             | "index_expression"
             | "identifier"
             | "parenthesized_expression"
+            | "type_assertion_expression"
+            | "true"
+            | "false"
     )
 }

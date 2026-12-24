@@ -103,7 +103,7 @@ fn write_imported_immutable_fixtures(project: &TempProject) {
     );
     project.write(
         "goprefixes.go",
-        "package goprefixes\n\nvar Prefix = \"pre\"\n",
+        "package goprefixes\n\nconst Prefix = \"pre\"\n",
     );
     project.write(
         "go_imported_prefix.go",
@@ -148,10 +148,9 @@ fn assert_imported_map_default_family(json: &serde_json::Value) {
                 "inline_map_default.py",
                 "py_imported_map.py",
                 "java_imported_map.java",
-                "go_imported_map.go",
             ],
         ),
-        "semantic mode should admit imported immutable map-default values across Python/Java/Go: {json}"
+        "semantic mode should admit imported immutable map-default values across Python/Java: {json}"
     );
 }
 
@@ -188,6 +187,7 @@ fn assert_imported_immutable_hard_negatives(json: &serde_json::Value) {
     for unexpected in [
         "py_mutated_imported_map.py",
         "py_wrong_default.py",
+        "go_imported_map.go",
         "go_shadowed_map.go",
     ] {
         assert!(

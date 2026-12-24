@@ -156,7 +156,9 @@ core canonicalizations, but not a per-run or whole-pipeline proof. See
   and Go `math.Min`/`math.Max` return `NaN` if any argument is `NaN`; Java
   `Math.min`/`Math.max` lower only with unshadowed `Math` plus integer-domain
   proof for their value arguments. Free `min`/`max` lowering needs integer-domain
-  proof before it can use the modeled Min/Max node.
+  proof before it can use the modeled Min/Max node. A ternary over an operand that is
+  proven to be a float stays a plain selection, because `a < b ? a : b` and
+  `b < a ? b : a` differ for `NaN`.
 - **Float-sensitive abs APIs stay exact-closed**: JS-family `Math.abs` and Go
   `math.Abs` differ from ternary absolute-value idioms on signed zero; Java
   `Math.abs` likewise lowers only with unshadowed `Math` plus integer-domain

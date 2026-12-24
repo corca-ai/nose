@@ -1,4 +1,6 @@
 use super::*;
+use crate::lower::is_trivia;
+use crate::tree_sitter_ext::child_at;
 
 /// `name!(args)` → `Call(name, args...)` (best-effort; macro tokens that don't
 /// parse as expressions fall back to Raw children).
@@ -7,9 +9,21 @@ pub(super) fn lower_macro(lo: &mut Lowering, node: TsNode) -> NodeId {
     let macro_name = node.child_by_field_name("macro").map(|m| lo.text(m));
     let name = macro_name.map(|name| lo.sym(name));
     let mut args = Vec::new();
+    let mut shape = Vec::new();
     for c in Lowering::named_children(node) {
         if c.kind() == "token_tree" {
             collect_macro_atoms(lo, c, &mut args);
+            collect_macro_shape(lo, c, &mut shape);
+        }
+    }
+    if !is_plain_macro_shape(&shape) {
+        // Without this, `assert!(a < b)` would equal `assert!(a > b)`.
+        args.push(lo.str_content(&shape.join(" "), span));
+        if macro_name == Some("vec") {
+            // The atoms are not the elements in `vec![x; n]` or `vec![-x]`.
+            let tag = lo.sym("tuple_expression");
+            let parts = lo.add(NodeKind::Seq, Payload::Name(tag), span, &args);
+            return lo.tagged_operand("rust_vec", span, parts);
         }
     }
     if macro_name.is_some_and(|name| name.trim_end_matches('!') == "panic") {
@@ -105,6 +119,28 @@ pub(super) fn collect_macro_atoms(lo: &mut Lowering, tt: TsNode, kids: &mut Vec<
         }
         // else: an unparsed token with no behavioral signal — drop it.
     }
+}
+/// The token stream with `_` for each atom, which is what [`collect_macro_atoms`] skips.
+fn collect_macro_shape<'a>(lo: &Lowering<'a>, tt: TsNode<'a>, shape: &mut Vec<&'a str>) {
+    let tokens = (0..tt.child_count()).filter_map(|index| child_at(tt, index));
+    for token in tokens.filter(|token| !is_trivia(token.kind())) {
+        if is_macro_token_container(token.kind()) {
+            collect_macro_shape(lo, token, shape);
+        } else if is_macro_atom(token.kind()) {
+            shape.push("_");
+        } else if token.kind() != "&" || !matches!(shape.last(), Some(&("(" | "[" | "{" | ","))) {
+            // The skipped case is `&x`, which peels to `x` as it does in an ordinary call.
+            shape.push(lo.text(token));
+        }
+    }
+}
+/// Whether the atoms are exactly the comma-separated arguments.
+fn is_plain_macro_shape(shape: &[&str]) -> bool {
+    let arguments = shape.get(1..shape.len().saturating_sub(1)).unwrap_or(&[]);
+    arguments
+        .iter()
+        .enumerate()
+        .all(|(index, token)| *token == if index % 2 == 0 { "_" } else { "," })
 }
 pub(super) fn is_macro_token_container(k: &str) -> bool {
     matches!(

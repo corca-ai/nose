@@ -7,6 +7,7 @@
 //! becomes an `if`/`else if` chain; ternary lowers to an expression `If`.
 
 mod array_parameters;
+mod calls;
 mod control;
 mod declarations;
 mod expressions;
@@ -15,14 +16,16 @@ mod imports;
 mod jsx;
 mod keyed_parameters;
 mod operators;
+mod outer_names;
 mod record_guard;
+mod shadowing;
 mod syntax;
 mod types;
 
-use crate::lower::Lowering;
+use crate::lower::{first_named_non_comment, Lowering};
 use control::{
-    lower_aug_assignment, lower_for_c, lower_for_in, lower_if, lower_switch, lower_try,
-    lower_update, lower_while,
+    lower_aug_assignment, lower_discarded_expr, lower_do_while, lower_for_c, lower_for_in,
+    lower_if, lower_jump, lower_switch, lower_try, lower_update, lower_while,
 };
 use declarations::{
     lower_class, lower_class_static_block, lower_decorated_definition, lower_decorator,
@@ -31,8 +34,17 @@ use declarations::{
 use expressions::lower_expr;
 use imports::{is_exportable_decl, lower_static_import};
 use nose_il::{FileId, Il, Interner, Lang, NodeId, NodeKind, Payload, Span};
+pub(crate) use shadowing::JsShadowing;
 use tree_sitter::Node as TsNode;
 use types::lower_type_decl;
+
+/// JS, TS, and TSX share a parse path but use distinct grammars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dialect {
+    JavaScript,
+    TypeScript,
+    Tsx,
+}
 
 pub(crate) fn lower(
     file: FileId,
@@ -41,15 +53,28 @@ pub(crate) fn lower(
     lang: Lang,
     interner: &Interner,
 ) -> anyhow::Result<Il> {
-    use crate::lower::grammar;
-    // JS, TS, and TSX share a parse path but use distinct grammars; .tsx needs the
-    // TSX dialect (JSX-aware), other TS files the plain TypeScript grammar.
-    let key = if lang == Lang::JavaScript {
-        grammar::JAVASCRIPT
+    let dialect = if lang == Lang::JavaScript {
+        Dialect::JavaScript
     } else if path.ends_with(".tsx") {
-        grammar::TSX
+        Dialect::Tsx
     } else {
-        grammar::TYPESCRIPT
+        Dialect::TypeScript
+    };
+    lower_dialect(file, path, src, dialect, interner)
+}
+
+pub(crate) fn lower_dialect(
+    file: FileId,
+    path: &str,
+    src: &[u8],
+    dialect: Dialect,
+    interner: &Interner,
+) -> anyhow::Result<Il> {
+    use crate::lower::grammar;
+    let (key, lang) = match dialect {
+        Dialect::JavaScript => (grammar::JAVASCRIPT, Lang::JavaScript),
+        Dialect::TypeScript => (grammar::TYPESCRIPT, Lang::TypeScript),
+        Dialect::Tsx => (grammar::TSX, Lang::TypeScript),
     };
     crate::lower::lower_file(
         file,
@@ -138,41 +163,42 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode, in_class: bool) -> Opt
         "if_statement" => Some(lower_if(lo, node)),
         "for_statement" => Some(lower_for_c(lo, node)),
         "for_in_statement" => Some(lower_for_in(lo, node)),
-        "while_statement" | "do_statement" => Some(lower_while(lo, node)),
+        "while_statement" => Some(lower_while(lo, node)),
+        "do_statement" => Some(lower_do_while(lo, node)),
         "switch_statement" => Some(lower_switch(lo, node)),
         "return_statement" => {
             let mut kids = Vec::new();
-            if let Some(v) = node.named_child(0) {
+            if let Some(v) = first_named_non_comment(node) {
                 kids.push(lower_expr(lo, v));
             }
             Some(lo.add(NodeKind::Return, Payload::None, span, &kids))
         }
         "throw_statement" => {
             let mut kids = Vec::new();
-            if let Some(v) = node.named_child(0) {
+            if let Some(v) = first_named_non_comment(node) {
                 kids.push(lower_expr(lo, v));
             }
             Some(lo.add(NodeKind::Throw, Payload::None, span, &kids))
         }
         "try_statement" => Some(lower_try(lo, node)),
-        "break_statement" => Some(lo.add(NodeKind::Break, Payload::None, span, &[])),
-        "continue_statement" => Some(lo.add(NodeKind::Continue, Payload::None, span, &[])),
+        "break_statement" | "continue_statement" => Some(lower_jump(lo, node)),
         "statement_block" => Some(lower_block(lo, node)),
         "class_static_block" => Some(lower_class_static_block(lo, node)),
         "decorator" => Some(lower_decorator(lo, node)),
-        // `label: stmt` (loop/block label) - lower the inner statement, drop the label.
+        // `label: stmt` (loop/block label) - lower the inner statement, drop the label: a jump
+        // that needs it stays closed (see `lower_jump`).
         "labeled_statement" => Lowering::named_children(node)
             .into_iter()
             .next_back()
             .and_then(|s| lower_stmt(lo, s, in_class)),
         "expression_statement" => {
-            let child = node.named_child(0)?;
+            let child = first_named_non_comment(node)?;
             Some(match child.kind() {
                 "assignment_expression" => crate::lower::assignment(lo, child, lower_expr, lower_expr),
                 "augmented_assignment_expression" => lower_aug_assignment(lo, child),
                 "update_expression" => lower_update(lo, child),
                 _ => {
-                    let e = lower_expr(lo, child);
+                    let e = lower_discarded_expr(lo, child);
                     lo.add(NodeKind::ExprStmt, Payload::None, span, &[e])
                 }
             })
@@ -184,7 +210,7 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode, in_class: bool) -> Opt
         "export_statement" => {
             // Only an `export <decl>` carries behavior; re-exports
             // (`export {...} from "..."`, `export * ...`) are erased.
-            match node.named_child(0) {
+            match first_named_non_comment(node) {
                 Some(d) if is_exportable_decl(d.kind()) => lower_stmt(lo, d, in_class),
                 _ => None,
             }

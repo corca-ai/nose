@@ -1,7 +1,9 @@
 use super::*;
 
 pub(super) fn lower_func(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
-    crate::lower::function_unit(lo, node, method, lower_params, lower_block)
+    with_outer_names(lo, node, |lo| {
+        crate::lower::function_unit(lo, node, method, lower_params, lower_block)
+    })
 }
 pub(super) fn lower_params(lo: &mut Lowering, params: TsNode, out: &mut Vec<NodeId>) {
     for decl in Lowering::named_children(params) {
@@ -16,7 +18,7 @@ pub(super) fn lower_params(lo: &mut Lowering, params: TsNode, out: &mut Vec<Node
             let domain = lo.type_domain_from_text_with_dependencies(lo.text(decl));
             for n in names {
                 let span = lo.span(n);
-                let sym = lo.sym(lo.text(n));
+                let sym = lo.sym(&lo.scoped_name(n));
                 if let Some(domain) = &domain {
                     lo.record_param_domain_resolution(span, domain.clone());
                 }
@@ -29,29 +31,43 @@ pub(super) fn lower_var_decl(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let mut assigns = Vec::new();
     let is_const = node.kind() == "const_declaration";
+    let is_shared = !is_const && lo.global_decls.is_empty();
     let mut const_ordinal = 0usize;
-    let mut previous_const_value: Option<TsNode> = None;
+    let mut previous_const_values: Vec<TsNode> = Vec::new();
     for spec in Lowering::named_children(node) {
         if !matches!(spec.kind(), "var_spec" | "const_spec" | "var_spec_list") {
             continue;
         }
         let sspan = lo.span(spec);
         let mut cur = spec.walk();
-        let names: Vec<TsNode> = spec.children_by_field_name("name", &mut cur).collect();
-        let value_node = spec
+        let names: Vec<TsNode> = spec
+            .children_by_field_name("name", &mut cur)
+            .filter(TsNode::is_named)
+            .collect();
+        let mut values = spec
             .child_by_field_name("value")
-            .and_then(|v| v.named_child(0));
-        let rhs_node = if is_const {
-            value_node.or(previous_const_value)
-        } else {
-            value_node
-        };
-        for n in names {
+            .map(expr_list_items)
+            .unwrap_or_default();
+        if is_const && values.is_empty() {
+            values.clone_from(&previous_const_values);
+        }
+        // `var a, b = f()` takes each name from the one call.
+        let one_call = names.len() > 1 && values.len() == 1;
+        for (index, n) in names.into_iter().enumerate() {
             let nspan = lo.span(n);
-            let lhs = lo.var(lo.text(n), nspan);
-            let r = rhs_node
-                .map(|value| {
-                    if is_const {
+            let name = lo.text(n);
+            let lhs = match is_shared && name != "_" {
+                // Any file of the package can store to it, so it is no constant.
+                true => crate::lower::outer_place(lo, lo.sym(name), nspan),
+                false => lo.var(&lo.scoped_name(n), nspan),
+            };
+            let r = values
+                .get(if one_call { 0 } else { index })
+                .map(|&value| {
+                    if one_call {
+                        let call = lower_expr(lo, value);
+                        nth_result(lo, nspan, call, index)
+                    } else if is_const {
                         lower_expr_with_iota(lo, value, Some(const_ordinal))
                     } else {
                         lower_expr(lo, value)
@@ -61,9 +77,7 @@ pub(super) fn lower_var_decl(lo: &mut Lowering, node: TsNode) -> NodeId {
             assigns.push(lo.add(NodeKind::Assign, Payload::None, sspan, &[lhs, r]));
         }
         if is_const {
-            if value_node.is_some() {
-                previous_const_value = value_node;
-            }
+            previous_const_values = values;
             const_ordinal += 1;
         }
     }

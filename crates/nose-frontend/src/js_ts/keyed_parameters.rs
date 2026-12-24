@@ -1,4 +1,4 @@
-use crate::lower::Lowering;
+use crate::lower::{first_named_non_comment, Lowering};
 use nose_il::{DomainEvidence, EvidenceAnchor, EvidenceKind, Lang, NodeKind, TypeEvidenceKind};
 use tree_sitter::Node;
 
@@ -9,8 +9,7 @@ pub(super) fn record(lo: &mut Lowering, param: Node) {
     let Some(annotation) = param.child_by_field_name("type") else {
         return;
     };
-    if annotation
-        .named_child(0)
+    if first_named_non_comment(annotation)
         .is_none_or(|ty| ty.kind() != "generic_type" || ty.has_error())
     {
         return;

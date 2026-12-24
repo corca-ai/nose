@@ -36,6 +36,30 @@ fn query_mode_semantic_rejects_unproven_python_async_protocol_lifecycle_converge
     }
 }
 
+/// The loop is also a unit of its own, and that unit has to include the `async`.
+#[test]
+fn an_async_loop_differs_from_the_plain_loop_as_a_block() {
+    let project = TempProject::new("py_async_loop_block");
+    let function = |name: &str, keyword: &str| {
+        format!(
+            "async def {name}(xs, out):\n    {keyword} x in xs:\n        y = x.a * 5 + x.b\n        out.push(y - 2, x.c * 3)\n    return out.{name}\n"
+        )
+    };
+    project.write("async_for.py", &function("first", "async for"));
+    project.write("sync_for.py", &function("second", "for"));
+    project.write("other_sync_for.py", &function("third", "for"));
+
+    let json = project.query_semantic_min_json();
+    assert!(
+        !family_contains_all(&json, &["async_for.py", "sync_for.py"]),
+        "`async for` must not equal `for`: {json}"
+    );
+    assert!(
+        family_contains_all(&json, &["sync_for.py", "other_sync_for.py"]),
+        "equal plain loops still match: {json}"
+    );
+}
+
 #[test]
 fn query_mode_semantic_rejects_unproven_python_async_comprehension_convergence() {
     let project = TempProject::new("py_async_comprehension_boundary");

@@ -20,7 +20,7 @@ pub(crate) mod sites;
 mod tests;
 
 pub use model::{AcceptedCoverage, AcceptedEdge, RefactorFamily, VaryingSpot};
-pub use paths::{is_test_loc, is_test_path};
+pub use paths::{is_generated_loc, is_generated_path, is_test_loc, is_test_path};
 #[cfg(test)]
 pub(crate) use ranking::collapsed_accepted_edges;
 pub use ranking::rank_families;

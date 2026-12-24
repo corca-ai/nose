@@ -32,11 +32,44 @@ pub(crate) fn relativize(file: &str, cwd: &Path) -> String {
 }
 
 pub(crate) fn relativize_loc(loc: &mut nose_detect::Loc, cwd: &Path) {
-    loc.file = relativize(&loc.file, cwd);
-    if let Some(parent) = &mut loc.enclosing_unit {
-        parent.file = relativize(&parent.file, cwd);
-        parent.refresh_unit_key();
+    map_loc_paths(loc, |file| Some(relativize(file, cwd)));
+}
+
+/// Rewrite every path a location carries; `None` leaves that path alone.
+pub(crate) fn map_loc_paths(loc: &mut nose_detect::Loc, rewrite: impl Fn(&str) -> Option<String>) {
+    if let Some(file) = rewrite(&loc.file) {
+        loc.file = file;
     }
+    if let Some(parent) = &mut loc.enclosing_unit {
+        if let Some(file) = rewrite(&parent.file) {
+            parent.file = file;
+            parent.refresh_unit_key();
+        }
+    }
+}
+
+/// An absolute root as spelled from the working directory. `/` as a working directory (a
+/// container default) is no anchor for the tree below it.
+pub(crate) fn relative_to_cwd<'a>(root: &'a Path, cwd: &Path) -> Option<&'a Path> {
+    cwd.parent()?;
+    root.strip_prefix(cwd).ok()
+}
+
+/// Spell absolute roots below the working directory relative to it, so `nose query $PWD/src`
+/// and `nose query src` analyze identically.
+pub(crate) fn cwd_relative_roots(roots: &[&Path]) -> Vec<PathBuf> {
+    let cwd = std::env::current_dir().ok();
+    roots
+        .iter()
+        .map(|root| {
+            let relative = cwd.as_deref().and_then(|cwd| relative_to_cwd(root, cwd));
+            match relative {
+                Some(relative) if relative.as_os_str().is_empty() => PathBuf::from("."),
+                Some(relative) => relative.to_path_buf(),
+                None => root.to_path_buf(),
+            }
+        })
+        .collect()
 }
 
 /// Stderr notice that discovery found nothing — so a mistyped path or unsupported
@@ -90,6 +123,86 @@ pub(crate) fn absolute_lexical(path: &Path) -> Option<PathBuf> {
 }
 
 /// Quote one shell word for runnable CLI navigation, including embedded apostrophes.
+/// A path as a SARIF `uri`, which is an RFC 3986 reference: `#`, `%`, spaces and non-ASCII
+/// bytes are percent-encoded, and an absolute path becomes a `file:` URI.
+pub(crate) fn file_uri(path: &str) -> String {
+    let absolute = Path::new(path).is_absolute();
+    let path = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    };
+    let mut uri = String::with_capacity(path.len());
+    if absolute {
+        uri.push_str(if path.starts_with('/') {
+            "file://"
+        } else {
+            "file:///"
+        });
+    }
+    for byte in path.bytes() {
+        // A colon in a relative reference would read as a scheme.
+        if byte.is_ascii_alphanumeric()
+            || b"/-._~!$&'()*+,;=@".contains(&byte)
+            || (byte == b':' && absolute)
+        {
+            uri.push(byte.into());
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
 pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
+}
+
+/// [`shell_quote`] only when the shell would otherwise change the word.
+pub(crate) fn shell_word(value: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_-./:,@%+".contains(c);
+    let safe = value
+        .chars()
+        .enumerate()
+        .all(|(index, c)| plain(c) || (index > 0 && matches!(c, '~' | '=')));
+    if safe && !value.is_empty() {
+        value.into()
+    } else {
+        shell_quote(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_uris_encode_only_what_a_reference_cannot_hold() {
+        for (path, uri) in [
+            ("src/a-b_c.py", "src/a-b_c.py"),
+            ("../a+b/(x)/@y.py", "../a+b/(x)/@y.py"),
+            ("a:b/c d#1?.py", "a%3Ab/c%20d%231%3F.py"),
+            ("50%25/é.py", "50%2525/%C3%A9.py"),
+        ] {
+            assert_eq!(file_uri(path), uri);
+        }
+        #[cfg(unix)]
+        assert_eq!(file_uri("/a b/c:d.py"), "file:///a%20b/c:d.py");
+    }
+
+    #[test]
+    fn shell_words_are_quoted_only_when_needed() {
+        for plain in [".", "crates/a-b_c", "id=0a1b", "a~b"] {
+            assert_eq!(shell_word(plain), plain);
+        }
+        for (word, quoted) in [
+            ("", "''"),
+            ("my app", "'my app'"),
+            ("~x", "'~x'"),
+            ("a>1", "'a>1'"),
+            ("it's", "'it'\"'\"'s'"),
+        ] {
+            assert_eq!(shell_word(word), quoted);
+        }
+    }
 }

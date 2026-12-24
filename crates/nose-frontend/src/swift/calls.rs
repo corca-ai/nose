@@ -2,8 +2,14 @@ use super::*;
 
 pub(super) fn lower_call(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
+    if lo.is_hoisted(node) {
+        // `-(a + b)` is a call of `-` for the grammar; only the parentheses are left here.
+        return parenthesized_argument(node)
+            .map(|value| lower_expr(lo, value))
+            .unwrap_or_else(|| lo.empty_block(span));
+    }
     let callee = lower_callee(lo, node).unwrap_or_else(|| lo.empty_block(span));
-    let mut kids = vec![callee];
+    let mut kids = vec![keep_optional_chain(lo, node, callee)];
     for suffix in Lowering::named_children(node)
         .into_iter()
         .filter(|child| matches!(child.kind(), "call_suffix" | "constructor_suffix"))
@@ -47,24 +53,9 @@ pub(super) fn lower_call(lo: &mut Lowering, node: TsNode) -> NodeId {
             }
         }
     }
-    if lo.text(node).trim_start().starts_with('!')
-        && kids.len() == 2
-        && is_swift_force_marker(lo, kids[0])
-    {
-        return lo.add(NodeKind::UnOp, Payload::Op(Op::Not), span, &[kids[1]]);
-    }
     lo.add(NodeKind::Call, Payload::None, span, &kids)
 }
 
-fn is_swift_force_marker(lo: &Lowering, node: NodeId) -> bool {
-    if lo.b.kind(node) != NodeKind::Seq {
-        return false;
-    }
-    let Payload::Name(name) = lo.b.payload(node) else {
-        return false;
-    };
-    lo.interner.resolve(name) == "swift_force_marker"
-}
 pub(super) fn lower_macro_invocation(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let call = lower_call(lo, node);
@@ -142,26 +133,16 @@ pub(super) fn lower_navigation(lo: &mut Lowering, node: TsNode) -> NodeId {
     let Some(suffix) = node.child_by_field_name("suffix") else {
         return lower_expr(lo, target);
     };
-    if let Some(inner_target) = logical_not_prefix_target(lo, target) {
-        let base = lower_expr(lo, inner_target);
-        let value = lower_navigation_suffix(lo, span, base, suffix);
-        return lo.add(NodeKind::UnOp, Payload::Op(Op::Not), span, &[value]);
-    }
     let base = lower_expr(lo, target);
+    let base = keep_optional_chain(lo, node, base);
     lower_navigation_suffix(lo, span, base, suffix)
 }
-
-fn logical_not_prefix_target<'tree>(
-    lo: &Lowering<'_>,
-    node: TsNode<'tree>,
-) -> Option<TsNode<'tree>> {
-    if node.kind() != "prefix_expression" {
-        return None;
+/// `a?.b` and `a?[0]` skip the rest of the chain when `a` is nil, which `a.b` does not.
+fn keep_optional_chain(lo: &mut Lowering, node: TsNode, base: NodeId) -> NodeId {
+    if !crate::lower::node_has_child_kind(node, "?") {
+        return base;
     }
-    let target = node
-        .child_by_field_name("target")
-        .or_else(|| first_expr_child(node))?;
-    (swift_prefix_operator_text(lo, node, Some(target)) == "!").then_some(target)
+    lo.tagged_operand("?.", lo.b.node(base).span, base)
 }
 
 fn lower_navigation_suffix(

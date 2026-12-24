@@ -7,16 +7,18 @@
 //! the detector needs. Field names are *not* renamed (they carry API meaning).
 //! Lambdas share their enclosing function's scope so closures stay consistent.
 
-use nose_il::{Il, IlContents, LoopKind, NodeId, NodeKind, Payload, Symbol};
+use nose_il::{
+    Il, IlContents, Interner, LoopKind, NodeId, NodeKind, Payload, Symbol, HIDING_VARIABLE,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub(crate) fn run(il: &mut Il) {
+pub(crate) fn run(il: &mut Il, interner: &Interner) {
     let il = il.edit();
     let root = il.root;
     let mut names: Vec<Symbol> = Vec::new();
     let mut scope = Scope::default();
     let bound = compute_bound(il, root);
-    rename(il, root, &mut scope, &bound, &mut names);
+    rename(il, interner, root, &mut scope, &bound, &mut names);
     il.cid_names = names;
 }
 
@@ -86,8 +88,15 @@ struct Scope {
 }
 
 impl Scope {
-    fn get_or_add(&mut self, s: Symbol, names: &mut Vec<Symbol>) -> u32 {
+    fn get_or_add(&mut self, s: Symbol, interner: &Interner, names: &mut Vec<Symbol>) -> u32 {
         if let Some(&c) = self.map.get(&s) {
+            return c;
+        }
+        // A variable that hides an outer one shares its number, so the others keep theirs.
+        if let Some(outer) = interner.resolve(s).strip_prefix(HIDING_VARIABLE) {
+            let outer = self.get_or_add(interner.intern(outer), interner, names);
+            let c = outer + (1 << crate::commutative::HIDING_SHIFT);
+            self.map.insert(s, c);
             return c;
         }
         let c = self.next;
@@ -103,6 +112,7 @@ impl Scope {
 
 fn rename(
     il: &mut IlContents,
+    interner: &Interner,
     id: NodeId,
     scope: &mut Scope,
     bound: &FxHashSet<Symbol>,
@@ -121,7 +131,7 @@ fn rename(
     if matches!(kind, NodeKind::Var | NodeKind::Param) {
         if let Payload::Name(s) = payload {
             if kind == NodeKind::Param || bound.contains(&s) {
-                let cid = scope.get_or_add(s, names);
+                let cid = scope.get_or_add(s, interner, names);
                 il.nodes[id.0 as usize].payload = Payload::Cid(cid);
             }
         }
@@ -134,12 +144,12 @@ fn rename(
         let inner_bound = compute_bound(il, id);
         for idx in 0..child_count {
             let c = il.children(id)[idx];
-            rename(il, c, &mut inner, &inner_bound, names);
+            rename(il, interner, c, &mut inner, &inner_bound, names);
         }
     } else {
         for idx in 0..child_count {
             let c = il.children(id)[idx];
-            rename(il, c, scope, bound, names);
+            rename(il, interner, c, scope, bound, names);
         }
     }
 }

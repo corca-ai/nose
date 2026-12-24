@@ -30,17 +30,9 @@ pub(crate) fn explain(
     rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let mut lines = vec![format!("Analysis incomplete; no clone findings were returned. Source inventory: {} supported files, {} directories, {} discovery errors.", inventory.paths.len(), rows.len(), inventory.errors.len()),
         "These are source-file counts, not candidate counts or diagnoses of the overload. Inspect a smaller root (root-relative exclusion scope changes; inspection omits query filters, gates and writes):".into()];
-    let options: Vec<_> = crate::query_navigation::words(args)
-        .into_iter()
-        .skip(2 + 2 * args.paths.len())
-        .collect();
+    let options = crate::query_navigation::options(args);
     for (directory, count) in rows.iter().take(8) {
-        let mut words = vec![
-            "nose".into(),
-            "query".into(),
-            "--root".into(),
-            directory.to_string_lossy().into_owned(),
-        ];
+        let mut words = crate::query_navigation::flag("--root", &directory.to_string_lossy());
         words.extend(options.clone());
         if args.format == crate::query_options::ReportFormat::Json {
             words.extend(["--format".into(), "json".into()]);
@@ -49,7 +41,6 @@ pub(crate) fn explain(
             "nose query {}",
             words
                 .iter()
-                .skip(2)
                 .map(|w| shell_quote(w))
                 .collect::<Vec<_>>()
                 .join(" ")

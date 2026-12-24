@@ -2,6 +2,7 @@ use super::*;
 
 mod async_protocols;
 mod imports;
+mod item_index;
 mod surfaces;
 
 fn match_case_rhs_ints(src: &str) -> Vec<i64> {

@@ -13,6 +13,9 @@ duplication nose reports. Test-context extraction changes invalidate raw-IL and 
 cache versions, so old entries cannot silently retain outdated production/test scope.
 Conventional type-test path updates invalidate derived-unit keys because test-path
 evidence also controls large-test-file admission; raw IL remains reusable.
+Moving a file into or out of a test or bulk-dependency path therefore analyzes it again;
+other moves reuse it. A C source is analyzed again when a same-directory header whose type
+aliases it uses changes, appears, or disappears.
 
 Inline suppression policy participates in raw-IL identity and warm snapshot
 selection. Switching `--include-inline-suppressed` on or off in the same cache

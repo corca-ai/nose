@@ -51,11 +51,13 @@ pub struct Family {
     pub score: f64,
     pub members: Vec<Member>,
     pub files: usize,
-    /// Estimated removable lines if single-sourced: (members-1) * mean span lines.
+    /// Estimated removable lines if single-sourced: (members-1) * lines of the shortest member.
+    /// No larger member can share more than that with it.
     pub removable: u32,
     /// Orthogonal evidence: mean DF-fraction of the shared content (high ⇒ ubiquitous boilerplate).
     pub commonness: f64,
-    /// Whether all members are normalized-identical (a true exact-render claim).
+    /// Whether all members have the same text, code, and link targets. Only the spelling of
+    /// their markup may differ.
     pub exact: bool,
     /// A large, multi-file cluster: a repeated section *skeleton* (a template), not a per-instance
     /// clone. Reported separately so a templated-doc blob does not masquerade as one clone family.
@@ -150,6 +152,40 @@ impl UnionFind {
     }
 }
 
+/// An accepted pair.
+pub(crate) struct Accepted {
+    score: f64,
+    /// The pair rests only on one line that the first unit, the smaller, shares with the second.
+    passage: Option<(usize, usize)>,
+}
+
+/// Joins each unit whose main line is in others with those others. Only units without a
+/// family take part, and none in two such families: sections that quote different passages of
+/// one large section have nothing in common with each other.
+fn join_passages(uf: &mut UnionFind, fps: &[Fingerprint], mut passages: Vec<(usize, usize)>) {
+    let mut sizes = vec![0u32; fps.len()];
+    for unit in 0..fps.len() {
+        sizes[uf.find(unit)] += 1;
+    }
+    let mut taken: Vec<bool> = (0..fps.len()).map(|u| sizes[uf.find(u)] > 1).collect();
+    passages.sort_unstable_by_key(|&(small, large)| {
+        (std::cmp::Reverse(fps[small].shingles.len()), small, large)
+    });
+    for family in passages.chunk_by(|a, b| a.0 == b.0) {
+        let small = family[0].0;
+        if taken[small] {
+            continue;
+        }
+        for &(_, large) in family {
+            if !taken[large] {
+                uf.union(small, large);
+                taken[large] = true;
+                taken[small] = true;
+            }
+        }
+    }
+}
+
 /// Stage-2 acceptance for one candidate pair: returns the relation score if the pair clears the
 /// threshold, the match-substance floor, and (for size-disparate containment matches) the
 /// contiguous-witness gate — `None` otherwise. Shared by `detect` and the synthetic recall
@@ -161,7 +197,7 @@ pub(crate) fn accept_pair(
     i: usize,
     j: usize,
     opts: &Options,
-) -> Option<f64> {
+) -> Option<Accepted> {
     let stats = model.pair_stats_at(fps, i, j);
     let cos = stats.cosine;
     let cont = stats.containment;
@@ -177,13 +213,21 @@ pub(crate) fn accept_pair(
     let (la, lb) = (fps[i].shingles.len(), fps[j].shingles.len());
     let small_in_large = la.min(lb) * 2 < la.max(lb) && cont >= 0.8 && cont > cos;
     if small_in_large {
+        let (small, large) = if la < lb { (i, j) } else { (j, i) };
         let has_block = witness::witness(&units[i], &units[j])
             .is_some_and(|w| w.matched_lines >= opts.min_containment_witness);
         if !has_block {
-            return None;
+            let has_line = witness::shares_main_line(&units[small], &units[large]);
+            return has_line.then_some(Accepted {
+                score: rel,
+                passage: Some((small, large)),
+            });
         }
     }
-    Some(rel)
+    Some(Accepted {
+        score: rel,
+        passage: None,
+    })
 }
 
 /// Run the full pipeline over `(path, source)` documents.
@@ -227,10 +271,10 @@ pub fn detect_prepared(docs: &[PreparedDocument], opts: &Options) -> Vec<Family>
         pairs.dedup();
         pairs
     });
-    let accepted: Vec<(usize, usize, f64)> = time_stage("md_accept", || {
+    let accepted: Vec<(usize, usize, Accepted)> = time_stage("md_accept", || {
         cands
             .par_iter()
-            .map(|&(i, j)| accept_pair(&units, &fps, &model, i, j, opts).map(|rel| (i, j, rel)))
+            .map(|&(i, j)| accept_pair(&units, &fps, &model, i, j, opts).map(|pair| (i, j, pair)))
             .collect::<Vec<_>>()
             .into_iter()
             .flatten()
@@ -243,11 +287,16 @@ pub fn detect_prepared(docs: &[PreparedDocument], opts: &Options) -> Vec<Family>
     // Cluster on STRONG edges only (>= cluster_threshold): weak edges in
     // [threshold, cluster_threshold) corroborate but never chain a mega-family together.
     let mut uf = UnionFind::new(units.len());
-    for &(i, j, s) in &accepted {
-        if s >= opts.cluster_threshold {
-            uf.union(i, j);
+    let mut passages = Vec::new();
+    for (i, j, pair) in &accepted {
+        if pair.score >= opts.cluster_threshold {
+            match pair.passage {
+                Some(passage) => passages.push(passage),
+                None => uf.union(*i, *j),
+            }
         }
     }
+    join_passages(&mut uf, &fps, passages);
     let mut groups: std::collections::BTreeMap<usize, Vec<usize>> =
         std::collections::BTreeMap::new();
     for idx in 0..units.len() {
@@ -259,7 +308,7 @@ pub fn detect_prepared(docs: &[PreparedDocument], opts: &Options) -> Vec<Family>
     for pair in &accepted {
         let root = uf.find(pair.0);
         if root == uf.find(pair.1) {
-            pairs_by_root[root].push(pair);
+            pairs_by_root[root].push((pair.0, pair.1, pair.2.score));
         }
     }
     let mut families: Vec<Family> = groups
@@ -289,7 +338,7 @@ fn build_family(
     units: &[Unit],
     fps: &[Fingerprint],
     model: &CorpusModel,
-    inpairs: &[&(usize, usize, f64)],
+    inpairs: &[(usize, usize, f64)],
 ) -> Option<Family> {
     if members.len() < 2 {
         return None;
@@ -300,12 +349,12 @@ fn build_family(
     let score = inpairs.iter().map(|p| p.2).sum::<f64>() / inpairs.len() as f64;
     let commonness = inpairs
         .iter()
-        .map(|&&(i, j, _)| model.commonness(&fps[i], &fps[j]))
+        .map(|&(i, j, _)| model.commonness(&fps[i], &fps[j]))
         .sum::<f64>()
         / inpairs.len() as f64;
     let exact = members
         .iter()
-        .all(|&m| units[m].norm == units[members[0]].norm);
+        .all(|&m| units[m].rendered == units[members[0]].rendered);
     let rep = inpairs.iter().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
     let wit = witness::witness(&units[rep.0], &units[rep.1]).map(|span| WitnessRef {
         a_path: units[rep.0].path.clone(),
@@ -331,12 +380,12 @@ fn build_family(
         .map(|m| m.path.as_str())
         .collect::<std::collections::BTreeSet<_>>()
         .len();
-    let mean_lines = fam_members
+    let shortest = fam_members
         .iter()
-        .map(|m| (m.end_line - m.start_line + 1) as u64)
-        .sum::<u64>()
-        / fam_members.len() as u64;
-    let removable = (fam_members.len() as u32 - 1) * mean_lines as u32;
+        .map(|m| m.end_line - m.start_line + 1)
+        .min()
+        .unwrap_or(0);
+    let removable = (fam_members.len() as u32 - 1) * shortest;
 
     let mostly_containment = score < 0.5 || wit.is_none();
     let tier = if exact {

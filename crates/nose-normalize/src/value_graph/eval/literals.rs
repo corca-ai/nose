@@ -8,10 +8,10 @@ impl<'a> Builder<'a> {
         env: &FxHashMap<u32, ValueId>,
     ) -> ValueId {
         match payload {
-            Payload::Cid(c) => env
-                .get(&c)
-                .copied()
-                .unwrap_or_else(|| self.mk(ValOp::Input(c), vec![])),
+            Payload::Cid(c) => match env.get(&c) {
+                Some(&value) => self.held_value(c, value),
+                None => self.mk(ValOp::Input(c), vec![]),
+            },
             // A free variable (global / un-canonicalized callee) kept its name in
             // alpha — give it a STABLE identity keyed by that name (high-bit range,
             // clear of positional cids), so `foo(x)` ≠ `bar(x)` while two uses of

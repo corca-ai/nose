@@ -38,6 +38,9 @@ impl<'a> Builder<'a> {
         }
         timer.mark_inline();
         let mut env: FxHashMap<u32, ValueId> = FxHashMap::default();
+        // Sinks from here on hold what the unit leaves behind, not what it does in order.
+        let left_behind;
+        self.is_fragment = self.il.kind(root) != NodeKind::Func;
         match self.il.kind(root) {
             NodeKind::Func => {
                 // Seed parameters as inputs *by position*, so duplicate-named params
@@ -60,6 +63,7 @@ impl<'a> Builder<'a> {
                 }
                 self.recognize_value_default_returns();
                 self.recognize_existence_reduction();
+                left_behind = self.sinks.len();
             }
             NodeKind::Module | NodeKind::Block => {
                 // Class/other container unit. Two things make its data visible:
@@ -75,6 +79,7 @@ impl<'a> Builder<'a> {
                 //      fold its returns/effects into the container, so the class differs
                 //      exactly when its methods do.
                 self.process_container(root, &mut env);
+                left_behind = self.sinks.len();
                 let mut vals: Vec<ValueId> = env.values().copied().collect();
                 vals.sort_unstable();
                 vals.dedup();
@@ -83,11 +88,17 @@ impl<'a> Builder<'a> {
                 }
             }
             _ => {
+                for stmt in std::mem::take(&mut self.region_header) {
+                    self.process_stmt(stmt, &mut env);
+                }
                 self.process_stmt(root, &mut env);
+                left_behind = self.sinks.len();
+                self.sink_unobserved_assignments(&env);
             }
         }
         timer.mark_process();
         self.flush_fields();
+        self.finish_calls(left_behind);
         self.index_env.clear();
         timer.mark_finish(self.nodes.len(), self.sinks.len());
     }

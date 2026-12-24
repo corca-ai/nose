@@ -55,6 +55,10 @@ default-subscript is made source-salted opaque before value-graph child
 evaluation, so its autoclosure is not accidentally modeled as an eager call or
 merged with a hoisted eager fallback.
 
+A guarded lookup such as `m.containsKey(k) ? m.get(k) : d` is lazy too. It converges with
+`m.getOrDefault(k, d)` only when computing `d` can neither have an effect nor raise; otherwise
+its fallback carries a lazy marker, and the lazy forms converge only with each other.
+
 Higher-order forms have per-element callback profiles for `map`, `flat_map`,
 `filter_map`, `filter`, and `reduce`, but a raw HOF kind does not choose eager
 or lazy timing. Timing comes from an explicit demand source. Python

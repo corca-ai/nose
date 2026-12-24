@@ -63,10 +63,9 @@ pub(crate) use effects::asserted_effect_at_node;
 pub use effects::*;
 pub use evidence::*;
 use evidence::{
-    assignment_is_visible_at_reference, nearest_named_param_scope, nearest_scope,
-    receiver_cid_param_span, strict_numeric_operand_operator, unique_asserted_evidence_at,
-    unique_evidence_at, var_references_param_binding, var_references_same_binding,
-    EvidenceResolution,
+    nearest_named_param_scope, receiver_cid_param_span, strict_numeric_operand_operator,
+    unique_asserted_evidence_at, unique_evidence_at, var_references_param_binding,
+    var_references_same_binding, EvidenceResolution,
 };
 pub use free_builtins::*;
 pub use guard_evidence::*;

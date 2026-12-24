@@ -12,6 +12,7 @@
 //! repetition is intentional or worth removing. Boilerplate copies are true duplicates, surfaced
 //! with high commonness — never silently suppressed.
 
+mod code;
 pub mod detect;
 pub mod eval;
 pub mod fingerprint;

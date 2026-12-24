@@ -38,6 +38,17 @@ impl OperatorSemantics {
         self.lang == Lang::Ruby
     }
 
+    /// Whether `op` also combines two collections with a result that depends on their order:
+    /// Python's `dict | dict` keeps the right value of a shared key, and Ruby's array `|` and
+    /// `&` keep the order of the left array.
+    pub fn combines_collections_in_order(self, op: Op) -> bool {
+        match self.lang {
+            Lang::Python => op == Op::BitOr,
+            Lang::Ruby => matches!(op, Op::BitOr | Op::BitAnd),
+            _ => false,
+        }
+    }
+
     pub fn strict_operand_domain(self, op: Op) -> Option<ValueDomain> {
         self.strict_numeric_operand_operator(op)
             .then_some(ValueDomain::Number)

@@ -195,6 +195,21 @@ impl FastUnitSession {
         let index = *self.source_path_indexes.get(&path_key(path))?;
         Some(self.source_files.get(index)?.path.as_str().into())
     }
+
+    /// Does lowering another source read this file?
+    pub(crate) fn is_consulted(&self, path: &Path) -> bool {
+        let Some(name) = path.file_name() else {
+            return false;
+        };
+        self.source_files
+            .iter()
+            .flat_map(|source| &source.consulted)
+            .map(Path::new)
+            .any(|consulted| {
+                consulted.file_name() == Some(name)
+                    && consulted.parent().map(path_key) == path.parent().map(path_key)
+            })
+    }
 }
 
 fn refreshed_source(
@@ -202,12 +217,13 @@ fn refreshed_source(
     policy: nose_frontend::InlineSuppression,
 ) -> Option<CachedSourceFile> {
     let bytes = std::fs::read(&previous.path).ok()?;
-    let digest = source::analysis_digest(&previous.path, previous.lang, &bytes, policy);
+    let identity = source::analysis_identity(&previous.path, previous.lang, &bytes, policy);
     Some(CachedSourceFile {
         path: previous.path.clone(),
         logical_path: previous.logical_path.clone(),
-        digest: *digest.as_bytes(),
+        digest: *identity.digest.as_bytes(),
         lang: previous.lang,
+        consulted: identity.consulted,
         source_kind: source::SourceIdentityKind::ContentSha256,
         skip_reason: nose_frontend::source_skip_reason(
             Path::new(&previous.path),

@@ -274,7 +274,7 @@ impl ScopeMutationFacts {
         // Bound-name sets of the nested scopes currently on the walk path; a
         // harvested name shadowed by any of them does not reach the facts.
         let mut shadow_stack: Vec<FxHashSet<Symbol>> = Vec::new();
-        facts.go(il, interner, scope, scope, &mut shadow_stack);
+        facts.go(il, interner, scope, scope, &mut shadow_stack, false);
         facts
     }
 
@@ -285,7 +285,11 @@ impl ScopeMutationFacts {
         scope: NodeId,
         node: NodeId,
         shadow_stack: &mut Vec<FxHashSet<Symbol>>,
+        escaped: bool,
     ) {
+        // The children from this index on lie in an argument that escapes. Its walk records
+        // every name in it, with the fewest of them shadowed, so calls inside add nothing.
+        let mut escaped_from = if escaped { 0 } else { usize::MAX };
         match il.kind(node) {
             NodeKind::Call => {
                 if let Some(receiver) = receiver_mutation_call_receiver(il, interner, node) {
@@ -293,9 +297,12 @@ impl ScopeMutationFacts {
                         self.record_mutated(name, shadow_stack);
                     }
                 }
-                if let Some(args) = opaque_argument_escape_args(il, node) {
-                    for &arg in args {
-                        self.record_subtree_vars(il, arg, shadow_stack, None);
+                if !escaped {
+                    if let Some(args) = opaque_argument_escape_args(il, node) {
+                        for &arg in args {
+                            self.record_subtree_vars(il, arg, shadow_stack, None);
+                        }
+                        escaped_from = il.children(node).len() - args.len();
                     }
                 }
             }
@@ -308,13 +315,13 @@ impl ScopeMutationFacts {
         }
         if node != scope && matches!(il.kind(node), NodeKind::Func | NodeKind::Lambda) {
             shadow_stack.push(scope_bound_names(il, node));
-            for &child in il.children(node) {
-                self.go(il, interner, scope, child, shadow_stack);
+            for (at, &child) in il.children(node).iter().enumerate() {
+                self.go(il, interner, scope, child, shadow_stack, at >= escaped_from);
             }
             shadow_stack.pop();
         } else {
-            for &child in il.children(node) {
-                self.go(il, interner, scope, child, shadow_stack);
+            for (at, &child) in il.children(node).iter().enumerate() {
+                self.go(il, interner, scope, child, shadow_stack, at >= escaped_from);
             }
         }
     }

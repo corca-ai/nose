@@ -50,6 +50,10 @@ source ──tree-sitter──▶ raw IL ──normalize──▶ canonical IL �
    Rust runtime-type lookup first checks for a matching asserted import before
    traversing enclosing scopes. This negative prescreen grants no type evidence;
    candidates still require the existing visibility, shadowing and dependency checks.
+   Desugarings that repeat an operand (`x += 1`, `x++`, `a ?? b`) may lower one source
+   operand at most 64 times in total. Past that bound the outer expression stays a `Raw`
+   node with each operand lowered once, so nested forms cannot grow the IL exponentially
+   and are not eligible for exact matching.
 2. **Normalize** ([normalization](normalization.md)): a fixed sequence of passes canonicalizes
    the IL — desugaring (with idiom canonicalization), alpha-renaming, an oracle cutoff,
    recursion-to-iteration normalization, dataflow propagation, control-flow normalization,
@@ -233,8 +237,9 @@ new code should follow the focused owners there rather than growing dispatcher o
   possible.
 - **Index-backed lookups on the arena.** Nodes are immutable once an `Il` is
   built (passes rebuild the arena), so `Il` carries lazy indexes — nearest
-  enclosing scope, span → nodes, scope → assignments, and the evidence anchor
-  index (span buckets, binding-hash buckets, id resolution). Per-node helpers
+  enclosing scope, span → nodes, scope → assignments, file → defined names, and
+  the evidence anchor index (span buckets, binding-hash buckets, id resolution).
+  Per-node helpers
   must query these instead of scanning `il.nodes`/`il.evidence`; the raw scans
   were the dominant query runtime cost until they were indexed ([experiments §BQ](experiments.md)).
 - **Interner-independent features.** A unit's features are content-derived
@@ -377,8 +382,10 @@ use the same distinction.
 Parser metadata and a constant-memory tree cursor check output before recursive
 lowering: syntax depth is limited to 8,192 and the syntax tree to 2,000,000 nodes.
 The stored descendant count bounds both size and possible remaining depth; the
-cursor skips a subtree only when even a single chain would fit the depth limit. Exceeding
-either produces a source-specific analysis error, including embedded script,
+cursor skips a subtree only when even a single chain would fit the depth limit. The parse
+itself is limited to 1,000 progress reports plus one per four source bytes, because
+tree-sitter's error recovery can loop forever on a broken file. Exceeding
+any of these produces a source-specific analysis error, including embedded script,
 style and markup regions. Common scope and identifier traversals use explicit
 work stacks; CLI workers reserve 64 MiB rather than 1 GiB. These are analysis
 resource limits, not claims that arbitrarily deep source can be processed.

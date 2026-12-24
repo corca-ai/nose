@@ -13,15 +13,17 @@
 
 use crate::cluster::UnionFind;
 use crate::{LineSpan, Loc, LocInit};
-use nose_il::{Il, Interner, NodeId, UnitKind};
-use nose_normalize::node_tag_valued;
+use nose_il::{Il, Interner, NodeId, NodeKind, UnitKind};
+use nose_normalize::shape_tag_valued;
 use rustc_hash::FxHashMap;
 
 mod boundaries;
 mod incremental;
+mod line_ranges;
 mod run_floors;
 mod whole_source;
 pub(crate) use incremental::{detect_incremental, IncrementalContiguousState};
+use line_ranges::LineRangeIndex;
 pub(crate) use whole_source::detect_whole_sources;
 
 /// One file's normalized-IL token stream, in source (pre-order) order.
@@ -69,8 +71,8 @@ impl Stream {
 }
 
 /// Does this node kind perform a computation (vs. just name/structure a value)?
-fn is_operation(kind: nose_il::NodeKind) -> bool {
-    use nose_il::NodeKind::*;
+fn is_operation(kind: NodeKind) -> bool {
+    use NodeKind::*;
     matches!(
         kind,
         Assign | Return | If | Loop | Break | Continue | Throw | Try | Call | BinOp | UnOp | HoF
@@ -99,20 +101,28 @@ pub(crate) fn stream(il: &Il, interner: &Interner) -> Stream {
     let suppressed = &il.suppressed;
     let is_suppressed = |b: u32| suppressed.iter().any(|&(lo, hi)| b >= lo && b < hi);
     // Iterative pre-order DFS (files nest deeply enough to overflow a recursive walk).
-    let mut stack: Vec<NodeId> = vec![il.root];
-    while let Some(nid) = stack.pop() {
+    let mut stack: Vec<(NodeId, nose_il::Span)> = vec![(il.root, il.node(il.root).span)];
+    while let Some((nid, around)) = stack.pop() {
+        let nid = nose_semantics::shape_node(il, interner, nid);
         let n = il.node(nid);
-        if suppressed.is_empty() || !is_suppressed(n.span.start_byte) {
+        // Resolution copies an imported value into the importer. That text is only in the
+        // provider, so here it stays one token of the import, at the import's lines.
+        let copied = n.span.file != il.file;
+        let span = if copied { around } else { n.span };
+        // One name in the source, as a local variable is.
+        let is_outer = nose_semantics::is_outer_place(il, interner, nid);
+        if suppressed.is_empty() || !is_suppressed(span.start_byte) {
             if s.tags.is_empty() {
-                s.root_is_module = n.kind == nose_il::NodeKind::Module;
+                s.root_is_module = n.kind == NodeKind::Module;
             }
-            s.tags.push(node_tag_valued(n.kind, n.payload, interner));
-            s.start.push(n.span.start_line);
-            s.end.push(n.span.end_line);
+            let kind = if is_outer { NodeKind::Var } else { n.kind };
+            s.tags.push(shape_tag_valued(kind, n.payload, interner));
+            s.start.push(span.start_line);
+            s.end.push(span.end_line);
             s.op.push(is_operation(n.kind));
         }
-        for &c in il.children(nid).iter().rev() {
-            stack.push(c);
+        if !copied && !is_outer {
+            stack.extend(il.children(nid).iter().rev().map(|&child| (child, span)));
         }
     }
     s
@@ -165,68 +175,19 @@ fn extend(sa: &Stream, a: usize, sb: &Stream, b: usize) -> usize {
 
 const LINE_RANGE_BLOCK: usize = 64;
 
-struct LineRangeIndex {
-    start_min: Vec<u32>,
-    end_max: Vec<u32>,
-}
-
-impl LineRangeIndex {
-    fn new(s: &Stream) -> Self {
-        let start_min = s
-            .start
-            .chunks(LINE_RANGE_BLOCK)
-            .map(|chunk| chunk.iter().copied().min().unwrap_or(0))
-            .collect();
-        let end_max = s
-            .end
-            .chunks(LINE_RANGE_BLOCK)
-            .map(|chunk| chunk.iter().copied().max().unwrap_or(0))
-            .collect();
-        LineRangeIndex { start_min, end_max }
-    }
-
-    fn line_span(&self, s: &Stream, lo: usize, hi: usize) -> (u32, u32) {
-        if lo >= hi {
-            return (0, 0);
-        }
-        let mut min_start = u32::MAX;
-        let mut max_end = 0u32;
-        let mut i = lo;
-        while i < hi && i % LINE_RANGE_BLOCK != 0 {
-            min_start = min_start.min(s.start[i]);
-            max_end = max_end.max(s.end[i]);
-            i += 1;
-        }
-        while i + LINE_RANGE_BLOCK <= hi {
-            let block = i / LINE_RANGE_BLOCK;
-            min_start = min_start.min(self.start_min[block]);
-            max_end = max_end.max(self.end_max[block]);
-            i += LINE_RANGE_BLOCK;
-        }
-        while i < hi {
-            min_start = min_start.min(s.start[i]);
-            max_end = max_end.max(s.end[i]);
-            i += 1;
-        }
-        if min_start == u32::MAX {
-            (0, 0)
-        } else {
-            (min_start, max_end)
-        }
-    }
-}
-
-#[derive(Clone)]
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::contiguous) struct LocSeed {
     stream: usize,
     start_line: u32,
     end_line: u32,
     sem: usize,
+    /// Lines the run itself occupies, which size gates measure.
+    lines: u32,
     source_lines: (u32, u32),
 }
 
 impl LocSeed {
-    fn to_loc(&self, streams: &[Stream]) -> Loc {
+    fn to_loc(self, streams: &[Stream]) -> Loc {
         let s = &streams[self.stream];
         let mut loc = Loc::new(LocInit {
             file: s.path.clone(),
@@ -240,14 +201,16 @@ impl LocSeed {
         });
         loc.enclosing_unit =
             boundaries::enclosing(&s.containers, &s.path, self.start_line, self.end_line);
-        loc.in_test_module = s
-            .test_spans
-            .iter()
-            .any(|&(start, end)| start <= self.start_line && self.end_line <= end);
+        loc.in_test_module = boundaries::in_tests(
+            &s.containers,
+            &s.test_spans,
+            (self.start_line, self.end_line),
+        );
         loc.source_region = s
             .source
             .as_ref()
             .and_then(|source| source.line_region(self.source_lines.0, self.source_lines.1));
+        loc.span_lines = self.lines;
         loc
     }
 }
@@ -258,10 +221,13 @@ fn intern_loc(
     l: LocSeed,
 ) -> usize {
     let key = (l.stream, l.start_line, l.end_line);
-    *loc_id.entry(key).or_insert_with(|| {
-        locs.push(l);
-        locs.len() - 1
-    })
+    let id = *loc_id.entry(key).or_insert(locs.len());
+    match locs.get_mut(id) {
+        // Several runs can cover the same lines. Keep the largest, whichever came first.
+        Some(known) => *known = (*known).max(l),
+        None => locs.push(l),
+    }
+    id
 }
 
 fn loc_seed(
@@ -277,6 +243,7 @@ fn loc_seed(
         start_line,
         end_line,
         sem: hi - lo,
+        lines: range.run_lines(&streams[stream], lo, hi),
         // Module spans describe the entire container, not the matched tokens.
         // Keep navigation unchanged but select source from the actual run.
         source_lines: range.line_span(
@@ -285,10 +252,6 @@ fn loc_seed(
             hi,
         ),
     }
-}
-
-fn line_count(l: &LocSeed) -> u32 {
-    l.end_line.saturating_sub(l.start_line) + 1
 }
 
 /// Find maximal duplicated runs across all streams and cluster them into groups.
@@ -370,7 +333,7 @@ pub(in crate::contiguous) fn detect_primitives(
                                 i,
                                 i + len,
                             );
-                            if line_count(&lb) >= min_lines {
+                            if lb.lines >= min_lines {
                                 let la = loc_seed(
                                     sj,
                                     ranges[sj].as_ref().expect("seen stream has a range index"),
@@ -499,6 +462,57 @@ mod tests {
         let groups = detect(&[mk("a.py", a), mk("b.py", b)], 10, 3, false).0;
         assert_eq!(groups.len(), 1, "the shared run is one family");
         assert_eq!(groups[0].members.len(), 2, "one site per file");
+    }
+
+    fn c_tags(source: &str) -> Vec<u64> {
+        let interner = Interner::new();
+        let (file, lang) = (nose_il::FileId(0), nose_il::Lang::C);
+        let il = nose_frontend::lower_source(file, "a.c", source.as_bytes(), lang, &interner);
+        stream(&il.unwrap(), &interner).tags
+    }
+
+    #[test]
+    fn a_number_suffix_adds_no_token() {
+        let tags = |one: &str| c_tags(&format!("long f(int n) {{ return {one} << n; }}"));
+        assert_eq!(tags("1UL"), tags("1"));
+        assert_ne!(tags("2UL"), tags("1"));
+    }
+
+    #[test]
+    fn a_field_name_in_a_literal_adds_no_token() {
+        let tags = |fields: &str| {
+            c_tags(&format!(
+                "struct p f(int n) {{ return (struct p){{ {fields} }}; }}"
+            ))
+        };
+        assert_eq!(tags(".x = n, .y = 2"), tags("n, 2"));
+    }
+
+    /// The IL tells a store to a global from a store to a local. The copied text does not.
+    #[test]
+    fn a_global_variable_is_one_token_like_a_local() {
+        let body = "if (port > n) { port = n; port++; } return port;";
+        let global = c_tags(&format!("int port; int f(int n) {{ {body} }}"));
+        let local = c_tags(&format!("int f(int n) {{ int port; {body} }}"));
+        assert_eq!(global[global.len() - 15..], local[local.len() - 15..]);
+    }
+
+    /// The name in one copy hides a variable, and in the other it is outside the function.
+    #[test]
+    fn a_hiding_variable_is_the_same_token_as_a_global() {
+        let interner = Interner::new();
+        let tags = |source: &str| {
+            let (file, lang) = (nose_il::FileId(0), nose_il::Lang::JavaScript);
+            let il = nose_frontend::lower_source(file, "a.js", source.as_bytes(), lang, &interner);
+            stream(&il.unwrap(), &interner).tags
+        };
+        let body = "size = size + n; go(size, n);";
+        let global = tags(&format!("function f(n) {{ {body} }}"));
+        let hiding = tags(&format!(
+            "function f(n) {{ let size = 1; {{ let size = n; {body} }} return size; }}"
+        ));
+        let copy = &global[global.len() - 10..];
+        assert!(hiding.windows(copy.len()).any(|run| run == copy));
     }
 
     #[test]

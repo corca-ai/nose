@@ -119,7 +119,14 @@ pub(super) fn lower_call(lo: &mut Lowering, node: TsNode) -> NodeId {
 
     let callee = match recv {
         Some(r) => {
-            let base = lower_expr(lo, r);
+            let mut base = lower_expr(lo, r);
+            if node
+                .child_by_field_name("operator")
+                .is_some_and(|operator| lo.text(operator) == "&.")
+            {
+                // Calls nothing when the receiver is nil.
+                base = lo.tagged_operand("&.", span, base);
+            }
             lo.add(
                 NodeKind::Field,
                 method.map(Payload::Name).unwrap_or(Payload::None),

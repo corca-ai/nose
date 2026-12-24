@@ -32,9 +32,10 @@
 //! the interpreter now executes as a real call (see [`crate::interp`]) — and the rewritten
 //! loop, and flags any behavioral difference.
 
-use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Op, Payload, UnitKind};
+use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Op, Payload, Span, UnitKind};
 use nose_semantics::{
-    direct_function_call_target_at_call, domain_evidence_for_param, semantics, ValueDomain,
+    direct_function_call_target_at_call, direct_function_call_target_span_at_call,
+    domain_evidence_for_param, semantics, ValueDomain,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -81,12 +82,16 @@ fn has_possible_self_call(
     interner: &Interner,
     recursion_targets: &FxHashSet<u32>,
 ) -> bool {
+    // Resolve each call's proven target once; asking per target is calls × functions.
+    let target_spans: FxHashSet<Span> = recursion_targets
+        .iter()
+        .filter(|&&root| old.kind(NodeId(root)) == NodeKind::Func)
+        .map(|&root| old.node(NodeId(root)).span)
+        .collect();
     old.nodes.iter().enumerate().any(|(idx, node)| {
-        let id = NodeId(idx as u32);
         node.kind == NodeKind::Call
-            && recursion_targets
-                .iter()
-                .any(|&root| direct_function_call_target_at_call(old, interner, id, NodeId(root)))
+            && direct_function_call_target_span_at_call(old, interner, NodeId(idx as u32))
+                .is_some_and(|span| target_spans.contains(&span))
     })
 }
 
@@ -318,15 +323,15 @@ impl Rebuilder<'_> {
         self.go(old_id)
     }
 
-    fn var(&mut self, cid: u32, span: nose_il::Span) -> NodeId {
+    fn var(&mut self, cid: u32, span: Span) -> NodeId {
         self.b.add(NodeKind::Var, Payload::Cid(cid), span, &[])
     }
 
-    fn ret(&mut self, val: NodeId, span: nose_il::Span) -> NodeId {
+    fn ret(&mut self, val: NodeId, span: Span) -> NodeId {
         self.b.add(NodeKind::Return, Payload::None, span, &[val])
     }
 
-    fn while_loop(&mut self, cond: NodeId, body: NodeId, span: nose_il::Span) -> NodeId {
+    fn while_loop(&mut self, cond: NodeId, body: NodeId, span: Span) -> NodeId {
         self.b.add(
             NodeKind::Loop,
             Payload::Loop(nose_il::LoopKind::While),

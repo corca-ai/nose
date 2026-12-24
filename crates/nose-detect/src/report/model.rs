@@ -359,12 +359,13 @@ impl RefactorFamily {
 
     fn recommended_surface_base(&self) -> &'static str {
         let fragment_sites = self.locations.iter().filter(|l| l.is_fragment).count();
-        let all_generated = self.locations.iter().all(is_generated_loc);
+        // You don't refactor code a tool regenerates, but the family stays recoverable. A
+        // *partly* generated family is a real leak of hand-written logic into generated output.
+        if self.locations.iter().all(is_generated_loc) {
+            return "generated";
+        }
         let high_fanout = self.members >= 8;
-        if all_generated
-            || self.mean_lines <= 1
-            || (fragment_sites > 0 && high_fanout && self.mean_lines <= 3)
-        {
+        if self.mean_lines <= 1 || (fragment_sites > 0 && high_fanout && self.mean_lines <= 3) {
             return "hidden";
         }
         if fragment_sites == 0 {
@@ -442,7 +443,7 @@ impl RefactorFamily {
             "default" => 1.0,
             "divergence" => 0.35,
             "shallow" => 0.05,
-            "hidden" => 0.05,
+            "hidden" | "generated" => 0.05,
             "debug" => 0.02,
             _ => 1.0,
         }

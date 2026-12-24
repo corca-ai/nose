@@ -13,7 +13,7 @@
 //!
 //! proof-obligation: normalize.control_flow.guard_returns
 
-use crate::commutative::subtree_hashes;
+use crate::commutative::subtree_shapes;
 use nose_il::{Il, IlBuilder, IlContents, Interner, NodeId, NodeKind, Op, Payload};
 use nose_semantics::semantics;
 use rustc_hash::FxHashMap;
@@ -219,7 +219,7 @@ pub(crate) fn run(il: &mut Il, interner: &Interner) {
     {
         return;
     }
-    let hashes = subtree_hashes(il, interner);
+    let hashes = subtree_shapes(il, interner);
     let il = il.edit();
     for i in 0..il.nodes.len() {
         let node = il.nodes[i];

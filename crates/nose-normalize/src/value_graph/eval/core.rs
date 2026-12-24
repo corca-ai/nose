@@ -6,6 +6,41 @@ impl<'a> Builder<'a> {
         expr: NodeId,
         env: &FxHashMap<u32, ValueId>,
     ) -> ValueId {
+        if matches!(self.il.kind(expr), NodeKind::Var | NodeKind::Lit) {
+            return self.eval_unmemoized(expr, env);
+        }
+        // Special cases evaluate operands, reject the shape, and let the general path evaluate
+        // them again, which doubled the work per nesting level (`a + -b + -c`, `x in list(…)`).
+        let key = std::ptr::from_ref(env) as usize;
+        match self.eval_memo.last() {
+            Some(frame) if frame.env == key => {
+                if let Some(&value) = frame.values.get(&expr) {
+                    return value;
+                }
+                let value = self.eval_unmemoized(expr, env);
+                if let Some(frame) = self.eval_memo.last_mut() {
+                    frame.values.insert(expr, value);
+                }
+                value
+            }
+            _ => {
+                self.eval_memo.push(EvalMemoFrame {
+                    env: key,
+                    values: FxHashMap::default(),
+                });
+                let value = self.eval_unmemoized(expr, env);
+                self.eval_memo.pop();
+                value
+            }
+        }
+    }
+
+    fn eval_unmemoized(&mut self, expr: NodeId, env: &FxHashMap<u32, ValueId>) -> ValueId {
+        let changed = self.operand_env.get(&expr).cloned();
+        let env = changed.as_deref().unwrap_or(env);
+        if self.writing_operands.contains(&expr) {
+            self.sequence_operands(expr, env);
+        }
         // Track the enclosing source expression so EVERY node created while evaluating it (the top
         // node AND the intermediate nodes a reduce/map unfolds via `mk`) is stamped with its span
         // at creation — those intermediates are exactly what a heavy sub-DAG anchor points at.
@@ -81,7 +116,19 @@ impl<'a> Builder<'a> {
             NodeKind::If => self.eval_if_expr(expr, env),
             NodeKind::Lambda => {
                 let hash = self.valued_subtree_hash(expr);
-                self.mk(ValOp::Lambda(hash), vec![])
+                let captured = self.captured_values(expr, env);
+                self.mk(ValOp::Lambda(hash), captured)
+            }
+            // `*xs` / `**xs` keep their operand's value under the marker, so the spread stays
+            // distinct from the plain value and two different spreads stay distinct from each other.
+            NodeKind::Splat => {
+                let marker = match node.payload {
+                    Payload::Name(s) => self.interner.symbol_hash(s),
+                    _ => 0,
+                };
+                let operands = self.il.children(expr).to_vec();
+                let values = operands.iter().map(|&v| self.eval(v, env)).collect();
+                self.mk(ValOp::Opaque(combine(SPREAD_TAG, marker)), values)
             }
             // A keyword call argument `name=value` evaluated outside a call's own
             // kwarg handling (e.g. a kwarg that survived into an opaque position): key
@@ -120,10 +167,43 @@ impl<'a> Builder<'a> {
             // A positional opaque counter collapsed them (e.g. two distinct C compound
             // literals → one fingerprint = an unsound false merge the interpreter oracle
             // can't catch, since `Raw` is uninterpretable). Identical constructs converge.
-            _ => {
+            // Nothing exact is claimed about it, so the calls it reads need no position.
+            NodeKind::Raw => {
+                for value in self.captured_values(expr, env) {
+                    self.use_calls(value);
+                }
                 let hash = self.subtree_hash(expr);
                 self.mk(ValOp::Opaque(hash), vec![])
             }
+            // A statement-like node in value position (a Rust `loop` that breaks with a value, a
+            // JS `f(y = x)`) can still be exact-safe, so its literals and the values it reads
+            // must stay visible: the subtree hash alone names variables, not what they hold.
+            _ => {
+                let hash = self.valued_subtree_hash(expr);
+                let captured = self.captured_values(expr, env);
+                self.mk(ValOp::Opaque(hash), captured)
+            }
         }
+    }
+
+    /// The values that an unevaluated construct reads from its surroundings, once per variable in
+    /// source order. Variables bound inside the construct are absent from `env`.
+    fn captured_values(&self, expr: NodeId, env: &FxHashMap<u32, ValueId>) -> Vec<ValueId> {
+        let mut seen = FxHashSet::default();
+        let mut values = Vec::new();
+        let mut stack = vec![expr];
+        while let Some(node) = stack.pop() {
+            if let (NodeKind::Var, Payload::Cid(cid)) =
+                (self.il.kind(node), self.il.node(node).payload)
+            {
+                if let Some(&value) = env.get(&cid) {
+                    if seen.insert(cid) {
+                        values.push(value);
+                    }
+                }
+            }
+            stack.extend(self.il.children(node).iter().rev());
+        }
+        values
     }
 }

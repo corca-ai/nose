@@ -86,6 +86,41 @@ impl IlBuilder {
         self.nodes.is_empty()
     }
 
+    /// Keep a subtree that several parents share under its first parent only, if it is larger than
+    /// `limit` nodes. The other parents get an `opaque` raw leaf.
+    ///
+    /// The IL is walked as a tree. `match f(match x { .. }) { .. }` tests its subject once per
+    /// arm, so without a limit each level of nesting multiplies the work.
+    pub fn limit_repeated_subtrees(&mut self, root: NodeId, limit: u32, opaque: Symbol) {
+        let count = root.0 as usize + 1;
+        let mut reachable = vec![false; count];
+        reachable[root.0 as usize] = true;
+        // `add` takes existing nodes, so a child always has a smaller id than its parent.
+        for id in (0..count).rev() {
+            if reachable[id] {
+                for child in self.children(NodeId(id as u32)) {
+                    reachable[child.0 as usize] = true;
+                }
+            }
+        }
+        let mut sizes = vec![1u32; count];
+        let mut has_parent = vec![false; count];
+        for id in (0..count).filter(|&id| reachable[id]) {
+            let start = self.nodes[id].child_start as usize;
+            for edge in start..start + self.nodes[id].child_len as usize {
+                let child = self.edges[edge].0 as usize;
+                if has_parent[child] && sizes[child] > limit {
+                    let span = self.nodes[child].span;
+                    self.edges[edge] = self.add(NodeKind::Raw, Payload::Name(opaque), span, &[]);
+                    sizes[id] = sizes[id].saturating_add(1);
+                } else {
+                    has_parent[child] = true;
+                    sizes[id] = sizes[id].saturating_add(sizes[child]);
+                }
+            }
+        }
+    }
+
     pub fn finish(
         self,
         root: NodeId,

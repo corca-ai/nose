@@ -7,6 +7,8 @@ pub const SEQ_VALUE_COLLECTION: u64 = 1;
 pub const SEQ_VALUE_TUPLE: u64 = 2;
 pub const SEQ_VALUE_MAP: u64 = 3;
 pub const SEQ_VALUE_PAIR: u64 = 4;
+/// A set display such as the Python `{a, b}`: it holds what `[a, b]` holds, but is another value.
+pub const SEQ_VALUE_SET: u64 = 5;
 pub const SEQ_VALUE_RECORD_GUARD: u64 = 7;
 pub const SEQ_VALUE_OWN_PROPERTY_GUARD: u64 = 8;
 pub const SEQ_VALUE_RUST_STRUCT_EXPRESSION: u64 = stable_symbol_hash("rust_struct_expression");
@@ -63,7 +65,10 @@ pub(super) fn seq_surface_contract_for_tag(
             imported_literal: false,
         },
         SequenceSurfaceKind::Collection => SeqSurfaceContract {
-            value_tag: SEQ_VALUE_COLLECTION,
+            value_tag: match tag {
+                Some("set") => SEQ_VALUE_SET,
+                _ => SEQ_VALUE_COLLECTION,
+            },
             exact_tree_safe: true,
             membership_collection: true,
             map_entry_list: true,

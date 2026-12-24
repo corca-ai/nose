@@ -35,9 +35,16 @@ impl<'a> Builder<'a> {
                             }
                         }
                     }
+                    let is_fragment = std::mem::replace(&mut self.is_fragment, false);
+                    let calls = std::mem::take(&mut self.calls);
+                    let reads = std::mem::take(&mut self.reads);
                     if let Some(&body) = kids.last() {
                         self.process_stmt(body, &mut menv);
                     }
+                    self.settle_calls(None);
+                    self.is_fragment = is_fragment;
+                    self.calls = calls;
+                    self.reads = reads;
                     self.param_domain = saved_param_domain;
                     self.param_ty = saved_param_ty;
                 }
@@ -97,7 +104,7 @@ impl<'a> Builder<'a> {
         // same-file mutation scan.
         let binding_domain =
             nose_semantics::domain_evidence_for_binding_lhs(self.il, self.interner, lhs)?;
-        if self.module_binding_mutated(name) {
+        if self.module_binding_mutated(name) || self.declares_no_value(lhs, rhs) {
             return None;
         }
         let value = self.eval(rhs, env);
@@ -133,6 +140,8 @@ impl<'a> Builder<'a> {
             .copied()
             .unwrap_or(cid);
         let h = combine(combine(0xC0AD_D1EC, key as u64), self.vhash[value as usize]);
+        self.inherit_unproven(h, &[value]);
+        self.recurrence_updates.insert(h, value);
         self.mk(ValOp::Recurrence(h), vec![])
     }
 

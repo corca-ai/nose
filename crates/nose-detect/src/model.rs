@@ -29,6 +29,10 @@ impl EnclosingUnit {
 #[derive(Serialize, Clone)]
 pub struct Loc {
     pub file: String,
+    /// The path that test and generated-code conventions judge, where `file` also names
+    /// directories above the analyzed root.
+    #[serde(skip)]
+    pub convention_path: Option<String>,
     pub start_line: u32,
     pub end_line: u32,
     #[serde(skip)]
@@ -51,8 +55,8 @@ pub struct Loc {
     /// or data/match table has a near-empty one and can only match on *shape* —
     /// the signal the refactor ranking uses to discount structural-only families.
     pub sem: usize,
-    /// Explicit source-line span so consumers do not have to recalculate inclusive
-    /// ranges. Kept for every location, not only fragments.
+    /// Source lines this location occupies. Equals the `start_line..=end_line` range, except
+    /// that a copy-paste run ending inside a container it opened counts only its own lines.
     pub span_lines: u32,
     /// Stable normalized-token span used by the detector's size gates.
     pub span_tokens: usize,
@@ -139,6 +143,11 @@ pub struct LocInit {
 }
 
 impl Loc {
+    /// The path to judge by naming conventions.
+    pub fn convention_path(&self) -> &str {
+        self.convention_path.as_deref().unwrap_or(&self.file)
+    }
+
     pub fn new(init: LocInit) -> Self {
         let LocInit {
             file,
@@ -157,6 +166,7 @@ impl Loc {
             source_region: None,
             analysis_digest: None,
             shared_source_region: None,
+            convention_path: None,
             lang,
             kind,
             origin,

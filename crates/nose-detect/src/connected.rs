@@ -8,7 +8,7 @@
 
 use crate::{model::ConnectedWitness, LineSpan};
 use nose_il::{Il, Interner, NodeId, NodeKind};
-use nose_normalize::node_tag_valued;
+use nose_normalize::shape_tag_valued;
 use std::collections::BTreeMap;
 
 const MAX_TOKENS: usize = 2_000;
@@ -100,7 +100,7 @@ pub(crate) fn mapped_tokens(il: &Il, interner: &Interner, preorder: &[NodeId]) -
     let mut subtree_lens = vec![1usize; preorder.len()];
     for (position, &node) in preorder.iter().enumerate().rev() {
         let mut len = 1usize;
-        for &child in il.children(node) {
+        for child in crate::units::shape_children(il, interner, node) {
             let child_position = positions[child.0 as usize];
             if child_position == usize::MAX {
                 return Vec::new();
@@ -118,7 +118,7 @@ pub(crate) fn mapped_tokens(il: &Il, interner: &Interner, preorder: &[NodeId]) -
         .map(|(position, &node)| {
             let node = il.node(node);
             MappedToken::new(
-                node_tag_valued(node.kind, node.payload, interner),
+                shape_tag_valued(node.kind, node.payload, interner),
                 node.kind,
                 node.child_len as usize,
                 subtree_lens[position],

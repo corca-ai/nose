@@ -372,6 +372,7 @@ mod tests {
         let mut sources = vec![
             CachedSourceFile {
                 skip_reason: None,
+                consulted: Vec::new(),
                 path: a.to_string_lossy().into_owned(),
                 logical_path: "0:a.py".to_owned(),
                 digest: [1; 32],
@@ -380,6 +381,7 @@ mod tests {
             },
             CachedSourceFile {
                 skip_reason: None,
+                consulted: Vec::new(),
                 path: b.to_string_lossy().into_owned(),
                 logical_path: "0:b.py".to_owned(),
                 digest: [2; 32],

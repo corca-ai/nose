@@ -18,7 +18,7 @@ pub(super) fn lower_expr_with_iota(
                 "true" => lo.add(NodeKind::Lit, Payload::LitBool(true), span, &[]),
                 "false" => lo.add(NodeKind::Lit, Payload::LitBool(false), span, &[]),
                 "nil" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]),
-                other => lo.var(other, span),
+                _ => crate::lower::name_place(lo, &lo.scoped_name(node), span),
             }
         }
         "int_literal" => {
@@ -55,10 +55,15 @@ pub(super) fn lower_expr_with_iota(
         "func_literal" => lower_func_literal(lo, node),
         "composite_literal" => lower_composite_literal(lo, node),
         "literal_element" | "keyed_element" => {
-            let kids: Vec<NodeId> = Lowering::named_children(node)
+            let field = field_key(node);
+            let mut kids: Vec<NodeId> = Lowering::named_children(node)
                 .into_iter()
                 .map(|c| lower_expr_with_iota(lo, c, iota_value))
                 .collect();
+            if let (Some(field), Some(key)) = (field, kids.first_mut()) {
+                let tag = format!("go_key {}", lo.text(field));
+                *key = lo.tagged_operand(&tag, lo.span(field), *key);
+            }
             if kids.len() == 1 {
                 kids[0]
             } else {
@@ -66,8 +71,7 @@ pub(super) fn lower_expr_with_iota(
                 lo.add(NodeKind::Seq, Payload::Name(tag), span, &kids)
             }
         }
-        "parenthesized_expression" => node
-            .named_child(0)
+        "parenthesized_expression" => first_named_non_comment(node)
             .map(|c| lower_expr_with_iota(lo, c, iota_value))
             .unwrap_or_else(|| lo.empty_block(span)),
         "type_conversion_expression" => lower_type_conversion_expression(lo, node, iota_value),
@@ -82,17 +86,22 @@ pub(super) fn lower_expr_with_iota(
         }
         // `a[lo:hi:cap]` → indexing shape: base plus whatever bounds are present.
         "slice_expression" => lower_slice_expr(lo, node),
-        // `x.(T)` is a type-level check; keep the operand `x`, drop the assertion.
-        "type_assertion_expression" => node
-            .child_by_field_name("operand")
-            .or_else(|| node.named_child(0))
-            .map(|o| lower_expr_with_iota(lo, o, iota_value))
-            .unwrap_or_else(|| lo.empty_block(span)),
-        // `args...` → the spread operand.
-        "variadic_argument" => node
-            .named_child(0)
-            .map(|c| lower_expr_with_iota(lo, c, iota_value))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        // `x.(T)` panics or changes the dynamic type: `x` under a tag that names `T`.
+        "type_assertion_expression" => {
+            let operand = node
+                .child_by_field_name("operand")
+                .map(|o| lower_expr_with_iota(lo, o, iota_value))
+                .unwrap_or_else(|| lo.empty_block(span));
+            let ty = type_assertion_spelling(lo, node);
+            lo.tagged_operand(&format!("go_type_assert {ty}"), span, operand)
+        }
+        // `args...` passes the elements, not the slice.
+        "variadic_argument" => {
+            let operand = first_named_non_comment(node)
+                .map(|c| lower_expr_with_iota(lo, c, iota_value))
+                .unwrap_or_else(|| lo.empty_block(span));
+            lo.tagged_operand("spread", span, operand)
+        }
         // Type expressions in value position (`[]int`, `map[K]V`, `pkg.T`, …) carry
         // no behavior — collapse to an abstract literal so they aren't `Raw` noise.
         k if is_type_surface_kind(k) => {
@@ -148,7 +157,14 @@ pub(super) fn lower_type_conversion_expression(
             &[callee, operand],
         );
     }
-    operand
+    // `[]rune(s)` and `[]byte(s)` differ in length and elements.
+    let ty = lo.type_spelling(type_node);
+    lo.tagged_operand(&format!("go_convert {ty}"), span, operand)
+}
+pub(super) fn type_assertion_spelling(lo: &Lowering, node: TsNode) -> String {
+    node.child_by_field_name("type")
+        .map(|ty| lo.type_spelling(ty))
+        .unwrap_or_default()
 }
 fn is_ambiguous_type_conversion_callee(node: TsNode) -> bool {
     matches!(
@@ -317,6 +333,10 @@ pub(super) fn lower_selector(lo: &mut Lowering, node: TsNode) -> NodeId {
     lo.add(NodeKind::Field, Payload::Name(sym), span, &[obj])
 }
 pub(super) fn lower_func_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
+    // Inside a function, a closure shares the names of that function.
+    if lo.global_decls.is_empty() {
+        return with_outer_names(lo, node, |lo| lower_func_literal(lo, node));
+    }
     let span = lo.span(node);
     let mut kids = Vec::new();
     if let Some(params) = node.child_by_field_name("parameters") {
@@ -328,6 +348,25 @@ pub(super) fn lower_func_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
         .unwrap_or_else(|| lo.empty_block(span));
     kids.push(body);
     lo.add(NodeKind::Lambda, Payload::None, span, &kids)
+}
+/// The name before the `:` in `T{name: v}`. It is a field if `T` is a struct, and a variable if `T`
+/// is a map or an array. Only the type written there can rule out the field.
+fn field_key(element: TsNode) -> Option<TsNode> {
+    if element.kind() != "keyed_element" {
+        return None;
+    }
+    let mut key = first_named_non_comment(element)?;
+    if key.kind() == "literal_element" {
+        key = first_named_non_comment(key)?;
+    }
+    let literal = element.parent()?.parent()?;
+    let has_no_fields = literal.child_by_field_name("type").is_some_and(|ty| {
+        matches!(
+            ty.kind(),
+            "map_type" | "slice_type" | "array_type" | "implicit_length_array_type"
+        )
+    });
+    (key.kind() == "identifier" && !has_no_fields).then_some(key)
 }
 pub(super) fn lower_composite_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
@@ -462,7 +501,13 @@ pub(super) fn lower_unary(lo: &mut Lowering, node: TsNode) -> NodeId {
             lo.add(NodeKind::UnOp, Payload::Op(op), span, &[arg])
         }
         "<-" => lower_channel_receive_expr(lo, node),
-        // `*p`, `&x`: strip to operand. Pointer/place semantics need a separate
+        "&" => {
+            let place = operand
+                .map(|a| lower_expr(lo, a))
+                .unwrap_or_else(|| lo.empty_block(span));
+            lo.reference(node, place)
+        }
+        // `*p`: strip to operand. Pointer/place semantics need a separate
         // place-evidence slice; channel receive is preserved above because it has
         // observable synchronization behavior.
         _ => operand

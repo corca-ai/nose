@@ -9,7 +9,7 @@
 //! `fn` items become function units; `impl`,
 //! `trait`, `struct`, `enum` become class-like units so similar types cluster.
 
-use crate::lower::Lowering;
+use crate::lower::{first_named_non_comment, Lowering};
 use nose_il::{
     DomainEvidence, FileId, Il, Interner, Lang, LitClass, LoopKind, NodeId, NodeKind, Op, Payload,
     RegionKind, SourceCallKind, SourceFactKind, SourceGranularity, SourcePatternKind,
@@ -20,13 +20,20 @@ use tree_sitter::Node as TsNode;
 
 mod expressions;
 mod functions;
+mod item_index;
 mod items;
 mod macros;
 mod matches;
+mod patterns;
+mod scopes;
 mod statements;
-mod test_context;
 
-use self::{expressions::*, functions::*, items::*, macros::*, matches::*, statements::*};
+use self::{
+    expressions::*, functions::*, items::*, macros::*, matches::*, patterns::*, scopes::*,
+    statements::*,
+};
+
+pub(crate) use self::item_index::ItemIndex;
 
 pub(crate) fn lower(
     file: FileId,

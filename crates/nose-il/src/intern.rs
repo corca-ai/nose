@@ -6,6 +6,10 @@ use lasso::{Key, Spur, ThreadedRodeo};
 use rustc_hash::FxBuildHasher;
 use std::sync::Arc;
 
+/// What a frontend puts before the name of a variable that hides an outer one of the same name
+/// while the outer one is still needed, once for each such scope. No source name contains `\`.
+pub const HIDING_VARIABLE: &str = "\\inner ";
+
 /// Interned string key. Cheap to copy and compare.
 pub type Symbol = Spur;
 
@@ -42,6 +46,11 @@ impl Interner {
     /// Intern `s`, returning its stable [`Symbol`].
     pub fn intern(&self, s: &str) -> Symbol {
         self.inner.get_or_intern(s)
+    }
+
+    /// The [`Symbol`] of `s` if it was interned before; never interns.
+    pub fn get(&self, s: &str) -> Option<Symbol> {
+        self.inner.get(s)
     }
 
     /// Resolve a [`Symbol`] back to its string. Panics if the symbol came from a

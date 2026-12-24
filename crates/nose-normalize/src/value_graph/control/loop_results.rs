@@ -1,0 +1,211 @@
+//! What a loop leaves behind, tied to what it iterates.
+//!
+//! `for x in xs: n += 1` adds the same 1 for every element, so its update says nothing about
+//! `xs`, and the loop equalled the same one over `ys`. Every result of a loop shows its source:
+//! in the update itself, or else through [`Builder::per_iteration`]. A variable that is no
+//! clean fold also keeps its value from before the loop, which stays when the loop never runs.
+
+use super::super::*;
+use super::loops::NO_LOOP_VARIABLE;
+
+/// The key of a loop result that is not a fold: `[seed, value of the last iteration]`.
+pub(super) const LOOP_EXIT_KEY: u64 = 0x4C4F_4F50_4558;
+/// The same for an index variable after its loop, one step past the last iteration.
+pub(super) const INDEX_EXIT_KEY: u64 = 0x4C4F_4F50_4958;
+
+/// One source of a loop: the value its variable is bound to, and the element that stands for it.
+/// They differ for `for i in range(len(xs))`, which converges with `for x in xs`.
+pub(in crate::value_graph) struct IteratedSource {
+    bound: ValueId,
+    element: ValueId,
+}
+
+impl<'a> Builder<'a> {
+    /// The sources behind a loop's variables. Call it before the loop's sources are left.
+    pub(super) fn iterated_sources(&mut self, bindings: &[(u32, ValueId)]) -> Vec<IteratedSource> {
+        let values: Vec<ValueId> = bindings.iter().map(|&(_, value)| value).collect();
+        let mut sources: Vec<IteratedSource> = Vec::new();
+        for bound in self.source_elements(&values) {
+            let elements = match (
+                &self.nodes[bound as usize].op,
+                &self.nodes[bound as usize].args[..],
+            ) {
+                (ValOp::Idx(_), &[coll]) => {
+                    let element = self.current_loop_elem(coll);
+                    self.source_elements(&[element])
+                }
+                _ => vec![bound],
+            };
+            for element in elements {
+                sources.push(IteratedSource { bound, element });
+            }
+        }
+        sources
+    }
+
+    /// `value`, tied to the elements of the `sources` that it does not mention.
+    pub(super) fn show_sources(&mut self, value: ValueId, sources: &[IteratedSource]) -> ValueId {
+        let mut missing: Vec<ValueId> = Vec::new();
+        for source in sources {
+            if !missing.contains(&source.element)
+                && !self.mentions(value, source.element)
+                && !self.mentions(value, source.bound)
+                && !sources.iter().any(|other| {
+                    other.element == source.element && self.mentions(value, other.bound)
+                })
+            {
+                missing.push(source.element);
+            }
+        }
+        self.per_iteration(value, missing)
+    }
+
+    /// A carried variable's update as the loop itself sees it, and its value after the loop.
+    pub(super) fn carried_values(
+        &mut self,
+        seed: Option<ValueId>,
+        body_value: ValueId,
+        placeholder: ValueId,
+        bindings: &[(u32, ValueId)],
+        sources: &[IteratedSource],
+        cache: &mut ReductionCache,
+    ) -> (ValueId, ValueId) {
+        let context: Vec<ValueId> = bindings.iter().map(|&(_, value)| value).collect();
+        let step = self.as_loop_reduction_step(body_value, placeholder, &context, cache);
+        let Some(seed) = seed else {
+            return (body_value, self.show_sources(body_value, sources));
+        };
+        if let Some((op, contribution)) = step {
+            // Every loop reduction carries its seed. For folds the seed is
+            // the init operand; for selections (min/max) the seed CLAMPS the
+            // result — `best = 0; …max…` returns 0 on all-negative input,
+            // which true `max(…)` does not — so it is behavior-defining and
+            // must reach the fingerprint. The builtins build a seedless
+            // 1-arg `Reduce`, so they can never merge with a seeded loop.
+            let fold = self.mk(ValOp::Reduce(op), vec![seed, contribution]);
+            return (fold, self.show_reduced_sources(fold, sources));
+        }
+        if body_value == seed {
+            return (seed, seed);
+        }
+        // The compact `Recurrence` key is the per-iteration update expression ONLY, so
+        // `acc = a` (a parameter seed) collapsed onto `acc = 0`. Re-key it on the seed.
+        if let ValOp::Recurrence(key) = self.nodes[body_value as usize].op {
+            let update = self.mk(ValOp::Recurrence(key), vec![seed]);
+            return (update, self.show_sources(update, sources));
+        }
+        let shown = self.show_sources(body_value, sources);
+        let exit = self.mk(ValOp::Recurrence(LOOP_EXIT_KEY), vec![seed, shown]);
+        (body_value, exit)
+    }
+
+    /// A fold whose per-element contribution, its last operand, shows the sources.
+    pub(super) fn show_reduced_sources(
+        &mut self,
+        fold: ValueId,
+        sources: &[IteratedSource],
+    ) -> ValueId {
+        let (op, mut args) = {
+            let node = &self.nodes[fold as usize];
+            (node.op.clone(), node.args.clone())
+        };
+        let (ValOp::Reduce(_), Some(contribution)) = (&op, args.last_mut()) else {
+            return fold;
+        };
+        let shown = self.show_sources(*contribution, sources);
+        if shown == *contribution {
+            return fold;
+        }
+        *contribution = shown;
+        self.mk(op, args)
+    }
+
+    /// The loop's own variables after the loop. They keep the last element or index, or the
+    /// value from before when the loop never ran. In languages that end their scope with the
+    /// loop, a later read of the name means the outer variable.
+    pub(super) fn leave_loop_variables(
+        &mut self,
+        kind: LoopKind,
+        bindings: &[(u32, ValueId)],
+        env: &mut FxHashMap<u32, ValueId>,
+    ) {
+        let scoped = matches!(
+            self.il.meta.lang,
+            Lang::Java | Lang::Rust | Lang::Swift | Lang::C
+        );
+        if kind == LoopKind::ForEach && scoped {
+            return;
+        }
+        let key = match kind {
+            LoopKind::ForEach => LOOP_EXIT_KEY,
+            _ => INDEX_EXIT_KEY,
+        };
+        for &(cid, value) in bindings {
+            if cid != NO_LOOP_VARIABLE {
+                let unset = self.sentinel_const(sentinel::BOTTOM);
+                let before = env.get(&cid).copied().unwrap_or(unset);
+                let exit = self.mk(ValOp::Recurrence(key), vec![before, value]);
+                env.insert(cid, exit);
+            }
+        }
+    }
+
+    /// The list a builder loop makes, in the form of the equal comprehension.
+    pub(super) fn built_map(
+        &mut self,
+        contribution: ValueId,
+        guard: Option<ValueId>,
+        sources: &[IteratedSource],
+    ) -> ValueId {
+        let shown = |value: &ValueId| {
+            sources.iter().all(|source| {
+                [source.element, source.bound]
+                    .iter()
+                    .any(|&target| self.mentions(*value, target))
+            })
+        };
+        if !shown(&contribution) && !guard.as_ref().is_some_and(shown) {
+            let mut elements: Vec<ValueId> = Vec::new();
+            for source in sources {
+                if !elements.contains(&source.element) {
+                    elements.push(source.element);
+                }
+            }
+            return self.source_bound_map(contribution, elements, guard);
+        }
+        let mut args = vec![contribution];
+        args.extend(guard);
+        self.mk(ValOp::Hof(HoFKind::Map as u32), args)
+    }
+
+    /// `return k` in a loop runs only when there is an element, unlike the same statement after
+    /// it. Effects have `guard_element_free_loop_effects`.
+    pub(super) fn show_sources_of_exits(&mut self, from: usize, sources: &[IteratedSource]) {
+        for index in from..self.sinks.len() {
+            let sink = self.sinks[index];
+            if matches!(sink.kind, SinkKind::Return | SinkKind::Throw) {
+                self.sinks[index].value = self.show_sources(sink.value, sources);
+            }
+        }
+    }
+
+    /// Whether `target` is part of `value`, also inside a compact recurrence.
+    fn mentions(&self, value: ValueId, target: ValueId) -> bool {
+        let mut seen = FxHashSet::default();
+        let mut stack = vec![value];
+        while let Some(v) = stack.pop() {
+            if v == target {
+                return true;
+            }
+            if !seen.insert(v) {
+                continue;
+            }
+            let node = &self.nodes[v as usize];
+            if let ValOp::Recurrence(key) = node.op {
+                stack.extend(self.recurrence_updates.get(&key).copied());
+            }
+            stack.extend(node.args.iter().copied());
+        }
+        false
+    }
+}

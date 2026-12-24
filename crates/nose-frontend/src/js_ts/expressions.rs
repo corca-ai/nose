@@ -1,28 +1,27 @@
-use super::control::{lower_aug_assignment, lower_update};
+use super::calls::{lower_call, lower_chain_base, lower_new};
+use super::control::{lower_aug_assignment, lower_update_value};
 use super::declarations::{lower_arrow, lower_class, lower_field, lower_func};
-use super::globals::{
-    lower_callee_expr, lower_constructor_expr, lower_js_static_global_or_var, lower_member_expr,
-    lower_own_property_guard_call,
-};
+use super::globals::{lower_js_static_global_or_var, lower_member_expr};
 use super::jsx::lower_jsx;
 use super::operators::{js_bin_op, js_source_operator};
 use super::record_guard::lower_record_shape_guard;
 use super::syntax::static_string_key;
 use super::types::is_ts_type;
-use crate::lower::Lowering;
+use crate::lower::{first_named_non_comment, Lowering};
 use crate::tree_sitter_ext::child_at;
 use nose_il::{
-    LitClass, NodeId, NodeKind, Op, Payload, SourceCallKind, SourceFactKind, SourceLiteralKind,
-    SourceOperatorKind, Span,
+    LitClass, NodeId, NodeKind, Op, Payload, SourceFactKind, SourceLiteralKind, SourceOperatorKind,
+    Span,
 };
 use tree_sitter::Node as TsNode;
 
 pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     match node.kind() {
-        "identifier" | "shorthand_property_identifier" | "this" | "super" => {
-            lo.var(lo.text(node), span)
+        "identifier" | "shorthand_property_identifier" => {
+            crate::lower::name_place(lo, &lo.scoped_name(node), span)
         }
+        "this" | "super" => lo.var(lo.text(node), span),
         "number" => {
             let t = lo.text(node);
             lo.int_lit(t, span)
@@ -48,14 +47,17 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
             lower_record_shape_guard(lo, node).unwrap_or_else(|| lower_binary(lo, node))
         }
         "unary_expression" => lower_unary(lo, node),
-        "update_expression" => lower_update(lo, node),
+        "update_expression" => lower_update_value(lo, node),
         "assignment_expression" => crate::lower::assignment(lo, node, lower_expr, lower_expr),
         "augmented_assignment_expression" => lower_aug_assignment(lo, node),
         "member_expression" => lower_member_expr(lo, node),
         "subscript_expression" => {
             let base = node
                 .child_by_field_name("object")
-                .map(|o| lower_expr(lo, o))
+                .map(|o| {
+                    let base = lower_expr(lo, o);
+                    lower_chain_base(lo, node, o, base)
+                })
                 .unwrap_or_else(|| lo.empty_block(span));
             let index_node = node.child_by_field_name("index");
             if let Some(key) = index_node.and_then(|i| static_string_key(lo, i)) {
@@ -90,13 +92,11 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
                 .unwrap_or_else(|| lo.empty_block(span));
             lo.add(NodeKind::If, Payload::None, span, &[cond, then, alt])
         }
-        "parenthesized_expression" => node
-            .named_child(0)
+        "parenthesized_expression" => first_named_non_comment(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "await_expression" => {
-            let value = node
-                .named_child(0)
+            let value = first_named_non_comment(node)
                 .map(|c| lower_expr(lo, c))
                 .unwrap_or_else(|| lo.empty_block(span));
             lo.await_boundary(span, value)
@@ -163,12 +163,12 @@ fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     match node.kind() {
         // TS-only wrappers have no runtime behavior.
-        "as_expression" | "satisfies_expression" | "non_null_expression" | "type_assertion" => node
-            .named_child(0)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
-        "spread_element" => node
-            .named_child(0)
+        "as_expression" | "satisfies_expression" | "non_null_expression" | "type_assertion" => {
+            first_named_non_comment(node)
+                .map(|c| lower_expr(lo, c))
+                .unwrap_or_else(|| lo.empty_block(span))
+        }
+        "spread_element" => first_named_non_comment(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "sequence_expression" => {
@@ -190,7 +190,9 @@ fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
                 .collect();
             lo.add(NodeKind::Seq, Payload::None, span, &kids)
         }
-        "shorthand_property_identifier_pattern" => lo.var(lo.text(node), span),
+        "shorthand_property_identifier_pattern" => {
+            crate::lower::name_place(lo, &lo.scoped_name(node), span)
+        }
         "pair_pattern" => {
             let kids: Vec<NodeId> = Lowering::named_children(node)
                 .into_iter()
@@ -198,22 +200,20 @@ fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
                 .collect();
             lo.add(NodeKind::Seq, Payload::None, span, &kids)
         }
-        "rest_pattern" => node
-            .named_child(0)
+        "rest_pattern" => first_named_non_comment(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "assignment_pattern" | "object_assignment_pattern" => node
             .child_by_field_name("left")
-            .or_else(|| node.named_child(0))
+            .or_else(|| first_named_non_comment(node))
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "required_parameter" | "optional_parameter" => node
             .child_by_field_name("pattern")
-            .or_else(|| node.named_child(0))
+            .or_else(|| first_named_non_comment(node))
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
-        "instantiation_expression" => node
-            .named_child(0)
+        "instantiation_expression" => first_named_non_comment(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "empty_statement" => lo.empty_block(span),
@@ -231,8 +231,7 @@ fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
                 &kids,
             )
         }
-        "jsx_expression" => node
-            .named_child(0)
+        "jsx_expression" => first_named_non_comment(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "jsx_text" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Str), span, &[]),
@@ -240,12 +239,11 @@ fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
         "string_fragment" | "escape_sequence" => {
             lo.add(NodeKind::Lit, Payload::Lit(LitClass::Str), span, &[])
         }
-        "template_substitution" => node
-            .named_child(0)
+        "template_substitution" => first_named_non_comment(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "yield_expression" => {
-            let value = node.named_child(0).map(|c| lower_expr(lo, c));
+            let value = first_named_non_comment(node).map(|c| lower_expr(lo, c));
             lo.yield_boundary(span, value)
         }
         _ => lower_expr_tail(lo, node, span),
@@ -269,8 +267,7 @@ fn lower_expr_tail(lo: &mut Lowering, node: TsNode, span: Span) -> NodeId {
             lo.add(NodeKind::Block, Payload::None, span, &kids)
         }
         "comment" => lo.empty_block(span),
-        "computed_property_name" => node
-            .named_child(0)
+        "computed_property_name" => first_named_non_comment(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "meta_property" => lo.var(lo.text(node), span),
@@ -287,57 +284,19 @@ fn lower_expr_tail(lo: &mut Lowering, node: TsNode, span: Span) -> NodeId {
     }
 }
 
-fn lower_call(lo: &mut Lowering, node: TsNode) -> NodeId {
-    if let Some(guard) = lower_own_property_guard_call(lo, node) {
-        return guard;
-    }
-    let span = lo.span(node);
-    let mut kids = Vec::new();
-    match node.child_by_field_name("function") {
-        Some(f) => kids.push(lower_callee_expr(lo, f)),
-        None => {
-            let e = lo.empty_block(span);
-            kids.push(e);
-        }
-    }
-    if let Some(args) = node.child_by_field_name("arguments") {
-        if args.kind() == "template_string" {
-            // tagged template: `tag`…`` — lower the template as a single arg
-            kids.push(lower_template(lo, args));
-        } else {
-            for a in Lowering::named_children(args) {
-                kids.push(lower_expr(lo, a));
-            }
-        }
-    }
-    lo.add(NodeKind::Call, Payload::None, span, &kids)
-}
-
-fn lower_new(lo: &mut Lowering, node: TsNode) -> NodeId {
-    let span = lo.span(node);
-    let mut kids = Vec::new();
-    match node.child_by_field_name("constructor") {
-        Some(c) => kids.push(lower_constructor_expr(lo, c)),
-        None => {
-            let e = lo.empty_block(span);
-            kids.push(e);
-        }
-    }
-    kids.extend(crate::lower::call_arguments(lo, node, lower_expr));
-    lo.record_source_fact(span, SourceFactKind::Call(SourceCallKind::Construct));
-    lo.add(NodeKind::Call, Payload::None, span, &kids)
-}
-
 fn lower_binary(lo: &mut Lowering, node: TsNode) -> NodeId {
     if node
         .child_by_field_name("operator")
         .is_some_and(|op| lo.text(op) == "??")
     {
+        if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {
+            return raw;
+        }
         let span = lo.span(node);
         let left = node.child_by_field_name("left");
         let right = node.child_by_field_name("right");
         let value_for_cond = left
-            .map(|l| lower_expr(lo, l))
+            .map(|l| crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, l)))
             .unwrap_or_else(|| lo.empty_block(span));
         let null_lit = lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]);
         let cond = lo.add(
@@ -350,7 +309,7 @@ fn lower_binary(lo: &mut Lowering, node: TsNode) -> NodeId {
             .map(|r| lower_expr(lo, r))
             .unwrap_or_else(|| lo.empty_block(span));
         let value = left
-            .map(|l| lower_expr(lo, l))
+            .map(|l| crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, l)))
             .unwrap_or_else(|| lo.empty_block(span));
         return lo.add(NodeKind::If, Payload::None, span, &[cond, fallback, value]);
     }
@@ -493,7 +452,7 @@ fn lower_object_shorthand(lo: &mut Lowering, node: TsNode) -> NodeId {
     } else {
         lo.str_content(&name, span)
     };
-    let value = lo.var(&name, span);
+    let value = lo.var(&lo.scoped_name(node), span);
     let tag = lo.sym("pair");
     lo.add(NodeKind::Seq, Payload::Name(tag), span, &[key, value])
 }
@@ -511,7 +470,7 @@ fn lower_template(lo: &mut Lowering, node: TsNode) -> NodeId {
                 append_template_part(lo, &mut acc, span, lit);
             }
             "template_substitution" => {
-                if let Some(e) = c.named_child(0) {
+                if let Some(e) = first_named_non_comment(c) {
                     if acc.is_none() {
                         acc = Some(lo.str_content("", span));
                     }

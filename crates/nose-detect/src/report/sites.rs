@@ -1,4 +1,4 @@
-use super::paths::{overlap_frac, span_lines};
+use super::paths::{overlap_frac, range_lines, span_lines};
 use crate::{Group, Loc};
 
 pub(crate) fn collapsed_sites(group: &Group) -> Vec<Loc> {
@@ -11,7 +11,7 @@ pub(crate) fn collapsed_sites(group: &Group) -> Vec<Loc> {
     locs.sort_by(|a, b| {
         a.file
             .cmp(&b.file)
-            .then_with(|| span_lines(b).cmp(&span_lines(a)))
+            .then_with(|| range_lines(b).cmp(&range_lines(a)))
             .then_with(|| a.start_line.cmp(&b.start_line))
     });
     let mut kept: Vec<Loc> = Vec::with_capacity(locs.len());

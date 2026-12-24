@@ -12,6 +12,7 @@ mod product;
 mod roots;
 mod timing;
 mod tree;
+mod unproven;
 
 #[cfg(test)]
 pub(crate) use crate::exact_policy::EXACT_VALUE_MIN;
@@ -24,11 +25,11 @@ pub(crate) use fragments::exact_statement_fragment_root;
 use fragments::strict_exact_self_field_fragment_safe;
 pub(crate) use fragments::top_level_statement_fragment_context_safe;
 pub(crate) use gates::large_test_file;
-pub use gates::ProductUnitAdmission;
 use gates::{
     post_value_fingerprint_rejection, pre_value_fingerprint_rejection,
     skip_before_value_fingerprint, PreValueFingerprintGate,
 };
+pub use gates::{unit_path_class, ProductUnitAdmission};
 pub(crate) use model::abstraction_family_witness;
 pub use model::UnitFeat;
 use nose_il::{Il, Interner, NodeId, NodeKind, Payload, Span, UnitKind};
@@ -43,8 +44,8 @@ pub use product::{
 use roots::{collect_unit_roots, value_fingerprint_context_for_roots, UnitRoot};
 use std::time::Instant;
 use timing::{UnitTimer, UnitTimingSample, UnitTimingSkipSample};
-use tree::collect_pre;
-pub(crate) use tree::{build_parent_index, subtree_spans_within};
+pub(crate) use tree::{build_parent_index, collect_pre, shape_children, subtree_spans_within};
+pub use unproven::retarget_units;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ExtractFeatures {
@@ -173,6 +174,7 @@ pub(crate) fn extract_with_context(
             .any(|&(s, e)| s <= unit.start_line && unit.end_line <= e);
     }
     fill_called_helper_returns(il, interner, &mut out, &emitted_roots);
+    unproven::bind_units(&mut out);
     unit_timer.report_summary(&il.meta.path);
     (out, value_context)
 }
@@ -196,7 +198,13 @@ fn fill_called_helper_returns(
     let by_span: FxHashMap<(u32, u32), Vec<u64>> = units
         .iter()
         .filter(|u| matches!(u.kind, UnitKind::Function | UnitKind::Method))
-        .map(|u| ((u.start_line, u.end_line), u.returns.clone()))
+        .map(|u| {
+            // An unproven return never matches another unit, so it links nothing.
+            let unproven = u.review_value.as_ref().map_or(&[][..], |r| &r.unproven);
+            let proven = u.returns.iter().copied();
+            let returns = proven.filter(|hash| unproven.binary_search(hash).is_err());
+            ((u.start_line, u.end_line), returns.collect())
+        })
         .collect();
     if by_span.is_empty() {
         return;
@@ -256,8 +264,17 @@ pub(crate) fn test_context_spans(il: &Il, interner: &Interner) -> Vec<(u32, u32)
     spans
 }
 
-fn exact_safe_for_unit(ctx: &UnitExtractCtx<'_>, root: NodeId, exact_fragment: bool) -> bool {
-    strict_exact_safe_tree(ctx.il, ctx.interner, ctx.facts, root)
+fn exact_safe_for_unit(
+    ctx: &UnitExtractCtx<'_>,
+    root: NodeId,
+    header: &[NodeId],
+    exact_fragment: bool,
+) -> bool {
+    let safe = |&node: &NodeId| strict_exact_safe_tree(ctx.il, ctx.interner, ctx.facts, node);
+    if !header.iter().all(safe) {
+        return false;
+    }
+    safe(&root)
         || (exact_fragment
             && ctx.parents.is_some_and(|parents| {
                 strict_exact_self_field_fragment_safe(
@@ -284,6 +301,7 @@ fn bind_optional_fragment_control_identity(
 fn unit_fingerprints(
     ctx: &UnitExtractCtx<'_>,
     root: NodeId,
+    header: &[NodeId],
     fragment: Option<FragmentKind>,
 ) -> (
     nose_normalize::FingerprintLawBundle,
@@ -292,6 +310,7 @@ fn unit_fingerprints(
     let (mut features, mut review) = nose_normalize::value_fingerprint_with_review(
         ctx.il,
         root,
+        header,
         ctx.interner,
         ctx.value_context,
     );
@@ -309,6 +328,7 @@ fn gate_unit(
 ) -> Option<GatedUnit> {
     let UnitRoot {
         root,
+        header,
         kind,
         name: _,
         origin,
@@ -321,7 +341,7 @@ fn gate_unit(
 
     let pre_start = unit_timer.start();
     let mut pre = Vec::new();
-    collect_pre(ctx.il, root, &mut pre);
+    collect_pre(ctx.il, ctx.interner, root, &mut pre);
     let pre_ms = UnitTimer::elapsed(pre_start);
     let skip = |unit_timer: &mut UnitTimer, safe_ms: Option<f64>, value_ms: Option<f64>| {
         unit_timer.report_skip(UnitTimingSkipSample {
@@ -358,7 +378,7 @@ fn gate_unit(
     }
 
     let safe_start = unit_timer.start();
-    let exact_safe = exact_safe_for_unit(ctx, root, exact_fragment);
+    let exact_safe = exact_safe_for_unit(ctx, root, header, exact_fragment);
     let safe_ms = UnitTimer::elapsed(safe_start);
 
     if exact_fragment && !exact_safe {
@@ -380,7 +400,7 @@ fn gate_unit(
             (pure_single_return, cond_sinks, used_length_contract),
         ),
         review_value,
-    ) = unit_fingerprints(ctx, root, fragment_kind);
+    ) = unit_fingerprints(ctx, root, header, fragment_kind);
     let value_ms = UnitTimer::elapsed(value_start);
 
     // Size gate. A short unit normally isn't a meaningful clone — EXCEPT a
@@ -440,6 +460,7 @@ fn extract_unit(
 ) -> Option<UnitFeat> {
     let UnitRoot {
         root: _,
+        header: _,
         kind,
         name: uname,
         origin,

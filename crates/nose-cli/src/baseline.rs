@@ -239,7 +239,7 @@ pub(crate) fn accepted_members(f: &RefactorFamily) -> Result<Vec<AcceptedMember>
 }
 
 fn source_digest(loc: &Loc) -> Result<String> {
-    let lines = crate::source_lines::read_lines(&loc.file, loc.start_line, loc.end_line)
+    let lines = crate::source_lines::read_line_bytes(&loc.file, loc.start_line, loc.end_line)
         .with_context(|| {
             format!(
                 "reading source for baseline member {}:{}-{}",
@@ -252,14 +252,14 @@ fn source_digest(loc: &Loc) -> Result<String> {
     ))
 }
 
-fn source_digest_hash(lines: &[String]) -> u64 {
+fn source_digest_hash(lines: &[Vec<u8>]) -> u64 {
     let mut h = crate::fnv::OFFSET_BASIS;
     for &b in b"nose-baseline-member-source-v1" {
         h = crate::fnv::mix(h, b as u64);
     }
     h = crate::fnv::mix(h, 0xff);
     for line in lines {
-        for &b in line.as_bytes() {
+        for &b in line {
             h = crate::fnv::mix(h, b as u64);
         }
         h = crate::fnv::mix(h, b'\n' as u64);
@@ -495,6 +495,7 @@ mod tests {
             source_region: None,
             analysis_digest: None,
             shared_source_region: None,
+            convention_path: None,
             file: "src/main/java/example/DateUtils.java".to_owned(),
             start_line,
             end_line: start_line,

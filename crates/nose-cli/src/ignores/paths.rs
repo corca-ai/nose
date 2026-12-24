@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 pub(super) struct PathMatcher {
     matcher: Gitignore,
     cwd: PathBuf,
+    /// Directory that relative family locations are spelled from: `cwd` in an ordinary
+    /// query, the repository root in the `base=` view.
+    pub(super) locations: PathBuf,
     base: PathBuf,
     canonical_base: Option<PathBuf>,
 }
@@ -34,17 +37,19 @@ impl PathMatcher {
         let matcher = builder
             .build()
             .with_context(|| format!("building path matcher for ignores[{index}]"))?;
+        let cwd = absolute_lexical(Path::new(".")).context("resolving ignore working directory")?;
         Ok(Some(Self {
             matcher,
-            cwd: absolute_lexical(Path::new(".")).context("resolving ignore working directory")?,
+            locations: cwd.clone(),
+            cwd,
             base: absolute_lexical(base).context("resolving ignore file directory")?,
             canonical_base: base.canonicalize().ok(),
         }))
     }
 
     pub(super) fn matches(&self, file: &str) -> bool {
-        let path = Path::new(file);
-        let Some(absolute) = absolute_lexical(&self.cwd.join(path)) else {
+        let path = self.locations.join(file);
+        let Some(absolute) = absolute_lexical(&path) else {
             return false;
         };
         // Keep both supported relative bases, regardless of how a location was displayed.

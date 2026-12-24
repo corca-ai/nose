@@ -1,0 +1,293 @@
+//! Variables that change in the middle of an expression.
+//!
+//! `log(p++)`, `if ((c = next()) > 0)`, `if m := match(s)` and `run(func() { err = do() })` all
+//! change a variable without an assignment statement. Evaluating an expression leaves the
+//! environment alone, so a later read saw the old value, and `log(p++); return p` equalled the
+//! function that returns `p` from before the increment.
+//!
+//! These writes are applied after the expression was evaluated. Where it is unknown whether or
+//! when a write happens, the variable gets a value of its own that still names the old one.
+
+use super::super::*;
+use super::loop_results::{INDEX_EXIT_KEY, LOOP_EXIT_KEY};
+use crate::variable_writes::{
+    closure_writes, may_skip_operands, reference_argument, written_variables,
+};
+
+/// `[value, position]`: a variable that a pattern takes out of a value.
+const DESTRUCTURED_TAG: u64 = 0x4445_5354_5255;
+/// `[old, new]`: a write on only one path of the expression.
+const MAYBE_WRITTEN_TAG: u64 = 0x4D41_5942_4557;
+/// `[old, closure]`: a closure that assigns the variable exists.
+const CAPTURED_TAG: u64 = 0x4341_5054_5552;
+/// `[old]`: a call that may have run such a closure.
+const CALLED_TAG: u64 = 0x4341_4C4C_4544;
+/// `[old, call, position]`: the variable was passed by reference.
+const PASSED_TAG: u64 = 0x5041_5353_4544;
+
+impl<'a> Builder<'a> {
+    /// Note the expressions below `node` with an operand that reads what an earlier operand wrote,
+    /// as in `(c = next()) && c != end`. Returns whether `node` itself writes a variable.
+    pub(super) fn note_operand_writes(&mut self, node: NodeId) -> bool {
+        let kids = self.il.children(node);
+        let (mut writes, mut read_later) = (false, false);
+        for &kid in kids {
+            read_later |= writes;
+            writes |= self.note_operand_writes(kid);
+        }
+        match self.il.kind(node) {
+            NodeKind::Assign => true,
+            NodeKind::Func
+            | NodeKind::Lambda
+            | NodeKind::Block
+            | NodeKind::Loop
+            | NodeKind::Try => false,
+            _ => {
+                if read_later {
+                    self.writing_operands.insert(node);
+                }
+                let passed = |&kid: &NodeId| reference_argument(self.il, self.interner, kid);
+                let is_call = self.il.kind(node) == NodeKind::Call;
+                writes || (is_call && kids.iter().any(|kid| passed(kid).is_some()))
+            }
+        }
+    }
+
+    /// Give each operand of `expr` the environment that the operands before it leave.
+    pub(in crate::value_graph) fn sequence_operands(
+        &mut self,
+        expr: NodeId,
+        env: &FxHashMap<u32, ValueId>,
+    ) {
+        let mut env = env.clone();
+        let mut changed = false;
+        for kid in self.il.children(expr).to_vec() {
+            if changed {
+                self.operand_env.insert(kid, Rc::new(env.clone()));
+            }
+            // Chains of `&&` are evaluated without a visit to the inner ones.
+            if self.writing_operands.contains(&kid) {
+                self.sequence_operands(kid, &env);
+            }
+            changed |= self.nested_writes(kid, true, &mut env);
+        }
+    }
+
+    /// Apply the writes inside `expr`, which was just evaluated in `env`.
+    pub(super) fn apply_nested_writes(&mut self, expr: NodeId, env: &mut FxHashMap<u32, ValueId>) {
+        self.nested_writes(expr, true, env);
+    }
+
+    /// The same for an `if` condition. Its value is kept for the guard of the statements that
+    /// follow, which are reached with the environment already changed.
+    pub(super) fn apply_condition_writes(
+        &mut self,
+        cond: NodeId,
+        value: ValueId,
+        env: &mut FxHashMap<u32, ValueId>,
+    ) {
+        let starts_fragment = self.is_fragment && env.is_empty();
+        if self.nested_writes(cond, true, env) {
+            self.rebinding_conditions.insert(cond, value);
+            if starts_fragment {
+                let written = env.values().map(|&written| (written, value));
+                self.shown_by_condition.extend(written);
+            }
+        }
+    }
+
+    /// The value of an `if` condition that [`Self::process_if`] has already handled.
+    pub(super) fn condition_value(
+        &mut self,
+        cond: NodeId,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> ValueId {
+        match self.rebinding_conditions.get(&cond) {
+            Some(&value) => value,
+            None => self.eval(cond, env),
+        }
+    }
+
+    /// Whether anything in `env` changed. `certain` is false below a construct that may skip or
+    /// repeat its operands.
+    fn nested_writes(
+        &mut self,
+        node: NodeId,
+        certain: bool,
+        env: &mut FxHashMap<u32, ValueId>,
+    ) -> bool {
+        let kids = self.il.children(node).to_vec();
+        let payload = self.il.node(node).payload;
+        match self.il.kind(node) {
+            // A nested function has its own variables.
+            NodeKind::Func => false,
+            NodeKind::Lambda => self.capture_writes(node, env),
+            NodeKind::Assign if kids.len() == 2 => {
+                let value = self.eval(kids[1], env);
+                let mut changed = self.nested_writes(kids[0], certain, env);
+                changed |= self.nested_writes(kids[1], certain, env);
+                self.write_target(kids[0], value, certain, env) || changed
+            }
+            _ if may_skip_operands(self.il, node) => {
+                let mut changed = false;
+                for (position, &kid) in kids.iter().enumerate() {
+                    changed |= self.nested_writes(kid, certain && position == 0, env);
+                }
+                changed
+            }
+            NodeKind::Call => {
+                let passed = self.passed_by_reference(node, env);
+                let mut changed = !passed.is_empty();
+                for &kid in &kids {
+                    changed |= self.nested_writes(kid, certain, env);
+                }
+                env.extend(passed);
+                let runs_unknown_code = !matches!(payload, Payload::Builtin(_));
+                (runs_unknown_code && self.run_captured_writes(env)) || changed
+            }
+            kind => {
+                let certain = certain
+                    && match kind {
+                        NodeKind::Raw => self.is_async_protocol_raw(&payload),
+                        NodeKind::Block | NodeKind::Loop | NodeKind::Try => false,
+                        _ => true,
+                    };
+                let mut changed = false;
+                for kid in kids {
+                    changed |= self.nested_writes(kid, certain, env);
+                }
+                changed
+            }
+        }
+    }
+
+    fn write_target(
+        &mut self,
+        target: NodeId,
+        value: ValueId,
+        certain: bool,
+        env: &mut FxHashMap<u32, ValueId>,
+    ) -> bool {
+        let mut written = Vec::new();
+        written_variables(self.il, target, &mut written);
+        let whole = self.il.kind(target) == NodeKind::Var;
+        for (position, &cid) in written.iter().enumerate() {
+            let new = if whole {
+                value
+            } else {
+                self.destructured(value, position, written.len())
+            };
+            let new = match env.get(&cid) {
+                Some(&old) if !certain => self.mk(ValOp::Opaque(MAYBE_WRITTEN_TAG), vec![old, new]),
+                _ => new,
+            };
+            env.insert(cid, new);
+        }
+        !written.is_empty()
+    }
+
+    /// The `position`th of the `count` variables that a pattern takes from `value`.
+    fn destructured(&mut self, value: ValueId, position: usize, count: usize) -> ValueId {
+        let node = &self.nodes[value as usize];
+        if matches!(node.op, ValOp::Seq(_)) && node.args.len() == count {
+            return node.args[position];
+        }
+        let position = self.int_const(position as u32);
+        self.mk(ValOp::Opaque(DESTRUCTURED_TAG), vec![value, position])
+    }
+
+    /// The writes of an assignment's target: the variables of a pattern, and `i` in `b[i++] = x`.
+    pub(super) fn apply_target_writes(
+        &mut self,
+        target: NodeId,
+        value: ValueId,
+        env: &mut FxHashMap<u32, ValueId>,
+    ) {
+        self.nested_writes(target, true, env);
+        self.write_target(target, value, true, env);
+    }
+
+    /// A closure that assigns variables of the function around it. From here on every call may
+    /// run it.
+    fn capture_writes(&mut self, closure: NodeId, env: &mut FxHashMap<u32, ValueId>) -> bool {
+        let mut written = FxHashSet::default();
+        closure_writes(self.il, self.interner, closure, &mut written);
+        let mut written: Vec<u32> = written
+            .into_iter()
+            .filter(|c| env.contains_key(c))
+            .collect();
+        if written.is_empty() {
+            return false;
+        }
+        written.sort_unstable();
+        let value = self.eval(closure, env);
+        for &cid in &written {
+            let old = env[&cid];
+            let new = self.mk(ValOp::Opaque(CAPTURED_TAG), vec![old, value]);
+            env.insert(cid, new);
+            self.captured_writes.insert(cid);
+        }
+        true
+    }
+
+    fn run_captured_writes(&mut self, env: &mut FxHashMap<u32, ValueId>) -> bool {
+        let mut changed = false;
+        let mut captured: Vec<u32> = self.captured_writes.iter().copied().collect();
+        captured.sort_unstable();
+        for cid in captured {
+            if let Some(&old) = env.get(&cid) {
+                let new = self.mk(ValOp::Opaque(CALLED_TAG), vec![old]);
+                env.insert(cid, new);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The variables that the arguments of `call` let it change, with their values after it.
+    fn passed_by_reference(
+        &mut self,
+        call: NodeId,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> Vec<(u32, ValueId)> {
+        let mut passed = Vec::new();
+        for (position, &kid) in self.il.children(call).iter().enumerate() {
+            if let Some(cid) = reference_argument(self.il, self.interner, kid) {
+                passed.push((cid, position));
+            }
+        }
+        let mut changed = Vec::new();
+        for (cid, position) in passed {
+            let unset = self.sentinel_const(sentinel::BOTTOM);
+            let old = env.get(&cid).copied().unwrap_or(unset);
+            let result = self.eval(call, env);
+            let position = self.int_const(position as u32);
+            let tag = ValOp::Opaque(PASSED_TAG);
+            changed.push((cid, self.mk(tag, vec![old, result, position])));
+        }
+        changed
+    }
+
+    /// The value that the node `at` only keeps apart from an earlier or outer one. `li` after
+    /// `init(&li)` is a new value, but no larger computation than `li` was before it.
+    pub(in crate::value_graph) fn kept_apart(&self, at: usize) -> Option<ValueId> {
+        let node = &self.nodes[at];
+        match (&node.op, node.args.as_slice()) {
+            (
+                ValOp::Opaque(
+                    DESTRUCTURED_TAG | MAYBE_WRITTEN_TAG | CAPTURED_TAG | CALLED_TAG | PASSED_TAG,
+                ),
+                &[value, ..],
+            )
+            | (ValOp::Recurrence(LOOP_EXIT_KEY | INDEX_EXIT_KEY), &[_, value]) => Some(value),
+            (ValOp::Elem(_), &[repeated]) => match &self.nodes[repeated as usize] {
+                ValNode {
+                    op: ValOp::Opaque(SOURCE_INDEPENDENT_MAP_TAG),
+                    args,
+                } => Some(args[0]),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}

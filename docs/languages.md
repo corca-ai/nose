@@ -83,9 +83,15 @@ under different selectors is one family. Concretely the fingerprint is invariant
 It is deliberately kept apart (no false merge) by:
 
 - **cascade** — a repeated property keeps the last (`color:red; color:blue` ≢ reverse),
-  and a shorthand mixed with one of its longhands cascades by order
-  (`margin:0; margin-top:5px` ≢ reverse);
-- **at-rule context** — a `@media`-scoped rule never merges with an unconditional one;
+  an `!important` declaration beats a later normal one, and two properties that set a
+  common longhand cascade by order (`margin:0; margin-top:5px` ≢ reverse, likewise
+  `border-top` with `border-color`);
+- **at-rule context** — a `@media`-scoped rule never merges with an unconditional one,
+  nor `@page :first` with `@page :left`;
+- **nesting** — which rule of a `@media` block or step of a `@keyframes` a declaration
+  belongs to;
+- **names and text** — commas, strings, URLs, custom-property case, and author-chosen names
+  that look like colors (`animation-name: tan`);
 - **domain disjointness** — a CSS fingerprint can never equal an imperative one, so the
   (language-blind) exact channel cannot merge CSS with code.
 
@@ -97,7 +103,8 @@ primary trust mechanism — see [design](design.md)); the value normalizations l
 imperative languages) is redundant for a declarative domain where the fingerprint is the
 denotation. Lowering coverage is first-class: the [Raw-node ratio](#coverage-and-adding-a-language)
 for CSS distinguishes computed-style gaps from parser-owned residue. Known PostCSS
-bookkeeping surfaces are ignored when they do not affect the computed style; the current
+bookkeeping surfaces are ignored when they do not affect the computed style, while a
+statement among declarations (`@apply px-4`, `@include box`) counts by its text; the current
 full-corpus CSS tail is dominated by tree-sitter `ERROR` from generated or malformed
 fixtures, left as honest `Raw`.
 
@@ -114,7 +121,11 @@ markup blocks are an exact clone when they render the same DOM. The fingerprint
 normalizes the DOM-insignificant: **attribute order**, **boolean-attribute form**
 (`disabled` ≡ `disabled=""`), **`class` token order** (a set), tag/attribute-name case,
 and insignificant whitespace. It keeps **tag/structure**, **child order**, **text**, and
-**attribute values** distinct, so a content difference never merges. As with CSS, the
+**attribute values** distinct, so a content difference never merges. Whitespace counts where
+it renders: a space between running text and an inline element (`Read <a>` ≢ `Read<a>`),
+no-break and other non-ASCII spaces, everything inside `<pre>` and `<textarea>`, and the
+exact text of an attribute value. Indentation around block elements, and a line break
+between two inline boxes such as `<img>` and `<button>`, do not count. As with CSS, the
 structural `near` channel additionally scores **structure-only** similarity (text and
 volatile values abstracted), which is what surfaces "the same repeated component shell
 with different content" — the highest-value markup clone. Soundness is by construction
@@ -136,7 +147,8 @@ path: `<script>` blocks as JS/TS, `<style>` blocks as CSS, and the markup tree a
 other bytes (replacing them with spaces while keeping newlines), so reported line numbers
 point at the exact lines in the original file; `<script>`/`<style>` *internals* are not
 double-counted in the markup tree. Preprocessor `<style lang="scss"|"less"|…>` blocks are
-skipped (out of scope).
+skipped (out of scope). So are `<script>` blocks whose `type` marks data rather than a
+program: JSON, import maps, and HTML templates. `lang="tsx"` selects the TSX grammar.
 
 So a helper duplicated across a Svelte component and a TypeScript module — or a
 declaration block shared between a component's `<style>` and a plain `.css` file, or a
@@ -153,15 +165,21 @@ normalizes its idioms into the shared IL:
 - **control flow** → an `HtmlControl` wrapper: Vue `v-for`/`v-if`, Svelte
   `{#each}`/`{#if}`, and JSX `.map`/`&&`/ternary all become a `repeat`/`if` control. The
   wrapper is structurally distinct from a plain element, so a loop never exact-merges with
-  a single element (sound), while the `near` channel abstracts it so the three control
-  idioms converge;
+  a single element (sound). It carries **what it repeats over or depends on**, with its
+  `else` branches, so two lists over different data, or two different conditions, stay
+  distinct on the exact channel. `v-for="(x, i) in xs"`, `{#each xs as x, i}`, and
+  `xs.map((x, i) => …)` share one spelling, as do `{#if a}…{:else}…{/if}` and
+  `a ? … : …`; `a && …` keeps its own, because it renders a falsy `0`. The `near` channel
+  abstracts all of this so the control idioms converge;
 - **directives** are classified: events/lifecycle/bookkeeping (`@click`/`v-on:`, `on:`,
   `use:`, `key`, `ref`) are dropped (not rendered); a bound real attribute
   (`:src`/`v-bind:`, Svelte `bind:value`, `v-model`) keeps the rendered attribute name
-  with its **expression as the value, verbatim** — so two different bound expressions stay
-  distinct on the exact channel;
+  with its **expression as the value** — so two different bound expressions, and a bound
+  and a literal value, stay distinct on the exact channel. `v-html`, `v-text`, `:is`, slot
+  names, `class:name`, and spread attributes are kept the same way;
 - **attribute/tag aliases** that render the same DOM are unified: JSX `className`→`class`,
-  `htmlFor`→`for`; routing components/props `router-link`/`<Link>`→`a`, `to`→`href`;
+  `htmlFor`→`for`; routing components `router-link`/`<Link>`→`a`, with their `to`→`href`.
+  Any other component keeps its name and case, so `<Select>` is not `<select>`;
 - **interpolation** (`{x}`, `{{ x }}`) keeps its verbatim text on the exact channel (so
   different expressions never merge) and is abstracted by `node_tag` on the `near` channel
   (so same-shell-different-content components converge — the headline cross-dialect clone);
@@ -171,12 +189,45 @@ normalizes its idioms into the shared IL:
 Soundness is preserved end-to-end: a cross-dialect match lands on the exact channel only
 when the rendered DOM is genuinely identical (e.g. a static nav link), otherwise on the
 structural `near` channel — never a false claim of behavioral equality. See the adversarial
-battery in `crates/nose-cli/tests/equivalence/markup_surfaces.rs`.
+batteries in `crates/nose-cli/tests/equivalence/markup_surfaces.rs` and `markup_controls.rs`.
 
 Out of scope (see [clone-types](clone-types.md)): SCSS/Less/Sass and CSS `var()`
 resolution across files. Component composition that differs across dialects (one dialect
 extracts a sub-component where another inlines it) is matched at the shared-subtree level,
 not whole-component, which is correct.
+
+## Control flow, types and calls in JavaScript, Java, C and Go
+
+These frontends lower a construct to the shared nodes when the IL can express it, keep a
+visible mark on the operand when it cannot, and close the unit when neither is possible.
+
+- **`switch`** becomes an if-chain in source order, with `default` last. Grouped labels are
+  joined with `or`, and the `break` that ends an arm disappears. JavaScript compares strictly.
+  An arm that falls through into the next one, or a `break` that cannot become a branch, closes
+  the unit.
+- **`do`/`while`** runs its body before the first test, so it stays apart from `while`. C's
+  `do { … } while (0)` is its body.
+- **Labels**: a jump that names the innermost loop is the plain jump. A jump out of an outer loop
+  or a labeled block, and C `goto`, close the unit.
+- **Marked operands**: a cast, conversion, type assertion or Java `instanceof` keeps its type;
+  `a?.b` stays apart from `a.b`, `f(...xs)` from `f(xs)`, a tagged template from a call, and
+  `a[i++]` from `a[++i]`. Two uses of the same form and type still converge, and an update whose
+  value nobody reads is the plain assignment. The mark is a one-operand `Field` whose name starts
+  with a backslash, which no source field can have.
+- **Java exceptions**: `catch` types, `finally`, the implicit `close` of try-with-resources and
+  the lock of `synchronized` are part of the unit's behavior.
+- **Java constructors**: `new T(…)`, `this(…)` and `super(…)` can match exactly when a
+  single-type import or a declaration in scope shows which class `T` is. A same-package,
+  `java.lang` or wildcard-imported name does not show that, so it closes the unit.
+- **Go** parallel assignment reads every operand before the first write.
+- An integer literal with a leading zero is octal, except `08` and `09` forms in JavaScript.
+- **Java and C number suffixes** are part of the value: `1L << n` is not `1 << n`, and `x * 0.1f`
+  is not `x * 0.1`. Where the code around the literal converts it anyway (`long n = 0L`, `n > 5L`,
+  `n += 1L`), `0L` equals `0`.
+- **Field names in Go and C literals** are part of the value: `T{a: 1}` is not `T{b: 1}`, and
+  `{ .a = 1 }` is not `{ 1 }`.
+- The channels that compare shapes ignore these field names and the suffix of an integer.
+- **JavaScript `for await`** differs from `for ... of`.
 
 ## Coverage and adding a language
 
@@ -197,6 +248,21 @@ it per language with:
 ```sh
 nose stats <paths…>
 ```
+
+An operator that the IL has no node for must not disappear either: `x as u8`, `x?.y`, `a&.b`,
+`f(&a)`, `xs[1...]`, `defined?(x)` and Ruby `@x` lower to their operand under a named tag. Equal
+code then still matches exactly, and never equals the code without the operator. The same rule
+covers a caught exception type, the value of a `break`, and a name that a function assigns but does
+not declare: a Python `global` or `nonlocal`, a Swift property used without `self.`, a Rust `static mut`, a Java
+field without `this.`, a Go package variable, a C global or `static` local, a variable around a
+JavaScript function. A C global whose address is taken and a C function known only by its prototype
+keep their names too. Only jumps that the IL cannot follow (labeled exits, Swift `fallthrough`,
+`continue` in a loop that tests at its end) stay `Raw`.
+
+A name that a construct binds lowers to an assignment: the variable of `except E as e`, `catch (e)`
+and `rescue => e` (when the handler mentions it), the targets of a Python `with … as p`, and the
+captures of a Python `case`. Renaming one then makes no difference, and a variable that had the
+name before is seen to change.
 
 A high *gap* ratio for a construct (not a by-design boundary) means that construct
 isn't lowering to a meaningful IL shape, so clones involving it won't converge. Closing those

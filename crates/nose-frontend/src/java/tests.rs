@@ -1,5 +1,7 @@
 use super::*;
 
+mod constructor_types;
+
 fn raw_kinds(src: &str) -> Vec<String> {
     let interner = Interner::new();
     lower(FileId(0), "T.java", src.as_bytes(), &interner)

@@ -4,6 +4,8 @@ use super::*;
 mod core_contract;
 #[path = "query_base/edge_cases.rs"]
 mod edge_cases;
+#[path = "query_base/gate_integrity.rs"]
+mod gate_integrity;
 #[path = "query_base/new_copy.rs"]
 mod new_copy;
 #[path = "query_base/region_matches.rs"]

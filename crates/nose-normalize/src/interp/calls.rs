@@ -262,16 +262,11 @@ impl<'a> Interp<'a> {
     }
 
     pub(super) fn proven_call_target(&self, call: NodeId) -> Option<NodeId> {
-        let mut found = None;
-        for &root in &self.callable_roots {
-            if !direct_function_call_target_at_call(self.il, self.interner, call, root) {
-                continue;
-            }
-            if found.replace(root).is_some() {
-                return None;
-            }
-        }
-        found
+        let target = direct_function_call_target_span_at_call(self.il, self.interner, call)?;
+        let mut roots = self.callable_roots.iter().copied().filter(|&root| {
+            self.il.kind(root) == NodeKind::Func && self.il.node(root).span == target
+        });
+        roots.next().filter(|_| roots.next().is_none())
     }
 
     /// `any`/`all` over a collection: short-circuit existential/universal truth. The method

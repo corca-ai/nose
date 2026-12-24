@@ -267,6 +267,10 @@ impl WatchBatch {
                         | EventKind::Modify(notify::event::ModifyKind::Name(_))
                 ) {
                     self.hierarchy_paths.extend(event.paths.iter().cloned());
+                } else if matches!(event.kind, EventKind::Create(_)) {
+                    // The polling backend does not say that a created path is a directory.
+                    let folders = event.paths.iter().filter(|path| path.is_dir());
+                    self.hierarchy_paths.extend(folders.cloned());
                 }
                 self.paths.extend(event.paths);
             }
@@ -344,7 +348,10 @@ fn classify(
         if absolute(path).starts_with(&cache) {
             continue;
         }
-        if input_files.contains(&absolute(path)) || batch.hierarchy_paths.contains(path) {
+        if input_files.contains(&absolute(path))
+            || batch.hierarchy_paths.contains(path)
+            || session.is_some_and(|session| session.is_consulted(path))
+        {
             full = true;
         } else if let Some(source) = session.and_then(|s| s.source_path_for_event(path)) {
             sources.insert(source);
@@ -370,10 +377,11 @@ fn affects_query_inputs(path: &Path) -> bool {
     matches!(
         name,
         ".gitignore" | ".ignore" | "nose.toml" | ".nose.toml" | "nose.ignore.json"
-    ) || path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension, "md" | "markdown" | "json" | "toml"))
+    ) || path.ends_with(".git/info/exclude")
+        || path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| matches!(extension, "md" | "markdown" | "json" | "toml"))
 }
 
 fn display_paths(paths: &BTreeSet<PathBuf>) -> Vec<String> {
@@ -460,5 +468,29 @@ mod tests {
             classify(&batch, None, &cache, &inputs),
             Some(WatchAction::Full)
         ));
+    }
+
+    #[test]
+    fn a_created_directory_reconciles_on_every_backend() {
+        let inputs = BTreeSet::new();
+        let folder = std::env::temp_dir();
+        for kind in [
+            notify::event::CreateKind::Any,
+            notify::event::CreateKind::Folder,
+        ] {
+            let mut batch = WatchBatch {
+                paths: BTreeSet::new(),
+                reconcile: false,
+                hierarchy_paths: BTreeSet::new(),
+                first_seen: Instant::now(),
+            };
+            batch.add(Ok(
+                Event::new(EventKind::Create(kind)).add_path(folder.clone())
+            ));
+            assert!(matches!(
+                classify(&batch, None, Path::new(".nose-test-cache"), &inputs),
+                Some(WatchAction::Full)
+            ));
+        }
     }
 }

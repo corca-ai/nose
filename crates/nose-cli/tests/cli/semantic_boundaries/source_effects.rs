@@ -79,3 +79,29 @@ fn default_native_query_keeps_quoted_content_apart() {
     );
     assert!(query_families(&project.query_semantic_json()).is_empty());
 }
+
+/// The condition stands for the whole assignment. Listing the assigned value again made both
+/// guards so similar that the exact copies disappeared in one larger, merely similar family.
+#[test]
+fn guards_that_assign_stay_exact_next_to_a_similar_guard() {
+    let project = TempProject::new("ruby_assigning_guards");
+    let method = |name: &str, exit: &str| {
+        format!(
+            "def {name}(node)\n  {exit} unless (parent = node.parent)\n  {name}s(parent)\nend\n"
+        )
+    };
+    project.write("first.rb", &method("first", "return"));
+    project.write("second.rb", &method("second", "return"));
+    project.write("other.rb", &method("other", "return false"));
+
+    let json = project.query_json("near", &["top=0", "--min-size", "1", "--min-lines", "1"]);
+    assert!(
+        !family_contains_all(&json, &["first.rb", "other.rb"]),
+        "the guards return different values: {json}"
+    );
+    let json = project.query_semantic_min_json();
+    assert!(
+        family_contains_all(&json, &["first.rb", "second.rb"]),
+        "equal guards still match: {json}"
+    );
+}

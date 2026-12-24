@@ -17,7 +17,7 @@ at a different address. The six stable stage identities are:
 | raw lowered IL | actively read and written | source snapshot and frontend profile; current path/`FileId` rebound |
 | export/dependency summary | actively written and checksummed | deterministic export graph and SCC closure |
 | resolved IL | actively read and written | raw IL plus the region's dependency context |
-| units and syntax streams | actively read and written | resolved IL plus unit-affecting options |
+| units and syntax streams | actively read and written | resolved IL, unit-affecting options, and whether the path is a test or bulk-dependency path |
 | transactional state | actively read and written | stable detection indexes, manifests, line IDF, family-line analyses, and diagnostics |
 
 Raw and resolved IL use independently bounded Zstandard-framed MessagePack regions inside the
@@ -29,11 +29,12 @@ IL, compute consumer-visible literal surfaces, collapse cycles deterministically
 imports against current module/package facts. Only resolved misses run corpus mutation; hits are
 rebound afterward. Global detection state uses CAS-derived per-unit identities, updates changed
 bucket memberships, stores one pair plus its bucket contribution count, and rebuilds components
-whose accepted edges changed or disappeared. Detection-state schema 8 invalidates older
-pair indexes that included equal-span same-file pairs; raw IL and unit features remain
-reusable where their stage keys match. Unit/stream schema 9 stores whole-source admission and raw
+whose accepted edges changed or disappeared. Detection-state schema 8 invalidated older
+pair indexes that included equal-span same-file pairs. Unit/stream schema 9 stores whole-source admission and raw
 syntactic containers so syntax-only boundary metadata agrees across clean, cold, warm
-and moved-source queries; an older stream is rebuilt from cached IL. Incremental bucket updates stream pairs into contribution counts. Syntax runs use the same delete-capable rule over
+and moved-source queries; an older stream is rebuilt from cached IL. Schema 10 stores unproven operations without
+their file index or offset; restoring an entry binds them to the unit's current path, so
+two copies of one cached file never look proven equal. Incremental bucket updates stream pairs into contribution counts. Syntax runs use the same delete-capable rule over
 shared k-grams. A small source manifest lets an unchanged run reuse line-IDF and family
 diff/weight state without rereading the full line index. Query filtering, formatting, and final
 presentation remain per invocation.
@@ -45,11 +46,12 @@ This execution choice does not change analysis scope or the connected-seed polic
 
 Git index flags (`assume-unchanged`, `skip-worktree`), clean/smudge filters, and
 concurrent edits cannot substitute a Git blob for the bytes actually analyzed.
-Raw IL schema 8 and source-analysis identity v5 include the extension profile and
+Raw IL schema 9 and source-analysis identity v7 include the extension profile, the text
+of every same-directory header that C type-alias lowering reads (or its absence), and
 the retained primitive-key evidence used by the offline oracle,
 so TS/TSX dialect changes and C/header classification cannot reuse incompatible
 artifacts. Checkout-local directory names remain outside this identity.
-The v5 analysis identity invalidates older lowering and warm generations, including
+The analysis identity invalidates older lowering and warm generations, including
 string-content and Python statement-effect omissions and previously skipped Rust ANSI fixtures. Corrected source admission must rebuild
 those stages even when the working bytes are unchanged; original source-buffer
 digests and public review identities are separate from this cache identity.

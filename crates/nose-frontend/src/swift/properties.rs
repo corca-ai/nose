@@ -19,7 +19,7 @@ pub(super) fn lower_property(lo: &mut Lowering, node: TsNode) -> NodeId {
         } else {
             record_property_binding_domain_from_decl_text(lo, *name_node, node);
         }
-        let lhs = binding_var(lo, *name_node, span);
+        let (lhs, bindings) = binding_target(lo, *name_node, span);
         let rhs = values
             .get(idx)
             .or_else(|| values.first())
@@ -38,6 +38,7 @@ pub(super) fn lower_property(lo: &mut Lowering, node: TsNode) -> NodeId {
         } else {
             assign
         });
+        assigns.extend(bindings);
     }
     if assigns.is_empty() {
         lower_computed_property(lo, node).unwrap_or_else(|| lo.empty_block(span))

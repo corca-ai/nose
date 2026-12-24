@@ -146,6 +146,13 @@ impl<'a> Lowering<'a> {
                 .or_default()
                 .push((domain, id));
         }
+        self.evidence_by_subject.entry((anchor, kind)).or_insert(id);
+        if let EvidenceAnchor::Binding { local_hash, .. } = anchor {
+            self.evidence_by_binding
+                .entry(local_hash)
+                .or_default()
+                .push(id);
+        }
         self.evidence.push(EvidenceRecord {
             id,
             anchor,
@@ -155,6 +162,27 @@ impl<'a> Lowering<'a> {
             status: EvidenceStatus::Asserted,
         });
         id
+    }
+
+    /// The first record of `kind` at `anchor`. Records are asserted while lowering.
+    pub(crate) fn evidence_id_at(
+        &self,
+        anchor: EvidenceAnchor,
+        kind: EvidenceKind,
+    ) -> Option<EvidenceId> {
+        self.evidence_by_subject.get(&(anchor, kind)).copied()
+    }
+
+    /// Records anchored to a binding named by `local_hash`, in evidence order.
+    pub(crate) fn binding_evidence(
+        &self,
+        local_hash: u64,
+    ) -> impl Iterator<Item = &EvidenceRecord> {
+        self.evidence_by_binding
+            .get(&local_hash)
+            .into_iter()
+            .flatten()
+            .map(|id| &self.evidence[id.0 as usize])
     }
 
     pub(crate) fn record_type_domain_alias_with_pack_evidence(

@@ -71,6 +71,8 @@ mod collection_membership;
 mod collection_streams;
 #[path = "equivalence/convergence_probes.rs"]
 mod convergence_probes;
+#[path = "equivalence/css_boundaries.rs"]
+mod css_boundaries;
 #[path = "equivalence/css_surfaces.rs"]
 mod css_surfaces;
 #[path = "equivalence/domain_runtime_calibration.rs"]
@@ -99,8 +101,12 @@ mod literal_map_defaults;
 mod literal_value_boundaries;
 #[path = "equivalence/loops_and_reductions.rs"]
 mod loops_and_reductions;
+#[path = "equivalence/lowering_boundaries.rs"]
+mod lowering_boundaries;
 #[path = "equivalence/map_default_boundaries.rs"]
 mod map_default_boundaries;
+#[path = "equivalence/markup_controls.rs"]
+mod markup_controls;
 #[path = "equivalence/markup_surfaces.rs"]
 mod markup_surfaces;
 #[path = "equivalence/numeric_law_boundaries.rs"]
@@ -131,6 +137,8 @@ mod recursion_iteration;
 mod reinvented_helper_boundaries;
 #[path = "equivalence/ruby_enumerable_quantifier.rs"]
 mod ruby_enumerable_quantifier;
+#[path = "equivalence/runtime_divergence.rs"]
+mod runtime_divergence;
 #[path = "equivalence/semantic_law_boundaries.rs"]
 mod semantic_law_boundaries;
 #[path = "equivalence/source_identity_boundaries.rs"]
@@ -145,6 +153,8 @@ mod swift_flat_map;
 mod syntax_surfaces;
 #[path = "equivalence/typescript_every.rs"]
 mod typescript_every;
+#[path = "equivalence/unequal_outcomes.rs"]
+mod unequal_outcomes;
 #[path = "equivalence/value_graph_boundaries.rs"]
 mod value_graph_boundaries;
 #[path = "equivalence/value_graph_core.rs"]

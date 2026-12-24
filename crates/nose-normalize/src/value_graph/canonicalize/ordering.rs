@@ -8,12 +8,17 @@ impl<'a> Builder<'a> {
         // however it was written or negated (`0 < v`, `v > 0`, `!(v <= 0)` all become
         // one node). Language-agnostic and sound (total order). This is what lets a
         // `reduce(λa,v: a+v if v>0 else a, …)` fold converge with its loop, whose
-        // guard may lower to the mirror comparison.
-        if args.len() == 2 && self.comparison_law_enabled(ComparisonLaw::DirectionCanon) {
+        // guard may lower to the mirror comparison. `algebra` applies the same rule to calls
+        // whose order would change.
+        if args.len() == 2
+            && (opc == Op::Gt as u32 || opc == Op::Ge as u32)
+            && self.comparison_law_enabled(ComparisonLaw::DirectionCanon)
+            && self.sides_may_swap(args[0], args[1])
+        {
             if opc == Op::Gt as u32 {
                 *op = ValOp::Bin(Op::Lt as u32);
                 args.swap(0, 1);
-            } else if opc == Op::Ge as u32 {
+            } else {
                 *op = ValOp::Bin(Op::Le as u32);
                 args.swap(0, 1);
             }
@@ -37,6 +42,45 @@ impl<'a> Builder<'a> {
             }
         }
     }
+    /// Whether no unproven call on one side of a comparison runs before instead of after
+    /// something on the other side that can observe it.
+    fn sides_may_swap(&mut self, left: ValueId, right: ValueId) -> bool {
+        if self.reorder_safe(left) && self.reorder_safe(right) {
+            return true;
+        }
+        let calls = |op: &ValOp| {
+            matches!(op, ValOp::Call(tag) if *tag == 0
+                || *tag == builtin_tag(Builtin::Print)
+                || *tag == builtin_tag(Builtin::Append))
+        };
+        let observes = |op: &ValOp| {
+            matches!(
+                op,
+                ValOp::Call(_) | ValOp::Hof(_) | ValOp::Field(_) | ValOp::Index
+            ) || is_division(op)
+        };
+        !(self.any_in_value(left, calls) && self.any_in_value(right, observes)
+            || self.any_in_value(right, calls) && self.any_in_value(left, observes))
+    }
+    pub(in crate::value_graph) fn any_in_value(
+        &self,
+        value: ValueId,
+        holds: impl Fn(&ValOp) -> bool,
+    ) -> bool {
+        let mut seen = FxHashSet::default();
+        let mut stack = vec![value];
+        while let Some(n) = stack.pop() {
+            if !seen.insert(n) {
+                continue;
+            }
+            let node = &self.nodes[n as usize];
+            if holds(&node.op) {
+                return true;
+            }
+            stack.extend(node.args.iter().copied());
+        }
+        false
+    }
     /// Effect-free ⇒ safe to reorder past a sibling operand. A subtree with a
     /// call/HOF/lambda/opaque node can carry an observable effect whose order the
     /// interpreter tracks, so it is held in place (coevo §CE / §AS).
@@ -50,6 +94,15 @@ impl<'a> Builder<'a> {
         while let Some(n) = stack.pop() {
             if !seen.insert(n) {
                 continue;
+            }
+            // A long chain asks for each of its prefixes.
+            match self.reorder_safe_cache.get(&n) {
+                Some(true) => continue,
+                Some(false) => {
+                    safe = false;
+                    break;
+                }
+                None => {}
             }
             match self.nodes[n as usize].op {
                 ValOp::Call(_)

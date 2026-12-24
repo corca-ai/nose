@@ -10,7 +10,10 @@ impl<'a> Builder<'a> {
         if !matches!(*op, ValOp::Phi) || args.len() != 3 {
             return None;
         }
-        if self.bool_const(args[1]) == Some(true) && self.bool_const(args[2]) == Some(false) {
+        if self.bool_const(args[1]) == Some(true)
+            && self.bool_const(args[2]) == Some(false)
+            && self.is_boolean_condition(args[0])
+        {
             return Some(args[0]);
         }
         if self.bool_const(args[1]) == Some(false) && self.bool_const(args[2]) == Some(true) {
@@ -44,6 +47,15 @@ impl<'a> Builder<'a> {
             return Some(v);
         }
         None
+    }
+    /// Whether `cond` can only be `true` or `false`, so that `cond ? true : false` is `cond`
+    /// itself. Elsewhere the ternary converts: `n ? true : false` is `true` for `n = 5`.
+    fn is_boolean_condition(&self, cond: ValueId) -> bool {
+        // These languages accept no other type as a condition.
+        matches!(
+            self.il.meta.lang,
+            Lang::Java | Lang::Go | Lang::Rust | Lang::Swift
+        ) || self.is_boolean_value(cond)
     }
     fn phi_branch_orientation(
         &mut self,
@@ -155,6 +167,10 @@ impl<'a> Builder<'a> {
         }
         let (opc, x, y) = self.bin_op_args(cond)?;
         if !(opc == Op::Lt as u32 || opc == Op::Le as u32) {
+            return None;
+        }
+        // For `NaN` every comparison is false, so `x if x<y else y` and `y if y<x else x` differ.
+        if self.proven_float(x) || self.proven_float(y) {
             return None;
         }
         // cond is `x < y`: `x if x<y else y` → min(x,y); `y if x<y else x` → max(x,y).

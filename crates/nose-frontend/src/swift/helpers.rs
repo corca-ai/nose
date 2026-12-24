@@ -10,9 +10,49 @@ pub(super) fn binding_var(lo: &mut Lowering, node: TsNode, fallback_span: Span) 
         lo.empty_block(fallback_span)
     }
 }
+/// The target of a pattern, and the assignments that bind the names of a tuple or enum payload
+/// by position: `let (x, _) = p` is `matched = p; x = matched.0`, so it differs from `(_, x)`.
+pub(super) fn binding_target(
+    lo: &mut Lowering,
+    node: TsNode,
+    fallback_span: Span,
+) -> (NodeId, Vec<NodeId>) {
+    let mut bindings = Vec::new();
+    if pattern_elements(node).is_empty() {
+        return (binding_var(lo, node, fallback_span), bindings);
+    }
+    let span = lo.span(node);
+    let target = lo.matched_var(node, span);
+    let value = lo.matched_var(node, span);
+    bind_elements(lo, node, value, &mut bindings);
+    (target, bindings)
+}
+fn pattern_elements(node: TsNode) -> Vec<TsNode> {
+    Lowering::named_children(node)
+        .into_iter()
+        .filter(|child| node.kind() == "pattern" && child.kind() == "pattern")
+        .collect()
+}
+fn bind_elements(lo: &mut Lowering, pattern: TsNode, value: NodeId, bindings: &mut Vec<NodeId>) {
+    for (position, element) in pattern_elements(pattern).into_iter().enumerate() {
+        let span = lo.span(element);
+        let position = Payload::LitInt(position as i64);
+        let position = lo.add(NodeKind::Lit, position, span, &[]);
+        let part = lo.add(NodeKind::Index, Payload::None, span, &[value, position]);
+        if !pattern_elements(element).is_empty() {
+            bind_elements(lo, element, part, bindings);
+        } else if !crate::lower::has_direct_token(element, ".") {
+            // `.none` names an enum case; every other name is a new variable.
+            if let Some(name) = binding_name(lo, element) {
+                let name = lo.var(&name, span);
+                bindings.push(lo.add(NodeKind::Assign, Payload::None, span, &[name, part]));
+            }
+        }
+    }
+}
 pub(super) fn binding_name(lo: &Lowering, node: TsNode) -> Option<String> {
     match node.kind() {
-        "simple_identifier" | "identifier" => Some(lo.text(node).to_string()),
+        "simple_identifier" | "identifier" => Some(lo.scoped_name(node).into_owned()),
         "self_expression" => Some("self".to_string()),
         "pattern" => node
             .child_by_field_name("bound_identifier")
@@ -21,7 +61,7 @@ pub(super) fn binding_name(lo: &Lowering, node: TsNode) -> Option<String> {
                     .into_iter()
                     .find(|child| matches!(child.kind(), "simple_identifier" | "identifier"))
             })
-            .map(|child| lo.text(child).to_string()),
+            .map(|child| lo.scoped_name(child).into_owned()),
         "value_binding_pattern" => Lowering::named_children(node)
             .into_iter()
             .find_map(|child| binding_name(lo, child)),
@@ -35,8 +75,15 @@ pub(super) fn peel_value_child(lo: &mut Lowering, node: TsNode) -> NodeId {
         .map(|child| lower_expr(lo, child))
         .unwrap_or_else(|| lo.empty_block(lo.span(node)))
 }
+/// The named children and `nil`, the only value that is an unnamed token in the grammar.
+pub(super) fn value_children(node: TsNode) -> Vec<TsNode> {
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .filter(|child| (child.is_named() && !is_trivia(child.kind())) || child.kind() == "nil")
+        .collect()
+}
 pub(super) fn first_expr_child<'a>(node: TsNode<'a>) -> Option<TsNode<'a>> {
-    Lowering::named_children(node)
+    value_children(node)
         .into_iter()
         .find(|child| is_expr_kind(child.kind()) && child.kind() != "bang")
 }
@@ -269,4 +316,12 @@ pub(super) fn is_type_level(kind: &str) -> bool {
             | "user_type"
             | "where_clause"
     )
+}
+
+impl Lowering<'_> {
+    /// See `postfix_chain`.
+    pub(super) fn is_hoisted(&self, node: TsNode) -> bool {
+        self.postfix_chain
+            .is_some_and(|(_, hoisted)| hoisted == Some(node.id()))
+    }
 }

@@ -6,6 +6,7 @@
 //! duplication is, not just a score. Line granularity is the Markdown-natural unit and doubles as
 //! the Myers-diff-style render.
 
+use crate::code::{classify_lines, LineKind};
 use crate::fingerprint::fnv1a;
 use crate::norm;
 use crate::unit::Unit;
@@ -26,8 +27,12 @@ const MAX_LINES: usize = 400; // bound the O(n*m) alignment; runs on confirmed p
 /// Non-empty normalized lines of a unit with their original 1-based line numbers.
 fn line_seq(u: &Unit) -> Vec<(u32, u64)> {
     let mut out = Vec::new();
-    for (idx, line) in u.raw.lines().enumerate() {
-        let n = norm::normalize_text(line, true);
+    let lines = u.raw.lines().collect::<Vec<_>>();
+    for (idx, (line, kind)) in lines.iter().zip(classify_lines(&lines)).enumerate() {
+        let n = match kind {
+            LineKind::Prose => norm::normalize_text(line, true),
+            LineKind::Fence | LineKind::Code => line.trim().to_string(),
+        };
         if n.is_empty() {
             continue;
         }
@@ -37,6 +42,31 @@ fn line_seq(u: &Unit) -> Vec<(u32, u64)> {
         }
     }
     out
+}
+
+/// A paragraph has at least this many words.
+const PARAGRAPH_WORDS: usize = 8;
+
+/// Whether a single line that holds at least half of the text of `small` is also in `large`: a
+/// pasted paragraph that was never wrapped. List entries do not count: changelogs and option
+/// lists share single entries without being copies of each other.
+pub(crate) fn shares_main_line(small: &Unit, large: &Unit) -> bool {
+    let line = |line: &str| norm::normalize_text(line, true);
+    let paragraphs = small.raw.lines().filter(|raw| !is_list_entry(raw));
+    let mut main = paragraphs.map(line).filter(|text| {
+        text.len() * 2 >= small.norm.len()
+            && norm::word_token_slices(text).count() >= PARAGRAPH_WORDS
+    });
+    main.any(|text| large.raw.lines().any(|other| line(other) == text))
+}
+
+fn is_list_entry(line: &str) -> bool {
+    let line = line.trim_start();
+    let after = match line.trim_start_matches(|c: char| c.is_ascii_digit()) {
+        rest if rest.len() < line.len() => rest.strip_prefix(['.', ')']),
+        _ => line.strip_prefix(['-', '*', '+']),
+    };
+    after.is_some_and(|rest| rest.starts_with([' ', '\t']))
 }
 
 /// Local-alignment witness between two units. Returns the matched span in each unit, or `None`

@@ -67,11 +67,11 @@ impl<'a> Builder<'a> {
             keyword.sort_unstable_by_key(|&v| self.vhash[v as usize]);
         }
         positional.extend(keyword);
-        let tag = match payload {
-            Payload::Builtin(b) => builtin_tag(b),
-            _ => 0,
-        };
-        self.mk(ValOp::Call(tag), positional)
+        if let Payload::Builtin(b) = payload {
+            return self.mk(ValOp::Call(builtin_tag(b)), positional);
+        }
+        let call = self.mk(ValOp::Call(0), positional);
+        self.call_made(expr, call)
     }
     fn eval_builtin_predicate_call(
         &mut self,

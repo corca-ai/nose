@@ -63,6 +63,10 @@ pub fn module_binding_mutated_in_file(
     fn contains(il: &Il, node: NodeId, refers: &dyn Fn(NodeId) -> bool) -> bool {
         refers(node) || il.children(node).iter().any(|&c| contains(il, c, refers))
     }
+    // `global x; x = …` in some function.
+    if nose_semantics::module_rebound_symbols(il, interner).contains(&name) {
+        return true;
+    }
     il.nodes.iter().enumerate().any(|(idx, node)| {
         let node_id = NodeId(idx as u32);
         if shadowed.contains(&node_id) {
@@ -226,6 +230,9 @@ pub(crate) fn collect_module_mutations_in_scope_with_direct_definitions(
             _ => {}
         }
     }
+    // `global x; x = …` in some function.
+    let rebound = nose_semantics::module_rebound_symbols(il, interner);
+    mutated.extend(candidates.intersection(&rebound));
     mutated
 }
 

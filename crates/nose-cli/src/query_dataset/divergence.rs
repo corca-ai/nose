@@ -17,7 +17,9 @@ impl DivergenceQueryPlan {
 }
 
 pub(crate) fn prepare_divergence_query(args: &QueryArgs) -> Result<DivergenceQueryPlan> {
-    let (settings, semantic_packs) = resolve_query_settings(args, DIVERGENCE_DEFAULT_MODES)?;
+    let cfg = crate::config::load_query(args.config.as_deref())?;
+    let (settings, semantic_packs) =
+        settings::resolve_detection_settings(args, cfg, DIVERGENCE_DEFAULT_MODES)?;
     let opts = detection_options(settings.channels, settings.min_tokens, settings.min_lines)?;
     Ok(DivergenceQueryPlan {
         settings,
@@ -30,6 +32,7 @@ pub(crate) fn build_divergence_families(
     args: &QueryArgs,
     refs: &[&std::path::Path],
     plan: DivergenceQueryPlan,
+    ambient: &AmbientPaths,
 ) -> Result<(
     Vec<nose_detect::RefactorFamily>,
     nose_detect::DetectOptions,
@@ -42,7 +45,7 @@ pub(crate) fn build_divergence_families(
     } = plan;
     let detector = detection_engine(settings.channels, &opts);
     let (
-        report,
+        mut report,
         _,
         semantic_pack_near,
         semantic_pack_external_exact,
@@ -57,8 +60,12 @@ pub(crate) fn build_divergence_families(
         semantic_packs: &semantic_packs,
         cache_max_bytes: settings.cache_max_bytes,
         accepted_coverage: AcceptedCoverage::Direct,
+        corpus_paths: Some(ambient),
     })?;
-    let mut families = nose_detect::rank_families(&report);
+    // An edit to one of several vendored or generated copies is not an unpropagated fix.
+    let mut families = ambient.rank_families(&mut report, |family| {
+        family.recommended_surface() != "generated"
+    });
     annotate_semantic_pack_near(&mut families, &semantic_pack_near);
     annotate_semantic_pack_external_exact(&mut families, &semantic_pack_external_exact);
     if settings.channels.abstraction_only() {

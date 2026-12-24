@@ -36,8 +36,9 @@ pub(in crate::lower) fn post_lower_qualified_global_symbol_evidence_id(
     node: NodeId,
     path: &str,
 ) -> Option<EvidenceId> {
-    il.evidence.iter().find_map(|record| {
-        (record.anchor == EvidenceAnchor::node(il.node(node).span, il.kind(node))
+    let span = il.node(node).span;
+    il.evidence_anchored_at(span).find_map(|record| {
+        (record.anchor == EvidenceAnchor::node(span, il.kind(node))
             && record.kind
                 == EvidenceKind::Symbol(SymbolEvidenceKind::QualifiedGlobal {
                     path_hash: stable_symbol_hash(path),
@@ -131,15 +132,8 @@ pub(in crate::lower) fn post_lower_binding_symbol_evidence_id(
         return None;
     };
     let local_hash = stable_symbol_hash(interner.resolve(local));
-    il.evidence.iter().find_map(|record| {
-        (matches!(
-            record.anchor,
-            EvidenceAnchor::Binding {
-                local_hash: anchor_hash,
-                ..
-            } if anchor_hash == local_hash
-        ) && record.kind == EvidenceKind::Symbol(expected)
-            && record.status == EvidenceStatus::Asserted)
+    il.evidence_binding_anchored(local_hash).find_map(|record| {
+        (record.kind == EvidenceKind::Symbol(expected) && record.status == EvidenceStatus::Asserted)
             .then_some(record.id)
     })
 }
@@ -180,14 +174,8 @@ pub(in crate::lower) fn post_lower_explicit_import_conflicts(
         module_hash: stable_symbol_hash(module),
         exported_hash: stable_symbol_hash(simple_type),
     };
-    il.evidence.iter().any(|record| {
-        matches!(
-            record.anchor,
-            EvidenceAnchor::Binding {
-                local_hash: anchor_hash,
-                ..
-            } if anchor_hash == local_hash
-        ) && record.status == EvidenceStatus::Asserted
+    il.evidence_binding_anchored(local_hash).any(|record| {
+        record.status == EvidenceStatus::Asserted
             && matches!(record.kind, EvidenceKind::Symbol(actual) if actual != expected)
     })
 }
@@ -269,8 +257,9 @@ pub(in crate::lower) fn post_lower_source_call_evidence_id(
     node: NodeId,
     call: SourceCallKind,
 ) -> Option<EvidenceId> {
-    let anchor = EvidenceAnchor::source_span(il.node(node).span);
-    il.evidence.iter().find_map(|record| {
+    let span = il.node(node).span;
+    let anchor = EvidenceAnchor::source_span(span);
+    il.evidence_anchored_at(span).find_map(|record| {
         (record.anchor == anchor
             && record.kind == EvidenceKind::Source(SourceFactKind::Call(call))
             && record.status == EvidenceStatus::Asserted)

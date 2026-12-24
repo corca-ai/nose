@@ -15,9 +15,14 @@ pub(super) fn record_nil_literal_conformance(
 }
 
 pub(super) fn swift_source_mentions_identifier(source: &str, expected: &str) -> bool {
-    source
-        .split(|ch: char| !(ch == '_' || ch.is_ascii_alphanumeric()))
-        .any(|token| token == expected)
+    let is_word = |byte: &u8| *byte == b'_' || byte.is_ascii_alphanumeric();
+    source.match_indices(expected).any(|(start, _)| {
+        let (before, after) = (
+            &source.as_bytes()[..start],
+            &source.as_bytes()[start + expected.len()..],
+        );
+        !before.last().is_some_and(is_word) && !after.first().is_some_and(is_word)
+    })
 }
 
 pub(super) fn record_compact_map_dispatch_barrier(lo: &mut Lowering, node: TsNode) {

@@ -92,7 +92,8 @@ ignore file in another project can use paths relative to that file. Absolute and
 spellings of the same source location are matched consistently, with `.` and `..`
 components normalized before matching. Full absolute paths are also checked for
 compatibility, so broad patterns such as `**/*.py` are not limited to the ignore file's
-directory. Gitignore directory patterns such as `vendor/` cover all files below a
+directory. The `base=` view reports repository-relative paths, but matches selectors against
+the same two bases. Gitignore directory patterns such as `vendor/` cover all files below a
 matching directory; `/vendor/` anchors that directory to a relative base.
 
 ## Family IDs

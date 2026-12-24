@@ -72,7 +72,7 @@ impl<'a> Builder<'a> {
     ///   commutes (`3 * "ab"` == `"ab" * 3`), and JS/TS/Java/Go/C `*` is always numeric — so
     ///   only Ruby `*` needs gating, and only when an operand could be a string/sequence
     ///   (series 9). Reordering a numeric `*` is always sound.
-    /// - `& | ^` Err on a non-numeric operand in every order, so they always commute.
+    /// - `& | ^` commute unless they can combine collections in order.
     pub(super) fn ac_chain_commutes(
         &mut self,
         op: u32,
@@ -87,7 +87,7 @@ impl<'a> Builder<'a> {
                 .mul_is_sequence_repetition()
                 || operands.iter().all(|&v| self.proven_non_concat(v))
         } else {
-            true
+            self.bitwise_chain_commutes(op, operands)
         }
     }
 
@@ -249,10 +249,10 @@ impl<'a> Builder<'a> {
     /// COMMUTATIVITY actually needs (concat is the only non-commutative `+`, #283-C). This
     /// is WEAKER than `proven_numeric`: it admits values that are numeric-OR-error but never
     /// a string/list, so a sound reorder is not lost just because an operand's numeric-ness
-    /// is unprovable. The key fact: among the modeled ops only `Add` (string concat) and
-    /// `Mul` (string repetition, `"ab"*3`) can yield a string/list; every other op
-    /// (`Sub`/`Div`/`Mod`/`Pow`/bitwise/shift/comparison and all unary) ERRORS on a
-    /// string/list operand, so its result is never one. Fails closed: an untyped param,
+    /// is unprovable. The key fact: in most languages only `Add` (string concat) and `Mul`
+    /// (string repetition, `"ab"*3`) can yield a string/list; every other op ERRORS on a
+    /// string/list operand, so its result is never one. `never_yields_collection` knows the
+    /// exceptions (`fmt % x`). Fails closed: an untyped param,
     /// index, field, call, or `Phi` could be a string, so it is NOT proven non-concat.
     pub(super) fn proven_non_concat(&mut self, v: ValueId) -> bool {
         if let Some(&proven) = self.non_concat_cache.get(&v) {
@@ -272,7 +272,9 @@ impl<'a> Builder<'a> {
             ValOp::Clamp => true,
             // Every unary op (`Neg`/`~`/`!`/`abs`/int32-narrow) errors or returns a
             // bool/number on a string operand — never a string.
-            ValOp::Un(_) => true,
+            ValOp::Un(o) => {
+                op_from_code(o).is_none_or(|op| self.never_yields_collection(op, &args))
+            }
             ValOp::Bin(o) => {
                 if let Some(op) = op_from_code(o) {
                     match op {
@@ -288,9 +290,7 @@ impl<'a> Builder<'a> {
                         // Short-circuit `&&`/`||` yield an operand's VALUE, so non-concat iff
                         // both operands are.
                         Op::And | Op::Or => args.iter().all(|&a| self.proven_non_concat(a)),
-                        // Everything else (`Sub`/`Div`/`Mod`/`Pow`/`FloorDiv`/`FloorMod`/
-                        // bitwise/shift/comparisons) errors on a string/list → never one.
-                        _ => true,
+                        _ => self.never_yields_collection(op, &args),
                     }
                 } else {
                     // MIN/MAX of the modeled ternary are numeric; other synthesized codes
@@ -396,16 +396,18 @@ impl<'a> Builder<'a> {
     pub(super) fn source_salted_hash(&mut self, expr: NodeId, tag: u64) -> u64 {
         let span = self.il.node(expr).span;
         let mut h = combine(tag, self.valued_subtree_hash(expr));
-        self.source_salt_used = true;
-        if let Some(ids) = &mut self.review_source_ids {
+        if let Some(ids) = &mut self.occurrence_ids {
             let next = ids.len() as u64;
-            return combine(h, *ids.entry(span).or_insert(next));
+            h = combine(h, *ids.entry(span).or_insert(next));
+        } else {
+            h = combine(h, span.file.0 as u64);
+            h = combine(h, span.start_byte as u64);
+            h = combine(h, span.end_byte as u64);
+            h = combine(h, span.start_line as u64);
+            h = combine(h, span.end_line as u64);
         }
-        h = combine(h, span.file.0 as u64);
-        h = combine(h, span.start_byte as u64);
-        h = combine(h, span.end_byte as u64);
-        h = combine(h, span.start_line as u64);
-        combine(h, span.end_line as u64)
+        self.unproven_keys.insert(h);
+        h
     }
 
     pub(super) fn source_salted_opaque(&mut self, expr: NodeId, tag: u64) -> ValueId {

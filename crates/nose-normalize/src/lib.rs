@@ -33,9 +33,13 @@ mod library_api_evidence;
 mod literals;
 pub mod module_facts;
 mod recursion;
+mod state_reads;
 mod value_graph;
+mod variable_writes;
 
-pub use commutative::{node_tag, node_tag_valued, subtree_hashes, valued_tree_hash};
+pub use commutative::{
+    node_tag, node_tag_valued, shape_tag, shape_tag_valued, subtree_hashes, valued_tree_hash,
+};
 pub use interp::{
     behavior_equiv, behavior_has_sym, keyed_membership_value, run_unit, run_unit_observing_exit,
     run_unit_paths, run_unit_paths_diagnostic, run_unit_paths_diagnostic_with_module_strings,
@@ -44,14 +48,14 @@ pub use interp::{
     InterpreterBlockerFrame, PreparedInterpreter, UnitExit, Value, F64, MAX_SYM_BRANCH_SITES,
 };
 pub use value_graph::{
-    anchor_min_weight, containment_anchor_min_weight, value_anchors, value_fingerprint,
-    value_fingerprint_and_contracts, value_fingerprint_and_contracts_with_context,
-    value_fingerprint_contracts, value_fingerprint_lits, value_fingerprint_lits_anchors,
-    value_fingerprint_lits_anchors_laws, value_fingerprint_lits_anchors_laws_with_context,
-    value_fingerprint_lits_anchors_with_context, value_fingerprint_lits_with_context,
-    value_fingerprint_with_review, value_graph_opaque_census, Anchor, Anchors, FingerprintBundle,
-    FingerprintLawBundle, ReviewValueFingerprint, ValueFingerprintContext, ANCHOR_MIN_WEIGHT,
-    CONTAINMENT_ANCHOR_MIN_WEIGHT,
+    anchor_min_weight, containment_anchor_min_weight, region_fingerprint_and_contracts,
+    value_anchors, value_fingerprint, value_fingerprint_and_contracts,
+    value_fingerprint_and_contracts_with_context, value_fingerprint_contracts,
+    value_fingerprint_lits, value_fingerprint_lits_anchors, value_fingerprint_lits_anchors_laws,
+    value_fingerprint_lits_anchors_laws_with_context, value_fingerprint_lits_anchors_with_context,
+    value_fingerprint_lits_with_context, value_fingerprint_with_review, value_graph_opaque_census,
+    Anchor, Anchors, FingerprintBundle, FingerprintLawBundle, ReviewValueFingerprint,
+    ValueFingerprintContext, ANCHOR_MIN_WEIGHT, CONTAINMENT_ANCHOR_MIN_WEIGHT,
 };
 pub use value_graph::{
     bin_is_commutative, value_dag, FileReferents, ValueDag, VgNode, VgOp, VgReferent, VgSink,
@@ -294,7 +298,7 @@ fn normalize_inner(il: &Il, interner: &Interner, opts: &NormalizeOptions) -> Il 
     timer.lap("api-evidence");
     call_target_evidence::run(&mut out, interner);
     timer.lap("call-target");
-    alpha::run(&mut out);
+    alpha::run(&mut out, interner);
     timer.lap("alpha");
     if opts.oracle {
         // Behavior-preserving structural core only — the soundness oracle reads this so it
@@ -309,7 +313,7 @@ fn normalize_inner(il: &Il, interner: &Interner, opts: &NormalizeOptions) -> Il 
     out = recursion::run(&out, interner);
     timer.lap("recursion");
     if opts.dataflow {
-        out = dataflow::run(&out);
+        out = dataflow::run(&out, interner);
         timer.lap("dataflow");
     }
     if opts.dce {

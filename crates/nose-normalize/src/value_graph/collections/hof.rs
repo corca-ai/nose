@@ -46,8 +46,8 @@ impl<'a> Builder<'a> {
         });
         if let ValOp::Hof(k) = self.nodes[cv as usize].op {
             if k == HoFKind::Map as u32 && self.nodes[cv as usize].args.len() == 2 {
-                let args = self.nodes[cv as usize].args.clone();
-                return (vec![args[0]], Some(args[1]), flat_map_depth_source);
+                let (elem, predicate) = self.collection_elem_with_pred(cv);
+                return (vec![elem], predicate, flat_map_depth_source);
             }
         }
         (vec![self.elem(cv)], None, flat_map_depth_source)
@@ -80,8 +80,10 @@ impl<'a> Builder<'a> {
             return self.mk(ValOp::Opaque(UNPROVEN_FLAT_MAP_COORDINATE_TAG), args);
         }
         let aliases_captured_coordinate = elems.iter().any(|&elem| {
-            env.values()
-                .any(|&captured| self.references(captured, elem))
+            self.reads_active_source(elem)
+                || env
+                    .values()
+                    .any(|&captured| self.references(captured, elem))
         });
         let preserves_element_coordinates = elems.iter().all(|&elem| {
             self.references(contrib, elem)
@@ -99,14 +101,7 @@ impl<'a> Builder<'a> {
             // repeated iteration over the same source needs distinct
             // outer/inner witnesses. Keep every unproven coordinate behind an
             // opaque boundary until multiplicity is modeled.
-            let mut args =
-                Vec::with_capacity(1 + elems.len() + usize::from(carried_pred.is_some()));
-            args.push(contrib);
-            args.extend(elems);
-            if let Some(predicate) = carried_pred {
-                args.push(predicate);
-            }
-            return self.mk(ValOp::Opaque(SOURCE_INDEPENDENT_MAP_TAG), args);
+            return self.source_bound_map(contrib, elems, carried_pred);
         }
         match carried_pred {
             Some(predicate) => self.mk(ValOp::Hof(HoFKind::Map as u32), vec![contrib, predicate]),
@@ -335,7 +330,10 @@ impl<'a> Builder<'a> {
             }
         }
         let body = *kids.last()?;
-        self.eval_block_return(body, &mut env)
+        let outer_sources = self.enter_sources(params);
+        let value = self.eval_block_return(body, &mut env);
+        self.leave_sources(outer_sources);
+        value
     }
 
     /// Whether one lexical callback parameter is mentioned by the callback
@@ -400,7 +398,11 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        self.eval_filter_map_output(*kids.last()?, &mut env)
+        let body = *kids.last()?;
+        let outer_sources = self.enter_sources(params);
+        let output = self.eval_filter_map_output(body, &mut env);
+        self.leave_sources(outer_sources);
+        output
     }
 
     fn eval_filter_map_output(

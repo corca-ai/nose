@@ -105,23 +105,40 @@ impl<'a> Lowering<'a> {
     pub(crate) fn int_lit(&mut self, text: &str, span: Span) -> NodeId {
         // Strip digit-group underscores (`1_000_000`, common in Rust/Python/etc.).
         let t = text.trim().replace('_', "");
-        match t.parse::<i64>() {
+        // `089` is decimal in JS and an error elsewhere, so a failed octal reads as decimal.
+        let octal = self
+            .is_legacy_octal(&t)
+            .then(|| i64::from_str_radix(&t, 8).ok())
+            .flatten();
+        match octal.map_or_else(|| t.parse::<i64>(), Ok) {
             Ok(v) => self.b.add(NodeKind::Lit, Payload::LitInt(v), span, &[]),
             // A float-shaped numeric (`.`/`e` exponent) keeps a value hash so `3.14` ≠
             // `2.71` (JS has one `number` kind, so its floats arrive here). Hex/binary/
             // suffixed integers that don't parse stay the abstract `Int` class (unchanged).
             _ if t.contains(['.', 'e', 'E']) && !t.starts_with("0x") => self.float_lit(text, span),
-            _ => self
-                .b
-                .add(NodeKind::Lit, Payload::Lit(LitClass::Int), span, &[]),
+            _ => self.abstract_int(span),
         }
+    }
+
+    fn abstract_int(&mut self, span: Span) -> NodeId {
+        self.b
+            .add(NodeKind::Lit, Payload::Lit(LitClass::Int), span, &[])
+    }
+
+    /// Whether a digit string such as `010` is written in the C-family leading-zero octal form.
+    fn is_legacy_octal(&self, digits: &str) -> bool {
+        let octal_language = !matches!(self.lang, Lang::Python | Lang::Rust | Lang::Swift);
+        octal_language
+            && digits.len() > 1
+            && digits.starts_with('0')
+            && digits.bytes().all(|b| b.is_ascii_digit())
     }
 
     /// Lower a float literal, retaining a hash of its source text so float constants are
     /// behavior-DISTINCT in the value graph (`3.14` ≠ `2.71`). The structural tag stays the
     /// abstract `Float` class (see `node_tag`), so shape similarity is unaffected.
     pub(crate) fn float_lit(&mut self, text: &str, span: Span) -> NodeId {
-        let h = stable_symbol_hash(text.trim().trim_end_matches(['f', 'F', 'd', 'D']));
+        let h = stable_symbol_hash(text.trim());
         self.b.add(NodeKind::Lit, Payload::LitFloat(h), span, &[])
     }
 
@@ -156,6 +173,62 @@ impl<'a> Lowering<'a> {
         let sym = self.sym(surface_kind);
         self.b
             .add(NodeKind::Raw, Payload::Name(sym), span, children)
+    }
+
+    /// Keep a unary operator that the IL has no node for (a cast, `?.`, `instanceof T`, a spread
+    /// argument) as a named projection of its operand. The leading `\` cannot occur in a source
+    /// field name, so the projection never equals a real field read. Unlike [`Self::raw`], equal
+    /// code still matches exactly.
+    pub(crate) fn tagged_operand(&mut self, tag: &str, span: Span, operand: NodeId) -> NodeId {
+        let name = self.sym(&format!("\\{tag}"));
+        // Straight to the builder: this is no field read, so it carries no place evidence.
+        self.b
+            .add(NodeKind::Field, Payload::Name(name), span, &[operand])
+    }
+
+    /// `place`, the operand of the reference `node`. As an argument, `&x` lets the callee change
+    /// `x`. Everywhere else, and for a part of a variable, a reference lowers to the place itself.
+    pub(crate) fn reference(&mut self, node: TsNode, place: NodeId) -> NodeId {
+        let mut outer = node.parent();
+        while let Some(wrapper) =
+            outer.filter(|it| matches!(it.kind(), "parenthesized_expression" | "cast_expression"))
+        {
+            outer = wrapper.parent();
+        }
+        let is_argument =
+            outer.is_some_and(|it| matches!(it.kind(), "argument_list" | "arguments"));
+        if !is_argument || self.b.kind(place) != NodeKind::Var {
+            return place;
+        }
+        let span = self.span(node);
+        self.tagged_operand(nose_semantics::REFERENCE_ARGUMENT_MARKER, span, place)
+    }
+
+    /// A variable for the value that `pattern` takes apart. No source name starts with `\`. The
+    /// name comes from the pattern, so equal code has equal names wherever it stands, and a nested
+    /// pattern does not overwrite the value of the outer one.
+    pub(crate) fn matched_var(&mut self, pattern: TsNode, span: Span) -> NodeId {
+        let name = format!("\\matched {}", self.type_spelling(pattern));
+        self.var(&name, span)
+    }
+
+    /// A type spelled in a cast or type test, without comments and layout.
+    pub(crate) fn type_spelling(&self, node: TsNode) -> String {
+        let mut leaves = Vec::new();
+        let mut stack = vec![node];
+        while let Some(node) = stack.pop() {
+            if is_trivia(node.kind()) {
+                continue;
+            }
+            if node.child_count() == 0 {
+                leaves.push(self.text(node));
+                continue;
+            }
+            let mut cursor = node.walk();
+            let children: Vec<TsNode> = node.children(&mut cursor).collect();
+            stack.extend(children.into_iter().rev());
+        }
+        leaves.join(" ")
     }
 
     /// Preserve an async `await` boundary until a protocol/demand contract proves

@@ -1,4 +1,5 @@
-use rustc_hash::FxHashSet;
+use crate::ambient_paths::AmbientPaths;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 mod declarations;
 mod generated;
@@ -26,17 +27,22 @@ pub(crate) use generated_paths::GeneratedPathAssertions;
 pub(crate) fn classify_surface_overrides(
     families: &mut [nose_detect::RefactorFamily],
 ) -> SurfaceOverrides {
-    classify_surface_overrides_with_generated_paths(families, &GeneratedPathAssertions::default())
+    classify_surface_overrides_with_generated_paths(
+        families,
+        &GeneratedPathAssertions::default(),
+        &AmbientPaths::default(),
+    )
 }
 
 pub(crate) fn classify_surface_overrides_with_generated_paths(
     families: &mut [nose_detect::RefactorFamily],
     caller_generated_paths: &GeneratedPathAssertions,
+    ambient: &AmbientPaths,
 ) -> SurfaceOverrides {
     let generated = if families.is_empty() {
         GeneratedSourceIndexes::default()
     } else {
-        generated_source_indexes(families, caller_generated_paths)
+        generated_source_indexes(families, caller_generated_paths, ambient)
     };
     for f in families.iter_mut() {
         for l in &mut f.locations {
@@ -53,6 +59,12 @@ pub(crate) fn classify_surface_overrides_with_generated_paths(
         caller_generated_surface_sources: generated.caller_surface_sources,
         declaration_run_families: declaration_run_families(families),
         declaration_only_type_contract_families: declaration_only_type_contract_families(families),
+        ranked_surfaces: families
+            .iter()
+            .filter_map(|family| {
+                Some((family_handle(family), ambient.recommended_surface(family)?))
+            })
+            .collect(),
     }
 }
 
@@ -90,6 +102,20 @@ pub(crate) struct SurfaceOverrides {
     /// declaration-only type-contract proof frozen by #841. This consumes only
     /// language-neutral `UnitOrigin` facets; missing or mixed evidence fails open.
     pub(crate) declaration_only_type_contract_families: FxHashSet<FamilyHandle>,
+    /// Ranked surface of families whose displayed paths carry directories above the
+    /// analyzed root, which must not take part in the classification.
+    pub(crate) ranked_surfaces: FxHashMap<FamilyHandle, &'static str>,
+}
+
+fn ranked_surface(
+    family: &nose_detect::RefactorFamily,
+    overrides: &SurfaceOverrides,
+) -> &'static str {
+    overrides
+        .ranked_surfaces
+        .get(&family_handle(family))
+        .copied()
+        .unwrap_or_else(|| family.recommended_surface())
 }
 
 /// The surface an integration should treat this family as: the ranked
@@ -108,7 +134,7 @@ pub(crate) fn effective_surface(
     {
         "declaration"
     } else {
-        family.recommended_surface()
+        ranked_surface(family, overrides)
     }
 }
 
@@ -132,7 +158,7 @@ pub(crate) fn is_default_opportunity_family(
     {
         false
     } else {
-        family.recommended_surface() == "default"
+        ranked_surface(family, overrides) == "default"
     }
 }
 

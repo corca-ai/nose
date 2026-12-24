@@ -11,21 +11,6 @@ use rustc_hash::FxHashSet;
 pub(super) const PROMISE_RESOLVED_CODE: u32 = 0x5052_4F4D;
 pub(super) const PROMISE_REJECTED_CODE: u32 = 0x5052_454A;
 
-pub(super) fn collect_assigned(il: &Il, node: NodeId, out: &mut FxHashSet<u32>) {
-    if il.kind(node) == NodeKind::Assign {
-        if let Some(&lhs) = il.children(node).first() {
-            if il.kind(lhs) == NodeKind::Var {
-                if let Payload::Cid(c) = il.node(lhs).payload {
-                    out.insert(c);
-                }
-            }
-        }
-    }
-    for &c in il.children(node) {
-        collect_assigned(il, c, out);
-    }
-}
-
 pub(super) fn op_code(p: Payload) -> u32 {
     match p {
         Payload::Op(op) => op as u32,
@@ -77,14 +62,33 @@ fn induction_scan(il: &Il, node: NodeId, out: &mut FxHashSet<u32>) {
 /// The constant step of induction variable `cid` if the body updates it *exactly once*
 /// as `i = i + k` / `i = k + i` / `i = i - k` (k an int literal); else `None`. `k - i`
 /// is a reflection (not a step) and is rejected, as is a variable updated 0 or >=2 times.
+/// The update must run on every iteration: `if p: i += 1` revisits an index.
 pub(super) fn induction_step(il: &Il, body: NodeId, cid: u32) -> Option<i64> {
     let mut step = None;
     let mut count = 0u32;
     induction_step_scan(il, body, cid, &mut step, &mut count);
-    if count == 1 {
+    let is_update = |statement: NodeId| {
+        let kids = il.children(statement);
+        il.kind(statement) == NodeKind::Assign
+            && matches!(kids, [lhs, _]
+                if il.kind(*lhs) == NodeKind::Var && il.node(*lhs).payload == Payload::Cid(cid))
+    };
+    let statements = il.children(body);
+    let at = statements.iter().position(|&s| is_update(s))?;
+    let skipped = statements[..at].iter().any(|&s| continues_loop(il, s));
+    if count == 1 && !skipped {
         step
     } else {
         None
+    }
+}
+
+/// Whether `node` holds a `continue` of the loop it stands in.
+fn continues_loop(il: &Il, node: NodeId) -> bool {
+    match il.kind(node) {
+        NodeKind::Continue => true,
+        NodeKind::Loop | NodeKind::Lambda | NodeKind::Func => false,
+        _ => il.children(node).iter().any(|&c| continues_loop(il, c)),
     }
 }
 
@@ -214,6 +218,14 @@ pub(super) fn op_from_code(opc: u32) -> Option<Op> {
     OPS.iter().copied().find(|op| *op as u32 == opc)
 }
 
+/// Operators that can raise for a zero right operand.
+pub(super) fn is_division(op: &ValOp) -> bool {
+    matches!(op, ValOp::Bin(o) if matches!(
+        op_from_code(*o),
+        Some(Op::Div | Op::TrueDiv | Op::FloorDiv | Op::Mod | Op::FloorMod)
+    ))
+}
+
 pub(super) fn is_commutative(opc: u32) -> bool {
     is_assoc_comm_code(opc) || opc == Op::Eq as u32 || opc == Op::Ne as u32
 }
@@ -242,9 +254,12 @@ pub(super) fn is_assoc_comm_code(opc: u32) -> bool {
         || opc == Op::BitOr as u32
         || opc == Op::BitXor as u32
         // MIN/MAX (synthesized from ternaries by `minmax_pattern`) are
-        // associative AND commutative on the ternary semantics — for ALL inputs,
-        // including floats/NaN, because `x if x<y else y` is total (coevo §CE /
-        // #284). Flattening nested min/max converges `max(max(a,b),c)` with
+        // associative AND commutative on integers, which is what the proof covers.
+        // With a NaN operand the ternaries are neither: a comparison with NaN is
+        // false, so `max` of (1, NaN, 0) is 0 grouped left and 1 grouped right.
+        // Operands that are proven floats are kept apart (`minmax_pattern`); untyped
+        // ones still merge, by the decision recorded in coevo §CE / #284.
+        // Flattening nested min/max converges `max(max(a,b),c)` with
         // `max(a,max(b,c))`. They were already in `is_commutative` (per-level
         // operand sorting); this lets the chain flatten across levels too.
         || opc == MIN_CODE
@@ -277,6 +292,15 @@ pub(super) const REDUCE_MIN: u32 = 0xFF01;
 pub(super) const REDUCE_ANY: u32 = 0xFF02;
 pub(super) const REDUCE_ALL: u32 = 0xFF03;
 pub(super) const ORDERED_STRING_JOIN: u32 = 0xFF04;
+
+/// Marks a spread argument (`*xs`, `**xs`), so it never equals the value it spreads.
+pub(super) const SPREAD_TAG: u64 = 0x5350_5245_4144;
+/// One counted element whose value has an effect; see `eval_len_value`.
+pub(super) const COUNTED_ELEMENT_TAG: u64 = 0x434F_554E_5445;
+/// The default of a map lookup that only runs when the key is absent; see `mk_lazy_map_default`.
+pub(super) const LAZY_DEFAULT_TAG: u64 = 0x4C5A_4445_4641;
+/// A callback or branch body that has no plain value; see `eval_block_return`.
+pub(super) const OPAQUE_BODY_TAG: u64 = 0x4F50_424F_4459;
 
 /// `Un` op code for absolute value — `abs(x)` and the `x if x>=0 else -x` idiom both
 /// canonicalize to `Un(ABS_CODE, [x])`. Clear of the small `Op` discriminants.

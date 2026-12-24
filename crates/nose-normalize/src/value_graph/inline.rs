@@ -282,6 +282,9 @@ impl<'a> Builder<'a> {
         let building_saved = std::mem::take(&mut self.building);
         let building_kind_saved = std::mem::take(&mut self.building_kind);
         let loop_recurrence_saved = self.loop_recurrence.take();
+        let captured_writes_saved = std::mem::take(&mut self.captured_writes);
+        let call_scope = self.enter_call_scope(body);
+        let reads = std::mem::take(&mut self.reads);
         self.inline_capture.push(InlineCaptureFrame {
             path_base,
             loop_depth_base: self.loop_depth,
@@ -290,6 +293,7 @@ impl<'a> Builder<'a> {
         });
 
         self.inline_process_body(body, fenv);
+        self.settle_calls(None);
 
         let frame = self
             .inline_capture
@@ -298,6 +302,7 @@ impl<'a> Builder<'a> {
         self.building = building_saved;
         self.building_kind = building_kind_saved;
         self.loop_recurrence = loop_recurrence_saved;
+        self.captured_writes = captured_writes_saved;
         self.path.truncate(path_base);
         self.bound_order_facts.truncate(facts_base);
 
@@ -314,6 +319,8 @@ impl<'a> Builder<'a> {
         } else {
             None
         };
+        self.leave_call_scope(call_scope, value.is_some());
+        self.reads = reads;
         if value.is_none() {
             // Roll back what the fence owns; interned nodes stay but are unreachable.
             self.sinks.truncate(sink_base);

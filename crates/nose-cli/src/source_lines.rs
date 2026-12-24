@@ -527,14 +527,22 @@ impl FileLineCache {
 }
 
 /// Read lines `start..=end` (1-based) of `file` as raw strings.
-pub(crate) fn read_lines(file: &str, start: u32, end: u32) -> Option<Vec<String>> {
-    let text = std::fs::read_to_string(file).ok()?;
-    let lines: Vec<&str> = text.lines().collect();
+/// The lines as bytes, split like [`str::lines`]: a source need not be valid UTF-8.
+pub(crate) fn read_line_bytes(file: &str, start: u32, end: u32) -> Option<Vec<Vec<u8>>> {
+    let text = std::fs::read(file).ok()?;
+    let lines: Vec<&[u8]> = text
+        .split_inclusive(|&byte| byte == b'\n')
+        .map(|line| {
+            line.strip_suffix(b"\r\n")
+                .or_else(|| line.strip_suffix(b"\n"))
+                .unwrap_or(line)
+        })
+        .collect();
     let (s, e) = (
         start.saturating_sub(1) as usize,
         (end as usize).min(lines.len()),
     );
-    (s < e).then(|| lines[s..e].iter().map(|l| l.to_string()).collect())
+    (s < e).then(|| lines[s..e].iter().map(|l| l.to_vec()).collect())
 }
 
 pub(crate) const LINE_DIFF_LIMIT: usize = 120;

@@ -49,6 +49,8 @@ impl<'a> Builder<'a> {
     //   • both operands PROVEN Bool → boolean-and/or, which IS commutative
     //     (`X && Y` = `Y && X` for booleans) — sort operands so `p∧q` converges with
     //     `q∧p` (e.g. `(a>b)∧(b>0)` vs `(0<b)∧(b<a)` after comparison-direction canon).
+    //     An operand that guards the next one (`i < len(a) and a[i] == k`) keeps its place;
+    //     see `sort_short_circuit_leaves`.
     //   • otherwise → short-circuit VALUE-and/or, which is NOT commutative and yields
     //     the deciding operand's VALUE: `a or b ≡ a if a else b`, `a and b ≡ b if a
     //     else a`. Canonicalize to the positional `Phi` the ternary builds, so a guard
@@ -90,9 +92,7 @@ impl<'a> Builder<'a> {
                 } else if let Some(v) = self.lattice_lt_eq_to_le(args[0], args[1]) {
                     return Some(v);
                 }
-                if self.vhash[args[0] as usize] > self.vhash[args[1] as usize] {
-                    args.swap(0, 1);
-                }
+                self.sort_short_circuit_leaves(args);
             } else if is_or {
                 return Some(self.mk(ValOp::Phi, vec![args[0], args[0], args[1]]));
             } else {
@@ -112,7 +112,7 @@ impl<'a> Builder<'a> {
             self.flatten_into(args[1], o, &mut leaves);
             if leaves.len() > 2 && self.value_law_satisfied(ValueLaw::BooleanAssociativity, &leaves)
             {
-                leaves.sort_unstable_by_key(|&v| self.vhash[v as usize]);
+                self.sort_short_circuit_leaves(&mut leaves);
                 return Some(self.intern_ac_chain(o, &leaves));
             }
         }
@@ -241,6 +241,7 @@ impl<'a> Builder<'a> {
         for &operand in operands {
             h = combine(h, self.vhash[operand as usize]);
         }
+        self.inherit_unproven(h, operands);
         self.mk(ValOp::Formula(h), vec![])
     }
     pub(in crate::value_graph) fn compact_add_sub_formula(

@@ -1,6 +1,7 @@
 use crate::Loc;
 use std::path::Path;
 
+pub use crate::generated_paths::is_generated_path;
 pub use crate::test_paths::is_test_path;
 
 /// The directory ("module") a file lives in — the design-level grouping key.
@@ -11,8 +12,14 @@ pub(super) fn module_of(file: &str) -> &str {
         .unwrap_or("")
 }
 
+/// Lines of duplicated source at this site: its size.
 pub(super) fn span_lines(l: &Loc) -> u32 {
     l.span_lines
+}
+
+/// Lines of the displayed range, for comparing the positions of two sites.
+pub(super) fn range_lines(l: &Loc) -> u32 {
+    l.end_line.saturating_sub(l.start_line) + 1
 }
 
 /// Fraction of `b`'s lines that lie inside `a` (both in the same file). Used to
@@ -23,7 +30,7 @@ pub(super) fn overlap_frac(a: &Loc, b: &Loc) -> f64 {
     if end < start {
         return 0.0;
     }
-    (end - start + 1) as f64 / span_lines(b).max(1) as f64
+    (end - start + 1) as f64 / range_lines(b) as f64
 }
 
 /// Is this site test code, by the usual path / unit-name conventions? The markers
@@ -39,7 +46,7 @@ pub fn is_test_loc(l: &Loc) -> bool {
         .name
         .as_deref()
         .is_some_and(crate::test_paths::is_test_name);
-    is_test_path(&l.file)
+    is_test_path(l.convention_path())
         || name_test
         || l.in_test_module
         || l.origin
@@ -47,29 +54,9 @@ pub fn is_test_loc(l: &Loc) -> bool {
 }
 
 /// Is this site vendored / generated / third-party code — not the maintainer's to
-/// dedupe? Conservative, well-known markers only. On the labelset, families all of
-/// whose sites match this were 0/12 worthy.
-pub(super) fn is_generated_loc(l: &Loc) -> bool {
-    let p = l.file.to_ascii_lowercase();
-    [
-        "vendor/",
-        "third_party/",
-        "third-party/",
-        "/deps/",
-        "node_modules/",
-        "/dist/",
-        "/build/",
-        ".min.",
-        ".pb.",
-        "_pb2",
-        ".g.dart",
-        ".d.ts", // TS ambient declarations: not extractable refactor targets (often generated)
-        "generated/",
-        "/gen/",
-        ".generated.",
-    ]
-    .iter()
-    .any(|m| p.contains(m))
+/// dedupe? On the labelset, families all of whose sites match this were 0/12 worthy.
+pub fn is_generated_loc(l: &Loc) -> bool {
+    is_generated_path(l.convention_path())
 }
 
 /// Below this mean value-graph size, an all-`Class` family is a field-only type

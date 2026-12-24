@@ -119,13 +119,21 @@ impl<'a> Builder<'a> {
             return None;
         }
 
-        let one = self.int_const(1);
-        let contrib = if args.len() >= 2 {
-            let zero = self.int_const(0);
-            self.mk(ValOp::Phi, vec![args[1], one, zero])
+        // The mapped value does not matter to the count, but effects of computing it do, and so
+        // does the source.
+        let mapped = args[0];
+        let mut contrib = if self.reorder_safe(mapped) {
+            self.int_const(1)
         } else {
-            one
+            self.mk(ValOp::Opaque(COUNTED_ELEMENT_TAG), vec![mapped])
         };
+        if let Some(&predicate) = args.get(1) {
+            let zero = self.int_const(0);
+            contrib = self.mk(ValOp::Phi, vec![predicate, contrib, zero]);
+        }
+        let mut sources = self.source_elements(&[mapped]);
+        sources.retain(|&source| !self.references(contrib, source));
+        let contrib = self.per_iteration(contrib, sources);
         let init = self.int_const(0);
         Some(self.mk(ValOp::Reduce(Op::Add as u32), vec![init, contrib]))
     }

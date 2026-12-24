@@ -20,7 +20,8 @@ fragment selectors preserve frontend byte spans. Syntax copy-paste and connected
 include entire selected lines, preserving CRLF and final newlines. For copy-paste
 runs, the module container is excluded from the source selector: its whole-file
 span is not evidence that every byte in the file was matched. Existing navigation
-spans remain unchanged and can be wider than the selected source region.
+spans remain unchanged and can be wider than the selected source region. Family size fields
+and size filters count the lines of the run, not of the navigation span.
 The source digest always covers the original containing buffer, including for
 embedded Vue/Svelte/HTML regions; masked frontend buffers are not original sources.
 Invalid or absent spans produce unavailable identity, never a clamped selection.

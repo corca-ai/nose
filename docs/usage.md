@@ -127,14 +127,14 @@ nose query --root <path> --root <path> [FILTER … | group=FIELD | id=FAM | at=F
 | part | meaning |
 |---|---|
 | `field=value` | keep families where the field equals the value (terms AND-ed); `field>N`/`field<N` for finite numbers (`>=`, `<=`, NaN, infinity and malformed numeric values are errors); `path~substr` for a path substring; **set OR** with a comma — `witness=exact,shared-core` matches either; **negate** with `field!=value` / `path!~substr` (e.g. `path!~frontend` drops a directory; `witness!=exact,shared-core` drops both) |
-| `group=FIELD` | aggregate **all matching families**, with `top=N` limiting displayed groups rather than input families; facet by a discrete field (`dir`, `file`, `scope`, `witness`, `lang`, `shape`, `same_symbol`, `spotclass`, `status`); each bucket carries its family count **and summed removable lines**, ranked by removable — so `group=dir`/`group=file` is the duplication **hotspot** map |
+| `group=FIELD` | aggregate **all matching families**, with `top=N` limiting displayed groups rather than input families; facet by a discrete field (`dir`, `file`, `scope`, `witness`, `lang`, `shape`, `same_symbol`, `spotclass`, `status`; anything else is an error); each bucket carries its family count **and summed removable lines**, ranked by removable — so `group=dir`/`group=file` is the duplication **hotspot** map |
 | `id=FAM` | open one family (any unambiguous id prefix): its copies, a bounded source comparison, overlapping-family links (`subsumes`/`subsumed_by`), and navigation |
 | `member-id=ID` | select one exact member ID within an opened family; generated copy links provide the ID |
 | `member-group=dir` / `lang` / `scope` | with `id=` or `at=`, group copies inside the family; follow emitted commands to narrow members, then **Open** a listed copy. Full family identity and metrics are retained. |
 | `member-dir=DIR`, `member-path~TEXT`, `member-lang=LANG`, `member-scope=prod` / `test` | with `id=` or `at=`, select member locations; `member-dir` is exact, `member-path` is a substring; `top=N` limits member rows/groups and `full` or `top=0` expands them. With a member filter, `full` also shows bounded selected source bodies with line numbers; grouping shows counts. Human/JSON inspection only. |
 | `member-context=N full` | with a selected family/member, inspect nearby live-source lines; follow **Inspect surrounding code** on a member for up to 20 lines each side, including code and comments outside its enclosing unit. File and display limits apply; the member receives the line budget first, then surrounding lines share the remainder. Reported member coordinates and evidence stay unchanged; output marks truncation. |
-| `at=FILE:LINE` | open the family whose copy covers that source location — a stable handle across edits (the span-derived `id=` shifts when code moves) |
-| `reinvented` | the **reinvented-helper** view: code that reimplements an existing helper inline (a computation match requires a separate reuse decision). Production findings are shown only when the helper is also production code; matches that point production code at a test-only helper are omitted with a count, because the safe action is to rehome/extract a production helper first. Complements `shape=call-existing-helper` (those are the cases the family clusterer caught; these are the ones it did not) |
+| `at=FILE:LINE` | open the family whose copy covers that source location — a stable handle across edits (the span-derived `id=` shifts when code moves). `FILE` is relative to the working directory or absolute; when no such file exists, trailing path components (`orders.py`) select the highest-ranked match |
+| `reinvented` | the **reinvented-helper** view: code that reimplements an existing helper inline (a computation match requires a separate reuse decision). Production findings are shown only when the helper is also production code; matches that point production code at a test-only helper are omitted with a count, because the safe action is to rehome/extract a production helper first. Complements `shape=call-existing-helper` (those are the cases the family clusterer caught; these are the ones it did not). Its rows are not families: combine it only with `top=N`, detection flags and `--format human` or `json`; filters, `--baseline`, `--fail-on` and report formats are errors |
 | `base=REF` | the **divergent-edit** view: detect families at the git ref, flag the ones a diff changed in one copy but not its siblings — a likely un-propagated fix. It is its own view, so combine it only with `top=N`, detection flags, `--format`, or `--fail-on any`; ordinary family filters are for the non-`base=` query views. Each item carries legacy `fire_eligible` evidence plus the v2 `strict` / `review` / `report-only` / `suppressed` tier contract; `base=REF --fail-on any` fails only on unsuppressed `strict` findings. See [divergent edits](divergent-edits.md). |
 | `since=FILE` | compare to a saved snapshot (written with `--baseline FILE --write-baseline`) and expose each family's **`status`** (`new`/`changed`/`unchanged`) as a queryable field — the temporal lens. Hides nothing (unlike `--baseline`); `since=B status!=unchanged --fail-on any` is the composable gate |
 | `sort=KEY` | `extractability` (default), `value`, `members` (also `sites` and the experimental `hazard` — see [Ranking](#ranking)) |
@@ -148,6 +148,9 @@ source measurements. Review checks name dependency/ownership, call-contract, eff
 varying-region questions; they do not assert that a helper is safe to extract. Full locations
 show their scope evidence (path/name convention, frontend or enclosing test context, or
 absence of recognized test evidence). Recognized scope is not a full build-configuration model.
+Path conventions apply from the working directory, or from the analyzed root when that is
+an absolute path elsewhere, so a checkout below a `build/` or `tests/` directory does not
+turn its families into generated or test code.
 
 For saved comparisons, use explicit `--before-source DIR` / `--after-source DIR` on
 `change=ID` to inspect hash-verified source. Record caller judgments using `--write-review
@@ -165,15 +168,17 @@ referent, or async/sync transformation evidence; cross-language families can be 
 their value DAGs align but remain non-source-comparable; unenriched/non-near families group as
 `unwitnessed` under `group=spotclass`, which is not itself a filterable value), `status`
 (new\|changed\|unchanged — vs the `since=` snapshot), `lang`, `path`, `dir`,
-`members`, `files`, `value`, `params`, `lines` (mean source-line span), `shared`
-(invariant lines), `dup` (duplicated-line volume). Every row shows the payoff economics —
+`members`, `files`, `value`, `params`, `lines` (mean source-line span; for `copy-paste`, the lines
+of the matched run, even where its displayed range covers a whole enclosing file or function),
+`shared` (invariant lines), `dup` (duplicated-line volume, from the same line counts). Every row shows the payoff economics —
 `M/REP shared, Pp · ~N removable` — so a candidate can be triaged without opening it. Each
 result is a pure function of (repo state, command); an unknown field or enum value is a hard
-error (so a typo can't read as "no duplication").
+error (so a typo can't read as "no duplication"), and so is an empty value such as `path!~`.
 Quote comparison terms in shell commands (`'dup>80'`, `'lines>25'`) because bare `>` is a
 redirection operator.
 
-`dir=DIR` selects by the representative copy's parent directory. `path~TEXT`
+`dir=DIR` selects by the representative copy's parent directory and `file=FILE` by
+its file, the same buckets as `group=dir` and `group=file`. `path~TEXT`
 selects a family when any copy's path contains the text, including families whose
 representative is outside that directory. These can yield different counts;
 use `path~` when exploring relationships across a directory boundary.
@@ -225,8 +230,11 @@ The dashboard, the other formats, and the `--fail-on` gate show a curated **defa
 surface** of action-oriented families, and hold the rest back behind a one-line omission
 footer (`omitted N families …`). Held back are tiny proof-only fragments,
 fragments, generated/distributed-output families (including generated-code headers,
-self-declared generated HTML documents, and CSS source-plus-compiled/minified build
-pipelines), **declaration runs**
+self-declared generated HTML documents, CSS source-plus-compiled/minified build
+pipelines, and families whose every copy has a conventional vendored or generated path: a
+directory named exactly `vendor`, `third_party`, `third-party`, `deps`, `node_modules`, `dist`,
+`build`, `gen` or `generated`, or a file name such as `*.min.*`, `*.pb.*`, `*_pb2*`, `*.d.ts`,
+`*.g.dart` or `*.generated.*`), **declaration runs**
 (spans that are only import/include/use/re-export lines — duplication the language mandates
 per file, with nothing to extract), and **shallow-extraction** families (a helper that would
 be mostly parameters — `params` ≥ a third of the shared lines). Add `all` to widen the view

@@ -2462,3 +2462,31 @@ default surface and budget twenty stay unchanged. New, missing and over-budget
 relations still fail. The checker regression tests cover line/byte movement,
 same-span content edits, owner/witness/scope changes, reordered and added copies,
 incomplete provenance, ambiguity, baseline tampering and legacy compatibility.
+
+## Detector corrections and the reviewed baseline (2026-12-24)
+
+The bug-fix pass on 2026-12 changes what the detector reads: loops, assignments
+to outer variables, scopes, literals and calls that used to be dropped or merged
+now take part in the comparison. The four combinations of binary and source
+separate detector change from new code (`near`, minimum value forty, default
+surface):
+
+| binary | old source (`26f681b8`) | new source |
+|---|---|---|
+| old (`26f681b8`) | 18 | 23 |
+| new | 31 | 35 |
+
+Thirteen of the seventeen additional relations are therefore older code that the
+corrected detector now relates. Examples are the binary-expression lowering of
+Java and JavaScript, the operator lowering shared by C, Java and Ruby, and
+parallel test cases in `nose-semantics`. The rest comes with the new source, for
+example the assignment lowering of C and Java. The per-language frontends stay
+separate for the reasons recorded above.
+
+The largest relation joins whole `impl Builder` blocks that each contain the same
+stack walk over the value graph. The shared part is real, but its value is that of
+the whole blocks. It is a ranking weakness of container-sized units that the old
+binary shows too, not a reviewed extraction candidate.
+
+The budget moves from twenty to thirty-five to match the reviewed set. New,
+missing and over-budget relations still fail.

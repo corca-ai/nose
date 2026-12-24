@@ -1,4 +1,6 @@
 use anyhow::Result;
+use nose_il::Lang;
+use std::path::Path;
 
 use crate::query_options::SortKey;
 
@@ -100,6 +102,59 @@ const NUM_FIELDS: &[&str] = &[
     "languages",
 ];
 
+/// Fields whose values partition the families into `group=` buckets.
+const GROUP_FIELDS: &[&str] = &[
+    "dir",
+    "file",
+    "scope",
+    "witness",
+    "lang",
+    "language",
+    "shape",
+    "extraction_shape",
+    "same_symbol",
+    "spotclass",
+    "status",
+];
+
+/// Every [`crate::surfaces::effective_surface`] value.
+const SURFACES: &[&str] = &[
+    "default",
+    "divergence",
+    "shallow",
+    "hidden",
+    "declaration",
+    "generated",
+];
+
+const LANGUAGES: &[Lang] = &[
+    Lang::Python,
+    Lang::JavaScript,
+    Lang::TypeScript,
+    Lang::Go,
+    Lang::Rust,
+    Lang::Java,
+    Lang::C,
+    Lang::Ruby,
+    Lang::Swift,
+    Lang::Css,
+    Lang::Vue,
+    Lang::Svelte,
+    Lang::Html,
+];
+
+/// A misspelled language must not read as "no duplication in that language". A valid name
+/// that is absent from the corpus still selects nothing.
+pub(crate) fn validate_language(value: &str) -> Result<()> {
+    let names: Vec<_> = LANGUAGES.iter().map(|lang| lang.name()).collect();
+    anyhow::ensure!(
+        names.contains(&value),
+        "unknown lang value `{value}` — valid: {}",
+        names.join(" ")
+    );
+    Ok(())
+}
+
 /// Reject an unknown field (so a typo errors loudly instead of silently matching nothing
 /// and reading as "this repo is clean"), and a non-numeric `>`/`<`.
 fn validate_field(field: &str, op: &QOp) -> Result<()> {
@@ -154,7 +209,7 @@ pub(crate) fn parse_query(terms: &[String]) -> Result<Query> {
         } else if t == "reinvented" {
             q.reinvented = true;
         } else if let Some(v) = t.strip_prefix("group=") {
-            q.group = Some(v.to_string());
+            q.group = Some(group_field(v)?);
         } else if let Some(v) = t.strip_prefix("id=") {
             q.id = Some(v.to_string());
         } else if let Some(v) = t.strip_prefix("at=") {
@@ -192,11 +247,38 @@ pub(crate) fn parse_query(terms: &[String]) -> Result<Query> {
     }
     anyhow::ensure!(!q.member_view.active() || ((q.id.is_some() || q.at.is_some()) && q.group.is_none() && !q.reinvented && q.base.is_none()),
         "member navigation requires id= or at=; family grouping, reinvented and base= are separate views");
-    for flt in &q.filters {
-        validate_field(&flt.field, &flt.op)?;
-        validate_filter_values(flt)?;
-    }
+    q.filters.iter_mut().try_for_each(check_filter)?;
     Ok(q)
+}
+
+fn group_field(field: &str) -> Result<String> {
+    anyhow::ensure!(
+        GROUP_FIELDS.contains(&field),
+        "cannot group by `{field}` — valid: {}",
+        GROUP_FIELDS.join(" ")
+    );
+    Ok(field.to_string())
+}
+
+/// Validate one filter and bring its paths to the report spelling.
+fn check_filter(flt: &mut QFilter) -> Result<()> {
+    validate_field(&flt.field, &flt.op)?;
+    validate_filter_values(flt)?;
+    if matches!(flt.field.as_str(), "dir" | "file") && matches!(flt.op, QOp::Eq) {
+        let parts: Vec<_> = flt.value.split(',').map(plain_path).collect();
+        flt.value = parts.join(",");
+    }
+    Ok(())
+}
+
+/// The report spelling of a path: no leading `./`, no trailing `/`.
+fn plain_path(path: &str) -> &str {
+    let relative = path.strip_prefix("./").unwrap_or(path);
+    match relative.trim_end_matches('/') {
+        "" if path.starts_with('/') => "/",
+        "" => ".",
+        plain => plain,
+    }
 }
 
 /// Validate an `=`/`!=` filter's value(s) against the field's enum, if it has one — so a value
@@ -220,8 +302,19 @@ fn validate_filter_values(flt: &QFilter) -> Result<()> {
         }
         return Ok(());
     }
+    // Every path contains the empty string, so `path~a,` would match (and `path!~a,` drop)
+    // everything.
+    anyhow::ensure!(
+        flt.value.split(',').all(|part| !part.is_empty()),
+        "filter `{}` needs a non-empty value, got `{}`",
+        flt.field,
+        flt.value
+    );
     if !matches!(flt.op, QOp::Eq) {
         return Ok(());
+    }
+    if matches!(flt.field.as_str(), "lang" | "language") {
+        return flt.value.split(',').try_for_each(validate_language);
     }
     let witness_values: Vec<_> = crate::query_model::WITNESS_ALIASES
         .iter()
@@ -241,6 +334,7 @@ fn validate_filter_values(flt: &QFilter) -> Result<()> {
         "same_symbol" => Some(&["true", "false"]),
         "spotclass" => Some(&["leaf-only", "structural"]),
         "status" => Some(&["new", "changed", "unchanged"]),
+        "surface" => Some(SURFACES),
         _ => None,
     };
     let Some(vals) = valid else { return Ok(()) };
@@ -258,7 +352,8 @@ fn validate_filter_values(flt: &QFilter) -> Result<()> {
 }
 
 /// The family whose member span covers `at` (`file:line`) — the `at=` selector's target.
-/// A stable handle across edits, unlike the span-derived `id=`.
+/// A stable handle across edits, unlike the span-derived `id=`. The file is matched exactly;
+/// one that does not exist as spelled may be a trailing part of the path (`orders.py`).
 pub(crate) fn family_at<'f>(
     families: &'f [nose_detect::RefactorFamily],
     at: &str,
@@ -268,16 +363,28 @@ pub(crate) fn family_at<'f>(
         .rsplit_once(':')
         .and_then(|(f, l)| l.parse::<u32>().ok().map(|n| (f, n)))
         .ok_or_else(|| anyhow::anyhow!("at= needs `file:line`, got `{at}`"))?;
-    families
-        .iter()
-        .find(|fam| {
-            fam.locations
-                .iter()
-                .any(|l| l.file.contains(file) && l.start_line <= line && line <= l.end_line)
+    let relative = std::env::current_dir().map_or_else(
+        |_| file.to_string(),
+        |cwd| crate::path_utils::relativize(file, &cwd),
+    );
+    let wanted = Path::new(relative.strip_prefix("./").unwrap_or(&relative));
+    let covering = |same_file: &dyn Fn(&Path) -> bool| {
+        families.iter().find(|fam| {
+            fam.locations.iter().any(|l| {
+                l.start_line <= line && line <= l.end_line && same_file(Path::new(&l.file))
+            })
+        })
+    };
+    covering(&|path| path == wanted)
+        .or_else(|| {
+            (!wanted.is_file())
+                .then(|| covering(&|path| path.ends_with(wanted)))
+                .flatten()
         })
         .ok_or_else(|| {
+            let nearby = crate::path_utils::shell_word(&format!("path~{}", wanted.display()));
             anyhow::anyhow!(
-                "no family has a copy covering `{at}` — try `nose query {path_arg} path~{file}` to browse nearby"
+                "no family has a copy covering `{at}` — try `nose query {path_arg} {nearby}` to browse nearby"
             )
         })
 }

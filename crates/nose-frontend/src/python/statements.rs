@@ -60,6 +60,7 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode, in_class: bool) -> Opt
                 Some(b) => lower_block(lo, b, false),
                 None => lo.empty_block(span),
             };
+            let lowered = bind_context_names(lo, node, lowered);
             Some(if crate::lower::node_has_child_kind(node, "async") {
                 lo.protocol_boundary(
                     span,
@@ -89,7 +90,7 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode, in_class: bool) -> Opt
             Some(opaque_statement(lo, node, &kids))
         }
         "expression_statement" => {
-            let child = node.named_child(0)?;
+            let child = first_semantic_named_child(node)?;
             match child.kind() {
                 "assignment" => Some(lower_assignment(lo, child)),
                 "augmented_assignment" => Some(lower_aug_assignment(lo, child)),
@@ -110,6 +111,25 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode, in_class: bool) -> Opt
             Some(lo.add(NodeKind::ExprStmt, Payload::None, span, &[e]))
         }
     }
+}
+
+/// Start the `body` of a `with` with assignments to its `as` names. The statement around it is
+/// keyed by its text, so a marker is enough as the value.
+fn bind_context_names(lo: &mut Lowering, with: TsNode, body: NodeId) -> NodeId {
+    let mut stmts = Vec::new();
+    let items = semantic_named_children(with)
+        .into_iter()
+        .filter(|child| child.kind() == "with_clause")
+        .flat_map(semantic_named_children)
+        .filter_map(|item| item.child_by_field_name("value"));
+    for (position, target) in items.filter_map(alias_target).enumerate() {
+        let span = lo.span(target);
+        let target = lower_expr(lo, target);
+        let context = lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]);
+        let entered = lo.tagged_operand(&format!("entered{position}"), span, context);
+        stmts.push(lo.add(NodeKind::Assign, Payload::None, span, &[target, entered]));
+    }
+    prepend(lo, &stmts, body)
 }
 
 /// Unsupported statement semantics must remain source-keyed and exact-ineligible.
@@ -210,7 +230,7 @@ pub(super) fn lower_docstring_block(lo: &mut Lowering, node: TsNode, in_class: b
 }
 pub(super) fn is_docstring_stmt(node: TsNode) -> bool {
     node.kind() == "expression_statement"
-        && node.named_child(0).is_some_and(is_static_string_doc_expr)
+        && first_semantic_named_child(node).is_some_and(is_static_string_doc_expr)
 }
 pub(super) fn is_static_string_doc_expr(node: TsNode) -> bool {
     match node.kind() {

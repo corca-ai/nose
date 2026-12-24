@@ -6,7 +6,7 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "identifier" | "simple_identifier" | "type_identifier" => match lo.text(node) {
             "true" => lo.add(NodeKind::Lit, Payload::LitBool(true), span, &[]),
             "false" => lo.add(NodeKind::Lit, Payload::LitBool(false), span, &[]),
-            other => lo.var(other, span),
+            _ => crate::lower::name_place(lo, &lo.scoped_name(node), span),
         },
         "self_expression" => lo.var("self", span),
         "super_expression" => lo.var("super", span),
@@ -37,22 +37,20 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "tuple_expression" => lower_tuple(lo, node),
         "assignment" => lower_assignment(lo, node),
         "directly_assignable_expression" => peel_value_child(lo, node),
-        "additive_expression"
-        | "multiplicative_expression"
-        | "comparison_expression"
-        | "equality_expression"
-        | "conjunction_expression"
-        | "disjunction_expression"
-        | "nil_coalescing_expression"
-        | "infix_expression"
-        | "range_expression"
-        | "open_start_range_expression"
-        | "open_end_range_expression"
-        | "fully_open_range"
-        | "bitwise_operation" => lower_binary_like(lo, node),
-        "prefix_expression" => lower_prefix(lo, node),
+        kind if is_operator_kind(kind) || starts_postfix_chain(lo, node) => {
+            lower_operators(lo, node)
+        }
+        "fully_open_range" => lo.add(
+            NodeKind::Seq,
+            Payload::Name(lo.sym("swift_range_fully_open")),
+            span,
+            &[],
+        ),
+        "open_start_range_expression" | "open_end_range_expression" => {
+            lower_one_sided_range(lo, node)
+        }
+        "prefix_expression" => lower_operators(lo, node),
         "postfix_expression" => lower_postfix(lo, node),
-        "ternary_expression" => lower_ternary(lo, node),
         "key_path_expression" | "key_path_string_expression" => lower_key_path(lo, node),
         "value_binding_pattern" | "switch_pattern" | "pattern" => lower_pattern_value(lo, node),
         "if_statement" | "guard_statement" => lower_if(lo, node),
@@ -103,7 +101,7 @@ pub(super) fn lower_string(lo: &mut Lowering, node: TsNode) -> NodeId {
     let interpolations: Vec<NodeId> = field_children(node, "interpolation")
         .into_iter()
         .map(|interp| {
-            let kids: Vec<NodeId> = Lowering::named_children(interp)
+            let kids: Vec<NodeId> = value_children(interp)
                 .into_iter()
                 .filter(|child| is_expr_kind(child.kind()))
                 .map(|child| lower_expr(lo, child))
@@ -152,7 +150,7 @@ pub(super) fn lower_dictionary(lo: &mut Lowering, node: TsNode) -> NodeId {
 }
 pub(super) fn lower_tuple(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let kids: Vec<NodeId> = Lowering::named_children(node)
+    let kids: Vec<NodeId> = value_children(node)
         .into_iter()
         .filter(|child| is_expr_kind(child.kind()) || child.kind() == "value_argument")
         .map(|child| {
@@ -168,91 +166,6 @@ pub(super) fn lower_tuple(lo: &mut Lowering, node: TsNode) -> NodeId {
     }
     lo.add(NodeKind::Seq, Payload::Name(lo.sym("tuple")), span, &kids)
 }
-pub(super) fn lower_binary_like(lo: &mut Lowering, node: TsNode) -> NodeId {
-    let span = lo.span(node);
-    if node.kind() == "fully_open_range" {
-        return lo.add(
-            NodeKind::Seq,
-            Payload::Name(lo.sym("swift_range_fully_open")),
-            span,
-            &[],
-        );
-    }
-    let lhs = node
-        .child_by_field_name("lhs")
-        .or_else(|| node.child_by_field_name("left"))
-        .or_else(|| node.child_by_field_name("value"));
-    let rhs = node
-        .child_by_field_name("rhs")
-        .or_else(|| node.child_by_field_name("right"))
-        .or_else(|| node.child_by_field_name("if_nil"));
-    let op_text = node
-        .child_by_field_name("op")
-        .or_else(|| node.child_by_field_name("operator"))
-        .map(|op| lo.text(op));
-    if node.kind() == "nil_coalescing_expression" {
-        let left = lhs
-            .map(|lhs| lower_expr(lo, lhs))
-            .unwrap_or_else(|| lo.empty_block(span));
-        let right = rhs
-            .map(|rhs| lower_expr(lo, rhs))
-            .unwrap_or_else(|| lo.empty_block(span));
-        return lo.add(
-            NodeKind::Call,
-            Payload::Builtin(Builtin::ValueOrDefault),
-            span,
-            &[left, right],
-        );
-    }
-    if let (Some(lhs), Some(rhs), Some(op_text)) = (lhs, rhs, op_text) {
-        let left = lower_expr(lo, lhs);
-        let right = lower_expr(lo, rhs);
-        if op_text == "??" {
-            return lo.add(
-                NodeKind::Call,
-                Payload::Builtin(Builtin::ValueOrDefault),
-                span,
-                &[left, right],
-            );
-        }
-        if let Some(rewritten) = lower_misnested_swift_boolean_rhs(lo, span, op_text, left, right) {
-            return rewritten;
-        }
-        if let Some(base_op) = swift_compound_assignment_base(op_text) {
-            let read_left = lower_expr(lo, lhs);
-            let value = if let Some(op) = swift_bin_op(base_op) {
-                lo.add(NodeKind::BinOp, Payload::Op(op), span, &[read_left, right])
-            } else {
-                lower_swift_specific_infix(lo, span, base_op, &[read_left, right])
-            };
-            return lo.add(NodeKind::Assign, Payload::None, span, &[left, value]);
-        }
-        if let Some(range) = lower_range_op(lo, span, op_text, left, right) {
-            return range;
-        }
-        if let Some(op) = swift_bin_op(op_text) {
-            return lo.add(NodeKind::BinOp, Payload::Op(op), span, &[left, right]);
-        }
-        return lower_swift_specific_infix(lo, span, op_text, &[left, right]);
-    }
-    let kids: Vec<NodeId> = Lowering::named_children(node)
-        .into_iter()
-        .filter(|child| is_expr_kind(child.kind()))
-        .map(|child| lower_expr(lo, child))
-        .collect();
-    if kids.len() == 1 {
-        kids[0]
-    } else if let Some(op_text) = op_text {
-        if let [left, right] = kids.as_slice() {
-            if let Some(range) = lower_range_op(lo, span, op_text, *left, *right) {
-                return range;
-            }
-        }
-        lower_swift_specific_infix(lo, span, op_text, &kids)
-    } else {
-        lo.raw(node.kind(), span, &kids)
-    }
-}
 pub(super) fn lower_special_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let literal = lo.str_content(lo.text(node), span);
@@ -262,71 +175,6 @@ pub(super) fn lower_special_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
         span,
         &[literal],
     )
-}
-pub(super) fn lower_swift_specific_infix(
-    lo: &mut Lowering,
-    span: Span,
-    op_text: &str,
-    kids: &[NodeId],
-) -> NodeId {
-    let tag = match op_text {
-        "===" => "swift_identity_eq".to_string(),
-        "!==" => "swift_identity_ne".to_string(),
-        "&+" => "swift_overflow_add".to_string(),
-        "&-" => "swift_overflow_sub".to_string(),
-        "&*" => "swift_overflow_mul".to_string(),
-        "&<<" => "swift_overflow_shl".to_string(),
-        "&>>" => "swift_overflow_shr".to_string(),
-        "&+=" => "swift_overflow_add_assign".to_string(),
-        "&-=" => "swift_overflow_sub_assign".to_string(),
-        "&*=" => "swift_overflow_mul_assign".to_string(),
-        "&<<=" => "swift_overflow_shl_assign".to_string(),
-        "&>>=" => "swift_overflow_shr_assign".to_string(),
-        other => format!("swift_infix_{other}"),
-    };
-    lo.add(NodeKind::Seq, Payload::Name(lo.sym(&tag)), span, kids)
-}
-pub(super) fn lower_misnested_swift_boolean_rhs(
-    lo: &mut Lowering,
-    span: Span,
-    op_text: &str,
-    left: NodeId,
-    right: NodeId,
-) -> Option<NodeId> {
-    let cmp_op = swift_bin_op(op_text)?;
-    if !matches!(cmp_op, Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Eq | Op::Ne) {
-        return None;
-    }
-    if lo.b.kind(right) != NodeKind::BinOp {
-        return None;
-    }
-    let Payload::Op(bool_op @ (Op::And | Op::Or)) = lo.b.payload(right) else {
-        return None;
-    };
-    let rhs_children = lo.b.children(right).to_vec();
-    let [rhs_left, rhs_right] = rhs_children.as_slice() else {
-        return None;
-    };
-    let fixed_left = lo.add(
-        NodeKind::BinOp,
-        Payload::Op(cmp_op),
-        span,
-        &[left, *rhs_left],
-    );
-    Some(lo.add(
-        NodeKind::BinOp,
-        Payload::Op(bool_op),
-        span,
-        &[fixed_left, *rhs_right],
-    ))
-}
-pub(super) fn swift_bin_op(text: &str) -> Option<Op> {
-    match text {
-        "&&" => Some(Op::And),
-        "||" => Some(Op::Or),
-        "..<" | "..." => None,
-        other => common_bin_op(other),
-    }
 }
 pub(super) fn swift_compound_assignment_base(text: &str) -> Option<&str> {
     match text {
@@ -348,25 +196,6 @@ pub(super) fn swift_compound_assignment_base(text: &str) -> Option<&str> {
         _ => None,
     }
 }
-pub(super) fn lower_range_op(
-    lo: &mut Lowering,
-    span: Span,
-    op_text: &str,
-    left: NodeId,
-    right: NodeId,
-) -> Option<NodeId> {
-    let tag = match op_text {
-        "..<" => "swift_range_half_open",
-        "..." => "swift_range_closed",
-        _ => return None,
-    };
-    Some(lo.add(
-        NodeKind::Seq,
-        Payload::Name(lo.sym(tag)),
-        span,
-        &[left, right],
-    ))
-}
 pub(super) fn lower_prefix(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let target_node = node
@@ -376,6 +205,17 @@ pub(super) fn lower_prefix(lo: &mut Lowering, node: TsNode) -> NodeId {
     let operand = target_node
         .map(|child| lower_expr(lo, child))
         .unwrap_or_else(|| lo.empty_block(span));
+    if lo.is_hoisted(node) {
+        return operand;
+    }
+    lower_prefix_operator(lo, span, &op_text, operand)
+}
+pub(super) fn lower_prefix_operator(
+    lo: &mut Lowering,
+    span: Span,
+    op_text: &str,
+    operand: NodeId,
+) -> NodeId {
     if op_text == "!" {
         lo.add(NodeKind::UnOp, Payload::Op(Op::Not), span, &[operand])
     } else if op_text == "-" {
@@ -383,11 +223,12 @@ pub(super) fn lower_prefix(lo: &mut Lowering, node: TsNode) -> NodeId {
     } else if op_text == "+" {
         lo.add(NodeKind::UnOp, Payload::Op(Op::Pos), span, &[operand])
     } else if op_text == "&" {
-        operand
+        // The callee can write through `&a`; it only sees a copy of `a`.
+        lo.tagged_operand(nose_semantics::REFERENCE_ARGUMENT_MARKER, span, operand)
     } else if op_text == "." {
         lower_implicit_member(lo, span, operand)
     } else {
-        lower_prefix_operator_surface(lo, span, &op_text, operand)
+        lower_prefix_operator_surface(lo, span, op_text, operand)
     }
 }
 pub(super) fn swift_prefix_operator_text(
@@ -486,7 +327,7 @@ pub(super) fn lower_pattern_value(lo: &mut Lowering, node: TsNode) -> NodeId {
         return lo.empty_block(span);
     }
 
-    let kids: Vec<NodeId> = Lowering::named_children(node)
+    let kids: Vec<NodeId> = value_children(node)
         .into_iter()
         .filter(|child| !is_type_level(child.kind()))
         .map(|child| lower_pattern_value(lo, child))
@@ -519,55 +360,10 @@ pub(super) fn lower_postfix(lo: &mut Lowering, node: TsNode) -> NodeId {
         .map(|child| lower_expr(lo, child))
         .unwrap_or_else(|| lo.empty_block(span));
     if op_text.ends_with('?') {
-        operand
+        lo.tagged_operand("?.", span, operand)
     } else if op_text.ends_with('!') {
         lo.raw("swift_force_unwrap", span, &[operand])
     } else {
         lo.raw("postfix_expression", span, &[operand])
     }
-}
-pub(super) fn lower_ternary(lo: &mut Lowering, node: TsNode) -> NodeId {
-    let span = lo.span(node);
-    let kids: Vec<NodeId> = Lowering::named_children(node)
-        .into_iter()
-        .filter(|child| is_expr_kind(child.kind()))
-        .map(|child| lower_expr(lo, child))
-        .collect();
-    match kids.as_slice() {
-        [cond, yes, no] => {
-            let then = lo.add(NodeKind::Block, Payload::None, span, &[*yes]);
-            let els = lo.add(NodeKind::Block, Payload::None, span, &[*no]);
-            lo.add(NodeKind::If, Payload::None, span, &[*cond, then, els])
-        }
-        [cond, branch] => lower_ternary_with_implicit_nil(lo, node, span, *cond, *branch)
-            .unwrap_or_else(|| lo.raw("ternary_expression", span, &kids)),
-        _ => lo.raw("ternary_expression", span, &kids),
-    }
-}
-pub(super) fn lower_ternary_with_implicit_nil(
-    lo: &mut Lowering,
-    node: TsNode,
-    span: Span,
-    cond: NodeId,
-    branch: NodeId,
-) -> Option<NodeId> {
-    let text = lo.text(node);
-    let question = text.find('?')?;
-    let colon = text.rfind(':')?;
-    if question >= colon {
-        return None;
-    }
-    let yes_text = text[question + 1..colon].trim();
-    let no_text = text[colon + 1..].trim();
-    let null = lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]);
-    let (yes, no) = if yes_text == "nil" {
-        (null, branch)
-    } else if no_text == "nil" {
-        (branch, null)
-    } else {
-        return None;
-    };
-    let then = lo.add(NodeKind::Block, Payload::None, span, &[yes]);
-    let els = lo.add(NodeKind::Block, Payload::None, span, &[no]);
-    Some(lo.add(NodeKind::If, Payload::None, span, &[cond, then, els]))
 }

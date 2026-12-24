@@ -1,5 +1,4 @@
 use super::*;
-use crate::tree_sitter_ext::last_named_child;
 
 pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
@@ -38,13 +37,7 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
                 ),
             }
         }
-        // Designated initializer `.field = v` / `[i] = v` → the value (the designator
-        // is a field/index name, not behavior).
-        "initializer_pair" => node
-            .child_by_field_name("value")
-            .or_else(|| Lowering::named_children(node).into_iter().next_back())
-            .map(|v| lower_expr(lo, v))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "initializer_pair" => lower_designated_initializer(lo, node),
         "field_designator" | "subscript_designator" => lo.var(lo.text(node), span),
         // `offsetof(T, m)` is a compile-time integer constant (like sizeof).
         "offsetof_expression" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Int), span, &[]),
@@ -104,7 +97,7 @@ fn lower_expr_tail(lo: &mut Lowering, node: TsNode, span: Span) -> NodeId {
         "enumerator" => node
             .child_by_field_name("value")
             .map(|v| lower_expr(lo, v))
-            .or_else(|| node.named_child(0).map(|n| lo.var(lo.text(n), span)))
+            .or_else(|| first_named_non_comment(node).map(|n| lo.var(lo.text(n), span)))
             .unwrap_or_else(|| lo.empty_block(span)),
         // Type-level / declarator nodes reaching expression position (sizeof/casts/
         // compound literals, K&R decls, macro bodies) carry no behavior — erase.
@@ -131,6 +124,8 @@ fn lower_expr_core(lo: &mut Lowering, node: TsNode, span: Span) -> Option<NodeId
         "identifier" | "field_identifier" | "type_identifier" => {
             if lo.text(node) == "NULL" {
                 lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[])
+            } else if node.kind() == "identifier" {
+                crate::lower::name_place(lo, lo.text(node), span)
             } else {
                 lo.var(lo.text(node), span)
             }
@@ -145,18 +140,28 @@ fn lower_expr_core(lo: &mut Lowering, node: TsNode, span: Span) -> Option<NodeId
         "null" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]),
         "binary_expression" => lower_binary(lo, node),
         "unary_expression" => lower_unary(lo, node),
-        // `*p`, `&x` pointer ops, and parentheses peel to the operand. Most casts keep
-        // the historical behavior too, but explicit unsigned 32-bit casts are proof facts
-        // for C byte-pack shifts such as `((u32)a[0]) << 24`.
+        "pointer_expression" if crate::lower::has_direct_token(node, "&") => {
+            let place = node
+                .child_by_field_name("argument")
+                .map(|place| lower_expr(lo, place))
+                .unwrap_or_else(|| lo.empty_block(span));
+            lo.reference(node, place)
+        }
+        // `*p` and parentheses peel to the operand. A cast keeps its type:
+        // it can truncate, change sign or change the division around it. Explicit unsigned
+        // 32-bit casts are proof facts for C byte-pack shifts such as `((u32)a[0]) << 24`.
         "cast_expression" => lower_cast(lo, node),
         "pointer_expression" | "parenthesized_expression" => node
             .child_by_field_name("argument")
             .or_else(|| node.child_by_field_name("value"))
-            .or_else(|| last_named_child(node))
+            .or_else(|| last_named_non_comment(node))
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "assignment_expression" => lower_assignment(lo, node),
-        "update_expression" => lower_update(lo, node),
+        "update_expression" => {
+            let update = lower_update(lo, node);
+            crate::lower::update_result(lo, node, update)
+        }
         "call_expression" => lower_call(lo, node),
         "field_expression" => lower_field_expr(lo, node),
         _ => return None,
@@ -208,6 +213,24 @@ pub(super) fn is_c_type_surface(kind: &str) -> bool {
             | "system_lib_string"
     )
 }
+/// `.field = v` or `[i] = v`: the value under a tag that names its place. The index is a constant
+/// expression, so its spelling tells it.
+fn lower_designated_initializer(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
+    let Some(value) = node
+        .child_by_field_name("value")
+        .or_else(|| last_named_non_comment(node))
+    else {
+        return lo.empty_block(span);
+    };
+    let place: Vec<String> = Lowering::named_children(node)
+        .into_iter()
+        .take_while(|child| child.id() != value.id())
+        .map(|designator| lo.type_spelling(designator))
+        .collect();
+    let value = lower_expr(lo, value);
+    lo.tagged_operand(&format!("c_initializer {}", place.join(" ")), span, value)
+}
 pub(super) fn lower_number_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let t = lo.text(node);
@@ -221,9 +244,48 @@ pub(super) fn lower_number_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
         lower.contains('.') || lower.contains('e')
     };
     if is_float {
-        lo.float_lit(t, span)
-    } else {
-        lo.int_lit(t.trim_end_matches(['u', 'U', 'l', 'L']), span)
+        return match lower.strip_suffix('f') {
+            Some(digits) => lo.single_float_lit(digits, span, c_is_converted(node, false)),
+            None => lo.float_lit(t, span),
+        };
+    }
+    let digits = lower.trim_end_matches(['u', 'l']);
+    let suffix = &lower[digits.len()..];
+    let is_unsigned = suffix.contains('u');
+    // Hex and binary literals have no exact value in the IL.
+    let has_value = !is_hex_or_binary(digits);
+    // The grammar reads the sign of `-1u` as a part of the literal.
+    let wraps = is_unsigned && digits.starts_with('-');
+    if suffix.is_empty() || !has_value || (!wraps && c_is_converted(node, is_unsigned)) {
+        return lo.int_lit(digits, span);
+    }
+    let sign = if is_unsigned { "u" } else { "" };
+    let ty = format!("{sign}{}", suffix.replace('u', ""));
+    lo.typed_int_lit(digits, &ty, span)
+}
+/// Whether the value of a number literal gets its type from the code around it. An argument does
+/// not: the function can take any number of them, as `printf` does.
+fn c_is_converted(literal: TsNode, is_unsigned: bool) -> bool {
+    let Some(number) = NumberUse::of(literal) else {
+        return false;
+    };
+    if is_unsigned && number.is_negated {
+        return false; // `long n = -1u` is 4294967295.
+    }
+    match number.user.kind() {
+        "binary_expression" => match number.operator() {
+            "<<" | ">>" => number.is_field("right"),
+            "==" | "!=" => true,
+            // `n < 1u` reads a negative `n` as a large number.
+            operator => !is_unsigned && is_comparison(operator),
+        },
+        "assignment_expression" => match number.operator() {
+            "/=" | "%=" => !is_unsigned,
+            _ => true,
+        },
+        "subscript_expression" => number.is_field("index"),
+        "init_declarator" | "return_statement" | "initializer_list" | "initializer_pair" => true,
+        _ => false,
     }
 }
 pub(super) fn lower_unary(lo: &mut Lowering, node: TsNode) -> NodeId {
@@ -252,7 +314,7 @@ pub(super) fn lower_store_target(lo: &mut Lowering, node: TsNode) -> NodeId {
             (n.kind() == "pointer_expression" && crate::lower::has_direct_token(n, "*"))
                 .then(|| {
                     n.child_by_field_name("argument")
-                        .or_else(|| last_named_child(n))
+                        .or_else(|| last_named_non_comment(n))
                 })
                 .flatten()
         },
@@ -261,22 +323,29 @@ pub(super) fn lower_store_target(lo: &mut Lowering, node: TsNode) -> NodeId {
 }
 pub(super) fn lower_assignment(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let l = node
-        .child_by_field_name("left")
-        .map(|x| lower_store_target(lo, x))
-        .unwrap_or_else(|| lo.empty_block(span));
+    let left = node.child_by_field_name("left");
     let opt = node
         .child_by_field_name("operator")
         .map(|o| lo.text(o))
         .unwrap_or("=");
+    if opt.len() > 1 {
+        if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {
+            return raw;
+        }
+    }
+    let l = left
+        .map(|x| match opt.len() > 1 {
+            true => crate::lower::copied_operand(lo, 2, |lo| lower_store_target(lo, x)),
+            false => lower_store_target(lo, x),
+        })
+        .unwrap_or_else(|| lo.empty_block(span));
     let r = node
         .child_by_field_name("right")
         .map(|x| lower_expr(lo, x))
         .unwrap_or_else(|| lo.empty_block(span));
     if opt.len() > 1 {
-        let l2 = node
-            .child_by_field_name("left")
-            .map(|x| lower_expr(lo, x))
+        let l2 = left
+            .map(|x| crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, x)))
             .unwrap_or_else(|| lo.empty_block(span));
         // An unmapped compound operator keeps its own raw shape —
         // dropping the operator would merge it with `x = y`.
@@ -289,13 +358,16 @@ pub(super) fn lower_assignment(lo: &mut Lowering, node: TsNode) -> NodeId {
     lo.add(NodeKind::Assign, Payload::None, span, &[l, r])
 }
 pub(super) fn lower_update(lo: &mut Lowering, node: TsNode) -> NodeId {
+    if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {
+        return raw;
+    }
     let span = lo.span(node);
     let arg = node.child_by_field_name("argument");
     let operand = arg
-        .map(|o| lower_store_target(lo, o))
+        .map(|o| crate::lower::copied_operand(lo, 2, |lo| lower_store_target(lo, o)))
         .unwrap_or_else(|| lo.empty_block(span));
     let operand2 = arg
-        .map(|o| lower_expr(lo, o))
+        .map(|o| crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, o)))
         .unwrap_or_else(|| lo.empty_block(span));
     let one = lo.int_lit("1", span);
     // Decide by the operator TOKEN, scanning only this node's direct children:
@@ -339,7 +411,7 @@ pub(super) fn lower_cast(lo: &mut Lowering, node: TsNode) -> NodeId {
     let value = node
         .child_by_field_name("argument")
         .or_else(|| node.child_by_field_name("value"))
-        .or_else(|| last_named_child(node));
+        .or_else(|| last_named_non_comment(node));
     let lowered = value
         .map(|c| lower_expr(lo, c))
         .unwrap_or_else(|| lo.empty_block(span));
@@ -364,7 +436,19 @@ pub(super) fn lower_cast(lo: &mut Lowering, node: TsNode) -> NodeId {
             );
         }
     }
-    lowered
+    let spelling = node
+        .child_by_field_name("type")
+        .map(|ty| lo.type_spelling(ty))
+        .unwrap_or_default();
+    // Qualifiers change neither the value nor its type in the surrounding expression.
+    let spelling: Vec<&str> = spelling
+        .split(' ')
+        .filter(|token| !matches!(*token, "const" | "volatile" | "restrict"))
+        .collect();
+    if spelling == ["void"] {
+        return lowered; // `(void)x;` only silences a warning.
+    }
+    lo.tagged_operand(&format!("c_cast {}", spelling.join(" ")), span, lowered)
 }
 pub(super) fn c_unsigned_32_cast_type_dependencies(
     lo: &Lowering,
@@ -394,7 +478,7 @@ pub(super) fn c_cast_operand_may_be_byte_lane(node: TsNode) -> bool {
         "parenthesized_expression" | "pointer_expression" => node
             .child_by_field_name("argument")
             .or_else(|| node.child_by_field_name("value"))
-            .or_else(|| last_named_child(node))
+            .or_else(|| last_named_non_comment(node))
             .is_some_and(c_cast_operand_may_be_byte_lane),
         _ => false,
     }

@@ -1,6 +1,8 @@
 use super::Il;
-use crate::intern::Symbol;
+use crate::ident::is_js_identifier_continue;
+use crate::intern::{Interner, Symbol};
 use crate::node::{LoopKind, NodeId, NodeKind, Payload};
+use crate::span::FileId;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 #[derive(Debug, Default)]
@@ -15,6 +17,27 @@ struct ScopeBindings {
     cid_param_counts: HashMap<u32, usize>,
     written_names: HashSet<Symbol>,
     written_cids: HashSet<u32>,
+}
+
+/// Assignments by the scope around them (0 = module level) and the name of their target.
+pub(super) type AssignNameIndex = HashMap<(u32, Option<Symbol>), Vec<NodeId>>;
+
+/// The distinct names one file defines (see [`Il::defined_names`]).
+#[derive(Debug, Default)]
+pub struct DefinedNames {
+    all: HashSet<Symbol>,
+    patterns: Vec<Symbol>,
+}
+
+impl DefinedNames {
+    pub fn contains(&self, name: Symbol) -> bool {
+        self.all.contains(&name)
+    }
+
+    /// Names that are not one plain identifier, such as a destructuring pattern kept as text.
+    pub fn patterns(&self) -> &[Symbol] {
+        &self.patterns
+    }
 }
 
 impl Il {
@@ -66,6 +89,37 @@ impl Il {
             .unwrap_or_default()
     }
 
+    /// The assignments of [`Il::assigns_in_scope`] whose target may be the variable `name`: those
+    /// to a variable of that name, and those to a target without a name.
+    pub fn assigns_binding_name(
+        &self,
+        scope: Option<NodeId>,
+        name: Option<Symbol>,
+    ) -> impl Iterator<Item = NodeId> + '_ {
+        let index = self.assign_name_index.get_or_init(|| {
+            let mut by_name = AssignNameIndex::default();
+            for (idx, node) in self.nodes.iter().enumerate() {
+                if node.kind != NodeKind::Assign {
+                    continue;
+                }
+                let id = NodeId(idx as u32);
+                let scope = self.nearest_scope(id).map_or(0, |scope| scope.0 + 1);
+                let target = self.children(id).first();
+                let name = target.and_then(|&target| self.var_binding_name(target));
+                by_name.entry((scope, name)).or_default().push(id);
+            }
+            by_name
+        });
+        let scope = scope.map_or(0, |scope| scope.0 + 1);
+        let of = move |name| index.get(&(scope, name)).into_iter().flatten().copied();
+        of(name).chain(
+            name.and_then(|_| index.get(&(scope, None)))
+                .into_iter()
+                .flatten()
+                .copied(),
+        )
+    }
+
     /// `Param` nodes carrying `Payload::Cid(cid)`, in arena order.
     ///
     /// Most references resolve through their cached lexical scope chain. This
@@ -89,6 +143,49 @@ impl Il {
             .unwrap_or_default()
             .iter()
             .copied()
+    }
+
+    /// Names that `file` defines anywhere: unit names plus the names carried by modules,
+    /// blocks, parameters and assignment targets. Shadowing checks ask this once per call
+    /// site, so walking the arena or every name each time is quadratic in file size.
+    pub fn defined_names(&self, interner: &Interner, file: FileId) -> Option<&DefinedNames> {
+        self.defined_name_index
+            .get_or_init(|| self.build_defined_name_index(interner))
+            .get(&file.0)
+    }
+
+    fn build_defined_name_index(&self, interner: &Interner) -> HashMap<u32, DefinedNames> {
+        let name_of = |node: NodeId| match self.node(node).payload {
+            Payload::Name(symbol) => Some(symbol),
+            Payload::Cid(cid) => self.cid_names.get(cid as usize).copied(),
+            _ => None,
+        };
+        let units = self
+            .units
+            .iter()
+            .filter_map(|unit| Some((self.node(unit.root).span.file, unit.name?)));
+        let nodes = self.nodes.iter().enumerate().filter_map(|(idx, node)| {
+            let id = NodeId(idx as u32);
+            let binder = match node.kind {
+                NodeKind::Module | NodeKind::Block | NodeKind::Param => id,
+                NodeKind::Assign => self.children(id).first().copied()?,
+                _ => return None,
+            };
+            Some((node.span.file, name_of(binder)?))
+        });
+        let mut by_file: HashMap<u32, DefinedNames> = HashMap::default();
+        for (file, name) in units.chain(nodes) {
+            let names = by_file.entry(file.0).or_default();
+            if names.all.insert(name)
+                && !interner
+                    .resolve(name)
+                    .chars()
+                    .all(is_js_identifier_continue)
+            {
+                names.patterns.push(name);
+            }
+        }
+        by_file
     }
 
     /// Whether `scope` binds `name` as a parameter, assignment target, or

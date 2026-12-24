@@ -6,7 +6,7 @@
 //! not get mixed back into ordinary unit feature extraction.
 
 use nose_il::{Il, Interner, Lang, LitClass, NodeId, NodeKind, Payload, UnitKind};
-use nose_normalize::node_tag_valued;
+use nose_normalize::shape_tag_valued;
 
 use crate::{AbstractionHole, AbstractionWitness};
 
@@ -108,7 +108,7 @@ pub(crate) fn token_for(il: &Il, interner: &Interner, nid: NodeId, shape_tag: u6
         kind: n.kind,
         arity: il.children(nid).len().min(u16::MAX as usize) as u16,
         shape_tag,
-        exact_tag: node_tag_valued(n.kind, n.payload, interner),
+        exact_tag: shape_tag_valued(n.kind, n.payload, interner),
         literal: literal_class(n.payload),
         line: n.span.start_line,
     }

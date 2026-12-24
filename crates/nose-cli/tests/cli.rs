@@ -26,6 +26,8 @@ mod semantic_boundaries;
 mod semantic_core;
 #[path = "cli/semantic_idioms.rs"]
 mod semantic_idioms;
+#[path = "cli/unmodeled_constructs.rs"]
+mod unmodeled_constructs;
 #[path = "cli/watch.rs"]
 mod watch;
 

@@ -72,7 +72,7 @@ impl<'a> Builder<'a> {
             // (#410, experiments §CT). Keeping it opaque splits the two; `=== undefined` no longer
             // claims equivalence with either `?? ` or the membership-guarded `GetOrDefault`.
             let salt = combine(JS_STRICT_NULL_CMP_TAG, self.valued_subtree_hash(null_kid));
-            let eq = self.mk(ValOp::Opaque(salt), vec![value_side]);
+            let eq = self.opaque_comparison(salt, vec![value_side]);
             return Some(if op == Op::Ne as u32 {
                 self.mk(ValOp::Un(Op::Not as u32), vec![eq])
             } else {
@@ -92,7 +92,7 @@ impl<'a> Builder<'a> {
             {
                 args.swap(0, 1);
             }
-            return Some(self.mk(ValOp::Opaque(tag), args));
+            return Some(self.opaque_comparison(tag, args));
         }
         // Strict comparison the model expresses faithfully: the model's Eq IS
         // strict. Operands are already evaluated — don't evaluate them twice.
@@ -169,10 +169,7 @@ impl<'a> Builder<'a> {
             if args.iter().all(|&v| self.proven_numeric(v)) {
                 return self.mk(ValOp::Bin(op), args);
             }
-            return self.mk(
-                ValOp::Opaque(combine(JS_RELATIONAL_CMP_TAG, op as u64)),
-                args,
-            );
+            return self.opaque_comparison(combine(JS_RELATIONAL_CMP_TAG, op as u64), args);
         }
         if (op == Op::Add as u32 || op == Op::Sub as u32) && !self.plus_has_mixed_string_coercion()
         {
@@ -265,7 +262,16 @@ impl<'a> Builder<'a> {
             self.source_salted_hash(expr, SWIFT_UNPROVEN_NIL_COMPARISON_TAG),
             op as u64,
         );
+        self.unproven_keys.insert(salt);
         Some(self.mk(ValOp::Opaque(salt), vec![value, nil]))
+    }
+
+    /// A comparison the model keeps apart from `==`/`<` by its tag, but which evaluates like
+    /// one: it cannot fail beyond its operands.
+    fn opaque_comparison(&mut self, tag: u64, args: Vec<ValueId>) -> ValueId {
+        let value = self.mk(ValOp::Opaque(tag), args);
+        self.opaque_comparisons.insert(value);
+        value
     }
 
     fn source_node_is_null(&self, node: NodeId) -> bool {

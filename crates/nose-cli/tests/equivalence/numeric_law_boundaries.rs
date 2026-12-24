@@ -33,8 +33,9 @@ fn sound_recall_rules_converge_with_hard_negatives() {
         "~(a&b) and ~(a|b) are different functions"
     );
 
-    // max(max(a,b),c) ≡ max(a,max(b,c)) — associative on the ternary semantics
-    // (total for all inputs, incl. NaN). Hard negative: min vs max stays distinct.
+    // max(max(a,b),c) ≡ max(a,max(b,c)) for integers. Untyped operands merge too, by
+    // decision (coevo §CE), although NaN breaks it: (1, NaN, 0) gives 0 on the left and 1
+    // on the right. Hard negative: min vs max stays distinct.
     let max_l = "def f(a, b, c):\n    m = a if a > b else b\n    return m if m > c else c\n";
     let max_r = "def g(a, b, c):\n    n = b if b > c else c\n    return a if a > n else n\n";
     assert_eq!(

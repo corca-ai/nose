@@ -7,12 +7,10 @@ impl<'a> Lowering<'a> {
         expected: SourceFactKind,
     ) -> Option<EvidenceId> {
         let span = self.b.node(node).span;
-        self.evidence.iter().find_map(|record| {
-            (record.anchor == EvidenceAnchor::source_span(span)
-                && record.kind == EvidenceKind::Source(expected)
-                && record.status == EvidenceStatus::Asserted)
-                .then_some(record.id)
-        })
+        self.evidence_id_at(
+            EvidenceAnchor::source_span(span),
+            EvidenceKind::Source(expected),
+        )
     }
 
     pub(crate) fn source_call_evidence_id(
@@ -20,12 +18,10 @@ impl<'a> Lowering<'a> {
         span: Span,
         call: SourceCallKind,
     ) -> Option<EvidenceId> {
-        self.evidence.iter().find_map(|record| {
-            (record.anchor == EvidenceAnchor::source_span(span)
-                && record.kind == EvidenceKind::Source(SourceFactKind::Call(call))
-                && record.status == EvidenceStatus::Asserted)
-                .then_some(record.id)
-        })
+        self.evidence_id_at(
+            EvidenceAnchor::source_span(span),
+            EvidenceKind::Source(SourceFactKind::Call(call)),
+        )
     }
 
     pub(crate) fn record_imported_binding_symbol_for_node(
@@ -76,17 +72,9 @@ impl<'a> Lowering<'a> {
             return None;
         };
         let local_hash = stable_symbol_hash(self.interner.resolve(local));
-        self.evidence.iter().find_map(|record| {
-            (matches!(
-                record.anchor,
-                EvidenceAnchor::Binding {
-                    local_hash: anchor_hash,
-                    ..
-                } if anchor_hash == local_hash
-            ) && record.kind == EvidenceKind::Symbol(expected)
-                && record.status == EvidenceStatus::Asserted)
-                .then_some(record.id)
-        })
+        self.binding_evidence(local_hash)
+            .find(|record| record.kind == EvidenceKind::Symbol(expected))
+            .map(|record| record.id)
     }
 
     pub(crate) fn unshadowed_global_evidence_id(
@@ -96,15 +84,12 @@ impl<'a> Lowering<'a> {
     ) -> Option<EvidenceId> {
         let span = self.b.node(node).span;
         let kind = self.b.kind(node);
-        self.evidence.iter().find_map(|record| {
-            (record.anchor == EvidenceAnchor::node(span, kind)
-                && record.kind
-                    == EvidenceKind::Symbol(SymbolEvidenceKind::UnshadowedGlobal {
-                        name_hash: stable_symbol_hash(name),
-                    })
-                && record.status == EvidenceStatus::Asserted)
-                .then_some(record.id)
-        })
+        self.evidence_id_at(
+            EvidenceAnchor::node(span, kind),
+            EvidenceKind::Symbol(SymbolEvidenceKind::UnshadowedGlobal {
+                name_hash: stable_symbol_hash(name),
+            }),
+        )
     }
 
     pub(crate) fn qualified_global_evidence_id(
@@ -114,15 +99,12 @@ impl<'a> Lowering<'a> {
     ) -> Option<EvidenceId> {
         let span = self.b.node(node).span;
         let kind = self.b.kind(node);
-        self.evidence.iter().find_map(|record| {
-            (record.anchor == EvidenceAnchor::node(span, kind)
-                && record.kind
-                    == EvidenceKind::Symbol(SymbolEvidenceKind::QualifiedGlobal {
-                        path_hash: stable_symbol_hash(path),
-                    })
-                && record.status == EvidenceStatus::Asserted)
-                .then_some(record.id)
-        })
+        self.evidence_id_at(
+            EvidenceAnchor::node(span, kind),
+            EvidenceKind::Symbol(SymbolEvidenceKind::QualifiedGlobal {
+                path_hash: stable_symbol_hash(path),
+            }),
+        )
     }
 
     pub(crate) fn node_is_java_this_var(&self, node: NodeId) -> bool {
@@ -136,12 +118,10 @@ impl<'a> Lowering<'a> {
             return None;
         }
         let span = self.b.node(node).span;
-        self.evidence.iter().find_map(|record| {
-            (record.anchor == EvidenceAnchor::node(span, NodeKind::Var)
-                && record.kind == EvidenceKind::Place(PlaceEvidenceKind::SelfReceiver)
-                && record.status == EvidenceStatus::Asserted)
-                .then_some(record.id)
-        })
+        self.evidence_id_at(
+            EvidenceAnchor::node(span, NodeKind::Var),
+            EvidenceKind::Place(PlaceEvidenceKind::SelfReceiver),
+        )
     }
 
     pub(crate) fn non_overloadable_index_assignment_target(&self, node: NodeId) -> bool {
@@ -157,11 +137,10 @@ impl<'a> Lowering<'a> {
         };
         let span = self.b.node(node).span;
         let field_hash = stable_symbol_hash(self.interner.resolve(field));
-        self.evidence.iter().find_map(|record| {
-            (record.anchor == EvidenceAnchor::node(span, NodeKind::Field)
-                && record.kind == EvidenceKind::Place(PlaceEvidenceKind::SelfField { field_hash })
-                && record.status == EvidenceStatus::Asserted)
-                .then_some((field_hash, record.id))
-        })
+        let id = self.evidence_id_at(
+            EvidenceAnchor::node(span, NodeKind::Field),
+            EvidenceKind::Place(PlaceEvidenceKind::SelfField { field_hash }),
+        )?;
+        Some((field_hash, id))
     }
 }

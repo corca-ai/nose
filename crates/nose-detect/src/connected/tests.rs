@@ -1,4 +1,5 @@
 use super::*;
+use crate::units::collect_pre;
 use nose_il::{FileId, Lang};
 
 fn witness(
@@ -21,7 +22,7 @@ fn witness(
             })
             .unwrap_or_else(|| panic!("unit named {name}"));
         let mut preorder = Vec::new();
-        collect_preorder(&il, unit.root, &mut preorder);
+        collect_pre(&il, &interner, unit.root, &mut preorder);
         let span = il.node(unit.root).span;
         (
             mapped_tokens(&il, &interner, &preorder),
@@ -31,13 +32,6 @@ fn witness(
     let (left, left_span) = tokens(left_name);
     let (right, right_span) = tokens(right_name);
     connected_witness(&left, &right, left_span, right_span)
-}
-
-fn collect_preorder(il: &Il, root: NodeId, out: &mut Vec<NodeId>) {
-    out.push(root);
-    for &child in il.children(root) {
-        collect_preorder(il, child, out);
-    }
 }
 
 fn same_unit(source: &str, lang: Lang, name: &str) -> Option<ConnectedWitness> {
@@ -54,7 +48,7 @@ fn same_unit(source: &str, lang: Lang, name: &str) -> Option<ConnectedWitness> {
         })
         .unwrap_or_else(|| panic!("unit named {name}"));
     let mut preorder = Vec::new();
-    collect_preorder(&il, unit.root, &mut preorder);
+    collect_pre(&il, &interner, unit.root, &mut preorder);
     same_unit_witness(&mapped_tokens(&il, &interner, &preorder))
 }
 

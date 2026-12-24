@@ -1,11 +1,28 @@
-use crate::{cli_args::QueryArgs, query_options::DetectionMode};
+use crate::{cli_args::QueryArgs, path_utils::shell_word, query_options::DetectionMode};
 
 /// Replay inspection settings without gates or write operations.
 pub(crate) fn words(args: &QueryArgs) -> Vec<String> {
     let mut words = vec!["nose".into(), "query".into()];
     for path in &args.paths {
-        words.extend(["--root".into(), path.to_string_lossy().into_owned()]);
+        words.extend(flag("--root", &path.to_string_lossy()));
     }
+    words.extend(options(args));
+    words
+}
+
+/// A flag and its value. The argument parser accepts a value that starts with `-` only when
+/// `=` attaches it.
+pub(crate) fn flag(name: &str, value: &str) -> Vec<String> {
+    if value.starts_with('-') {
+        vec![format!("{name}={value}")]
+    } else {
+        vec![name.into(), value.into()]
+    }
+}
+
+/// [`words`] after the command and its roots.
+pub(crate) fn options(args: &QueryArgs) -> Vec<String> {
+    let mut words = Vec::new();
     if args.include_inline_suppressed {
         words.push("--include-inline-suppressed".into());
     }
@@ -20,7 +37,7 @@ pub(crate) fn words(args: &QueryArgs) -> Vec<String> {
         };
         words.extend(["--mode".into(), name]);
     }
-    for (flag, value) in [
+    for (name, value) in [
         ("--min-size", args.min_size.map(|n| n.to_string())),
         (
             "--max-candidate-pairs",
@@ -35,10 +52,10 @@ pub(crate) fn words(args: &QueryArgs) -> Vec<String> {
         ),
     ] {
         if let Some(value) = value {
-            words.extend([flag.into(), value]);
+            words.extend(flag(name, &value));
         }
     }
-    for (flag, value) in [
+    for (name, value) in [
         ("--config", &args.config),
         ("--baseline", &args.baseline),
         ("--ignore-file", &args.ignore_file),
@@ -46,33 +63,53 @@ pub(crate) fn words(args: &QueryArgs) -> Vec<String> {
         ("--semantic-pack-lock", &args.semantic_pack_lock),
     ] {
         if let Some(value) = value {
-            words.extend([flag.into(), value.to_string_lossy().into_owned()]);
+            words.extend(flag(name, &value.to_string_lossy()));
         }
     }
     for path in &args.semantic_pack {
-        words.extend([
-            "--semantic-pack".into(),
-            path.to_string_lossy().into_owned(),
-        ]);
+        words.extend(flag("--semantic-pack", &path.to_string_lossy()));
     }
     for glob in &args.exclude {
-        words.extend(["--exclude".into(), glob.clone()]);
+        words.extend(flag("--exclude", glob));
     }
     for glob in &args.generated_path {
-        words.extend(["--generated-path".into(), glob.clone()]);
+        words.extend(flag("--generated-path", glob));
     }
     words
 }
 
 /// Keep the caller's root spelling while sharing the option replay contract.
+/// `root_expression` is the display form; the result is safe to paste into a shell.
 pub(crate) fn path(args: &QueryArgs, root_expression: &str) -> String {
-    let options = words(args)
+    let positional = matches!(args.paths.as_slice(), [root]
+        if root.to_string_lossy() == root_expression && !root_expression.starts_with('-'));
+    let root_expression = if positional {
+        shell_word(root_expression)
+    } else {
+        args.paths
+            .iter()
+            .map(|root| {
+                let root = root.to_string_lossy();
+                let name = if root.starts_with('-') {
+                    "--root"
+                } else {
+                    "-r"
+                };
+                flag(name, &root)
+                    .iter()
+                    .map(|word| shell_word(word))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let options = options(args)
         .into_iter()
-        .skip(2 + 2 * args.paths.len())
         .map(|word| crate::path_utils::shell_quote(&word))
         .collect::<Vec<_>>();
     if options.is_empty() {
-        root_expression.into()
+        root_expression
     } else {
         format!("{root_expression} {}", options.join(" "))
     }

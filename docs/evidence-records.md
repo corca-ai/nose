@@ -620,6 +620,10 @@ First-party frontends now emit these facts as `EvidenceRecord`:
   local/module bindings whose initializer has asserted sequence or result-domain
   evidence and whose binding has no direct binding-write, receiver-mutation, or
   opaque-argument-escape risk under the current first-party evidence producers.
+  Those records see one file. A variable that another file can store to is
+  therefore no such binding: a Java field that is neither `final` nor
+  `private`, a Go package variable, and a C global that is neither `const` nor
+  `static`.
   Future packs and inference producers should use node or binding anchors for
   receiver-domain proof instead of selector spelling;
 - source-origin facts become `Source` evidence. JS/TS, Python, and Rust `await`
@@ -912,13 +916,13 @@ callers:
   provenance that depends on the importer import proof and copied provider
   evidence. Provider literal export safety is now a shared `nose-semantics`
   policy admitting concrete root literals, requiring sequence-surface proof for
-  literal containers, using Go zero-map literal/entry contracts for Go imported
-  map values, and requiring admitted `LibraryApi` proof for supported Java/Rust
-  map factories plus JS/TS `new Map(...)` and `new Set(...)` constructor
+  literal containers, and requiring admitted `LibraryApi` proof for supported
+  Java/Rust map factories plus JS/TS `new Map(...)` and `new Set(...)` constructor
   snapshots, while corpus-level module/export matching remains
   frontend-owned. Go namespace-member snapshots such as `tables.Lookup` are
-  consumer rewrites, not broad namespace proof: they require asserted namespace
-  import evidence, a unique provider export, no provider mutation/escape, no
+  consumer rewrites, not broad namespace proof: they require a provider `const`
+  (any file of its package can store to a `var`), asserted namespace import
+  evidence, a unique provider export, no provider mutation/escape, no
   consumer namespace rebinding or parameter shadowing, and no member write,
   receiver mutation, or opaque argument escape;
 - imported namespace/binding symbol proof for normalize idiom admission,

@@ -257,6 +257,24 @@ pub fn value_fingerprint_and_contracts_with_context(
     finish_fingerprint_contracts(b)
 }
 
+/// The variant of [`value_fingerprint_and_contracts`] for a loop, `if` or `try` region whose
+/// `header` statements run before `root`; see [`value_fingerprint_with_review`].
+pub fn region_fingerprint_and_contracts(
+    il: &Il,
+    root: NodeId,
+    header: &[NodeId],
+    interner: &Interner,
+    context: Option<&ValueFingerprintContext>,
+) -> (Vec<u64>, Vec<(u32, u32)>) {
+    let mut b = match context {
+        Some(context) => Builder::new_with_context(il, interner, context),
+        None => Builder::new(il, interner),
+    };
+    b.region_header = header.to_vec();
+    b.build_unit_with_context(root, context);
+    finish_fingerprint_contracts(b)
+}
+
 fn finish_fingerprint_contracts(mut b: Builder<'_>) -> (Vec<u64>, Vec<(u32, u32)>) {
     let fp = b.fingerprint_lits().0;
     b.contracts.sort_unstable();

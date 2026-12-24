@@ -43,6 +43,7 @@ impl<'a> Builder<'a> {
         };
         let k = self.eval(keyn, env);
         let entry = self.dict_entry(vec![k, rhs]);
+        self.use_calls(entry);
         let guard = self.path_cond();
         self.building.insert(c, Some((entry, guard)));
         true
@@ -138,6 +139,7 @@ impl<'a> Builder<'a> {
             return true;
         }
         let contrib = self.eval(items[0], env);
+        self.use_calls(contrib);
         let guard = self.path_cond();
         self.building.insert(c, Some((contrib, guard)));
         true
@@ -174,6 +176,7 @@ impl<'a> Builder<'a> {
             return true;
         }
         let contrib = self.eval(value, env);
+        self.use_calls(contrib);
         let guard = self.path_cond();
         self.building.insert(c, Some((contrib, guard)));
         true

@@ -57,11 +57,13 @@ pub(crate) fn strict_exact_safe_tree(
         // Declarative (CSS) units are constant, deterministic, effect-free data. A rule
         // is exact-safe iff it has no unparsed (`Raw`) construct, so recurse into the
         // rule but treat a declaration / selector (whose leaves are constant value
-        // tokens, lowered as `Lit(Name=raw text)`) as safe outright.
-        NodeKind::CssRule | NodeKind::HtmlElement | NodeKind::HtmlControl => il
-            .children(node)
-            .iter()
-            .all(|&c| strict_exact_safe_tree(il, interner, facts, c)),
+        // tokens, lowered as `Lit(Name=raw text)`) as safe outright. So is the header of a
+        // markup control, which the fingerprint compares verbatim.
+        NodeKind::CssRule | NodeKind::HtmlElement | NodeKind::HtmlControl => {
+            il.children(node).iter().all(|&c| {
+                il.kind(c) == NodeKind::Lit || strict_exact_safe_tree(il, interner, facts, c)
+            })
+        }
         NodeKind::CssDecl | NodeKind::CssSelector | NodeKind::HtmlAttr | NodeKind::HtmlText => true,
         NodeKind::Seq => {
             strict_exact_safe_seq(il, interner, node)

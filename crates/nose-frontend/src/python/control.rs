@@ -57,7 +57,7 @@ pub(super) fn lower_if(lo: &mut Lowering, node: TsNode) -> NodeId {
             "else_clause" => {
                 let b = alt
                     .child_by_field_name("body")
-                    .or_else(|| alt.named_child(0))
+                    .or_else(|| first_semantic_named_child(alt))
                     .map(|b| lower_block(lo, b, false))
                     .unwrap_or_else(|| lo.empty_block(lo.span(alt)));
                 else_node = Some(b);
@@ -135,87 +135,18 @@ fn preserve_loop_else(lo: &mut Lowering, node: TsNode, loop_id: NodeId) -> NodeI
         .or_else(|| first_semantic_named_child(clause))
         .map(|body| lower_block(lo, body, false))
         .unwrap_or_else(|| lo.empty_block(lo.span(clause)));
+    // The loop ends where its body ends; with the span of the whole statement, a region that
+    // shows the `else` would match a loop without one.
+    let mut loop_span = lo.span(node);
+    if let Some(end) = node.child_by_field_name("body").map(|body| lo.span(body)) {
+        loop_span.end_byte = end.end_byte;
+        loop_span.end_line = end.end_line;
+    }
+    let (kind, payload) = (lo.b.kind(loop_id), lo.b.payload(loop_id));
+    let children = lo.b.children(loop_id).to_vec();
+    let loop_id = lo.add(kind, payload, loop_span, &children);
     // Loop completion versus break is not yet modeled by the shared loop IL.
     opaque_statement(lo, node, &[loop_id, body])
-}
-pub(super) fn lower_match(lo: &mut Lowering, node: TsNode) -> NodeId {
-    let span = lo.span(node);
-    let subject = semantic_named_children(node)
-        .into_iter()
-        .find(|child| child.kind() != "block")
-        .map(|child| lower_expr(lo, child))
-        .unwrap_or_else(|| lo.empty_block(span));
-    let clauses: Vec<TsNode> = semantic_named_children(node)
-        .into_iter()
-        .flat_map(|child| semantic_named_children(child).into_iter())
-        .filter(|child| child.kind() == "case_clause")
-        .collect();
-
-    let mut acc = lo.empty_block(span);
-    for clause in clauses.into_iter().rev() {
-        let cspan = lo.span(clause);
-        let body = semantic_named_children(clause)
-            .into_iter()
-            .rev()
-            .find(|child| child.kind() == "block")
-            .map(|body| lower_block(lo, body, false))
-            .unwrap_or_else(|| lo.empty_block(cspan));
-        let Some(pattern) = semantic_named_children(clause)
-            .into_iter()
-            .find(|child| child.kind() == "case_pattern")
-        else {
-            acc = body;
-            continue;
-        };
-        let pattern_cond = semantic_named_children(pattern)
-            .first()
-            .and_then(|&child| lower_match_pattern_condition(lo, subject, child, cspan));
-        let guard_cond = semantic_named_children(clause)
-            .into_iter()
-            .find(|child| child.kind() == "if_clause")
-            .and_then(first_semantic_named_child)
-            .map(|guard| lower_expr(lo, guard));
-        let Some(cond) =
-            crate::lower::combine_optional_conditions(lo, cspan, pattern_cond, guard_cond)
-        else {
-            acc = body;
-            continue;
-        };
-        acc = lo.add(NodeKind::If, Payload::None, cspan, &[cond, body, acc]);
-    }
-    acc
-}
-pub(super) fn lower_match_pattern_condition(
-    lo: &mut Lowering,
-    subject: NodeId,
-    pattern: TsNode,
-    span: Span,
-) -> Option<NodeId> {
-    // In Python structural pattern matching, a bare identifier is a capture pattern
-    // (including `_`, the wildcard) rather than a value comparison. tree-sitter wraps
-    // bare captures as either `identifier` or a one-segment `dotted_name`; qualified
-    // dotted names like `Color.RED` remain value patterns.
-    if pattern.kind() == "identifier"
-        || (pattern.kind() == "dotted_name" && !lo.text(pattern).contains('.'))
-    {
-        return None;
-    }
-    if pattern.kind() == "union_pattern" {
-        let mut conditions = Vec::new();
-        for child in semantic_named_children(pattern) {
-            let cond = lower_match_pattern_condition(lo, subject, child, span)?;
-            conditions.push(cond);
-        }
-        return crate::lower::fold_or_conditions(lo, span, conditions);
-    }
-    if pattern.kind() == "as_pattern" {
-        return semantic_named_children(pattern)
-            .into_iter()
-            .find(|child| child.kind() != "as_pattern_target")
-            .and_then(|child| lower_match_pattern_condition(lo, subject, child, span));
-    }
-    let pat = lower_expr(lo, pattern);
-    Some(lo.add(NodeKind::BinOp, Payload::Op(Op::Eq), span, &[subject, pat]))
 }
 pub(super) fn lower_try(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
@@ -236,56 +167,143 @@ pub(super) fn lower_try(lo: &mut Lowering, node: TsNode) -> NodeId {
         }
     }
 
-    // Concatenate all except-clause bodies into one handler block.
-    let mut handler_stmts = Vec::new();
+    let mut clauses = Vec::new();
     let mut finally_block = None;
     for child in semantic_named_children(node) {
-        match child.kind() {
-            "else_clause" => {
-                if let Some(b) = semantic_named_children(child)
-                    .into_iter()
-                    .find(|n| n.kind() == "block")
-                {
-                    for s in semantic_named_children(b) {
-                        if let Some(id) = lower_stmt(lo, s, false) {
-                            body_stmts.push(id);
-                        }
+        let block = semantic_named_children(child)
+            .into_iter()
+            .rev()
+            .find(|part| part.kind() == "block");
+        match (child.kind(), block) {
+            ("else_clause", Some(block)) => {
+                for s in semantic_named_children(block) {
+                    if let Some(id) = lower_stmt(lo, s, false) {
+                        body_stmts.push(id);
                     }
                 }
             }
-            "except_clause" | "except_group_clause" => {
-                if let Some(b) = child.child_by_field_name("body").or_else(|| {
-                    // body is usually the last block child
-                    semantic_named_children(child)
-                        .into_iter()
-                        .rev()
-                        .find(|n| n.kind() == "block")
-                }) {
-                    for s in semantic_named_children(b) {
-                        if let Some(id) = lower_stmt(lo, s, false) {
-                            handler_stmts.push(id);
-                        }
-                    }
-                }
+            ("except_clause", block) => {
+                let block = block
+                    .map(|block| lower_block(lo, block, false))
+                    .unwrap_or_else(|| lo.empty_block(lo.span(child)));
+                let (types, value) = caught_types(lo, child);
+                clauses.push(crate::lower::HandlerClause {
+                    span: lo.span(child),
+                    types,
+                    value,
+                    binding: child
+                        .child_by_field_name("alias")
+                        .or_else(|| first_semantic_named_child(child).and_then(alias_target))
+                        .map(|name| lower_expr(lo, name)),
+                    block,
+                });
             }
-            "finally_clause" => {
-                if let Some(b) = semantic_named_children(child)
-                    .into_iter()
-                    .find(|n| n.kind() == "block")
-                {
-                    finally_block = Some(lower_block(lo, b, false));
-                }
-            }
+            ("finally_clause", Some(block)) => finally_block = Some(lower_block(lo, block, false)),
             _ => {}
         }
     }
 
     let body = lo.add(NodeKind::Block, Payload::None, span, &body_stmts);
     let mut kids = vec![body];
-    let handler = lo.add(NodeKind::Block, Payload::None, span, &handler_stmts);
-    kids.push(handler);
+    kids.push(crate::lower::exception_handler(lo, span, clauses));
     if let Some(f) = finally_block {
         kids.push(f);
     }
     lo.add(NodeKind::Try, Payload::None, span, &kids)
+}
+/// The target in `value as target`.
+pub(super) fn alias_target(node: TsNode) -> Option<TsNode> {
+    let target = node.child_by_field_name("alias")?;
+    first_semantic_named_child(target).or(Some(target))
+}
+/// The types an `except` clause names, without the variable it binds: as written, or with a value if
+/// a variable stands for them. `except Exception` counts as catching everything, like a bare
+/// `except`.
+fn caught_types(lo: &mut Lowering, clause: TsNode) -> (Option<String>, Option<NodeId>) {
+    let mut cursor = clause.walk();
+    let caught: Vec<TsNode> = clause
+        .children_by_field_name("value", &mut cursor)
+        .map(|caught| match caught.kind() {
+            "as_pattern" => first_semantic_named_child(caught).unwrap_or(caught),
+            _ => caught,
+        })
+        .collect();
+    if caught.is_empty() {
+        return (None, None);
+    }
+    // `except*` runs for the matching part of an exception group and lets the rest go on.
+    let group = match crate::lower::has_direct_token(clause, "*") {
+        true => "* ",
+        false => "",
+    };
+    if caught.iter().any(|&it| reads_file_variable(lo, it)) {
+        let values: Vec<NodeId> = caught.into_iter().map(|it| lower_expr(lo, it)).collect();
+        let value = match values.as_slice() {
+            [value] => *value,
+            _ => lo.add(NodeKind::Seq, Payload::None, lo.span(clause), &values),
+        };
+        return (Some(group.to_string()), Some(value));
+    }
+    let types: Vec<String> = caught.iter().map(|&it| lo.type_spelling(it)).collect();
+    let types = types.join(", ");
+    let everything = group.is_empty() && matches!(types.as_str(), "Exception" | "BaseException");
+    ((!everything).then(|| format!("{group}{types}")), None)
+}
+
+/// Whether `expression` reads a name that is a parameter or is assigned somewhere in the file. Any
+/// other name is a builtin, an import or a class, which its spelling identifies.
+fn reads_file_variable(lo: &Lowering, expression: TsNode) -> bool {
+    let variables = lo.python_variables.get_or_init(|| {
+        let mut root = expression;
+        while let Some(parent) = root.parent() {
+            root = parent;
+        }
+        let mut names = rustc_hash::FxHashSet::default();
+        crate::lower::visit_named(root, |around, node, cursor| {
+            let parent = around.last().map_or("", |parent| parent.kind());
+            if node.kind() == "identifier" && binds_name(parent, cursor.field_name()) {
+                names.insert(lo.sym(lo.text(node)));
+            }
+        });
+        names
+    });
+    let mut pending = vec![expression];
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            "identifier" if variables.contains(&lo.sym(lo.text(node))) => return true,
+            "attribute" => pending.extend(node.child_by_field_name("object")),
+            _ => pending.extend(semantic_named_children(node)),
+        }
+    }
+    false
+}
+
+/// Whether a name in `field` of a `parent` node is a parameter or the target of an assignment.
+fn binds_name(parent: &str, field: Option<&str>) -> bool {
+    match parent {
+        "assignment" | "for_statement" | "for_in_clause" => field == Some("left"),
+        "default_parameter" | "typed_default_parameter" | "named_expression" => {
+            field == Some("name")
+        }
+        "parameters"
+        | "lambda_parameters"
+        | "typed_parameter"
+        | "pattern_list"
+        | "tuple_pattern"
+        | "list_pattern"
+        | "list_splat_pattern"
+        | "dictionary_splat_pattern"
+        | "as_pattern_target" => true,
+        _ => false,
+    }
+}
+
+/// `block` with `stmts` before its own statements.
+pub(super) fn prepend(lo: &mut Lowering, stmts: &[NodeId], block: NodeId) -> NodeId {
+    if stmts.is_empty() {
+        return block;
+    }
+    let stmts = [stmts, lo.b.children(block)].concat();
+    let whole = lo.b.node(block).span;
+    lo.add(NodeKind::Block, Payload::None, whole, &stmts)
 }

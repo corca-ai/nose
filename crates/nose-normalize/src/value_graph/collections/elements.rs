@@ -10,19 +10,25 @@ impl<'a> Builder<'a> {
 
     fn hof_emitted_elem(&mut self, coll: ValueId) -> Option<ValueId> {
         let (emitted, predicate) = self.hof_emitted_elem_with_pred(coll)?;
-        predicate.is_none().then_some(emitted)
+        // Fusion would name the mapped source's element after the one an outer loop holds.
+        (predicate.is_none() && !self.reads_active_source(emitted)).then_some(emitted)
     }
 
     fn raw_elem(&mut self, coll: ValueId) -> ValueId {
-        self.mk(ValOp::Elem(self.vhash[coll as usize]), vec![coll])
+        let key = self.iteration_key(self.vhash[coll as usize]);
+        self.mk(ValOp::Elem(key), vec![coll])
     }
 
     pub(in crate::value_graph) fn collection_elem_with_pred(
         &mut self,
         coll: ValueId,
     ) -> (ValueId, Option<ValueId>) {
-        if let Some(parts) = self.hof_emitted_elem_with_pred(coll) {
-            return parts;
+        if let Some((emitted, predicate)) = self.hof_emitted_elem_with_pred(coll) {
+            if !self.reads_active_source(emitted)
+                && !predicate.is_some_and(|p| self.reads_active_source(p))
+            {
+                return (emitted, predicate);
+            }
         }
         (self.raw_elem(coll), None)
     }
@@ -114,7 +120,74 @@ impl<'a> Builder<'a> {
     /// `while`, and `for i, _ in enumerate(xs)` all bind their index variable to this,
     /// so they converge — and `C[Idx(C)]` rewrites to `Elem(C)`.
     pub(in crate::value_graph) fn idx(&mut self, coll: ValueId) -> ValueId {
-        self.mk(ValOp::Idx(self.vhash[coll as usize]), vec![coll])
+        let key = self.iteration_key(self.vhash[coll as usize]);
+        self.mk(ValOp::Idx(key), vec![coll])
+    }
+
+    /// The index of a loop that counts up to `bound` instead of a collection's length. The
+    /// loop's guard sink records that range, so the index covers every collection it subscripts.
+    pub(in crate::value_graph) fn bound_idx(&mut self, cmp: u32, bound: ValueId) -> ValueId {
+        let cmp = self.int_const(cmp);
+        let key = self.iteration_key(self.bound_source(bound, cmp));
+        self.mk(ValOp::Idx(key), vec![bound, cmp])
+    }
+
+    /// Whether `index` visits all of `coll`. `for i in range(len(xs))` says nothing about the
+    /// length of `ys`, so on its own `ys[i]` is not "each element of `ys`". Arrays read
+    /// together (`xs[i] * ys[i]`) are taken as equally long, which is what makes the loop
+    /// converge with `zip(xs, ys)`; the length has to come from the first of them, so that
+    /// `range(len(xs))` and `range(len(ys))` stay apart.
+    pub(in crate::value_graph) fn index_covers(&self, index: ValueId, coll: ValueId) -> bool {
+        match self.nodes[index as usize].args[..] {
+            [own] if own == coll => true,
+            [own] => {
+                (own < coll && self.paired_indices.contains(&index))
+                    || self.share_length_contract(own, coll)
+            }
+            [_bound, _cmp] => true,
+            _ => false,
+        }
+    }
+
+    /// Record whether the current loop reads the collection behind `index` at that index.
+    pub(in crate::value_graph) fn set_index_paired(&mut self, index: ValueId, paired: bool) {
+        if paired {
+            self.paired_indices.insert(index);
+        } else {
+            self.paired_indices.remove(&index);
+        }
+    }
+
+    /// Whether `node` contains `coll[cid]`, for the collection expression `coll`.
+    pub(in crate::value_graph) fn subscripts_with(
+        &mut self,
+        node: NodeId,
+        coll: NodeId,
+        cid: u32,
+    ) -> bool {
+        let kids = self.il.children(node).to_vec();
+        if let (NodeKind::Index, [base, index]) = (self.il.kind(node), &kids[..]) {
+            if self.il.kind(*index) == NodeKind::Var
+                && self.il.node(*index).payload == Payload::Cid(cid)
+                && self.valued_subtree_hash(*base) == self.valued_subtree_hash(coll)
+            {
+                return true;
+            }
+        }
+        kids.into_iter().any(|k| self.subscripts_with(k, coll, cid))
+    }
+
+    /// `(a, b, n)`: under the pointer-length contract `n` is the length of both arrays.
+    fn share_length_contract(&self, a: ValueId, b: ValueId) -> bool {
+        let (Some(a), Some(b)) = (self.input_key(a), self.input_key(b)) else {
+            return false;
+        };
+        a < 2
+            && b < 2
+            && self
+                .contracts
+                .iter()
+                .any(|&(array, n)| array == a && n == 2)
     }
 
     /// The canonical-id variables of a loop pattern: a single `Var`, or the elements

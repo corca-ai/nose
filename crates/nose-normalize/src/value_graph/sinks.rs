@@ -14,6 +14,8 @@ impl<'a> Builder<'a> {
         // all outstanding indexed-element read-forwards (#337). The just-emitted indexed write
         // re-installs its own forward AFTER this, via `record_index_write`.
         self.index_env.clear();
+        self.settle_calls(Some(v));
+        self.pass_effect();
         let ord = self.next_effect_ordinal();
         let g = self.guarded(v);
         self.sinks.push(Sink::ordered_effect(g, ord));
@@ -89,7 +91,12 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn guarded(&mut self, v: ValueId) -> ValueId {
-        match self.path_cond() {
+        let condition = self.path_cond();
+        self.guarded_by(condition, v)
+    }
+
+    pub(super) fn guarded_by(&mut self, condition: Option<ValueId>, v: ValueId) -> ValueId {
+        match condition {
             None => v,
             Some(pc) => {
                 let bot = self.sentinel_const(sentinel::BOTTOM);

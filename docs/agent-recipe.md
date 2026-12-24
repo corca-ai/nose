@@ -85,12 +85,14 @@ Read the fields in this order — each step either decides or narrows:
    non-default `surface` value *is* the demotion reason — a decidable classification, not a
    worthiness verdict: `shallow` (the extracted helper would be mostly parameters), `declaration`
    (only import/include/use/re-export spans), `generated` (every location in generated-header
-   source or CSS source-plus-compiled/minified build pipeline), and `divergence`/`hidden`
+   source, under a conventional vendored/generated path, or CSS source-plus-compiled/minified build
+   pipeline), and `divergence`/`hidden`
    (divergence-hazard or proof-only diagnostics, too small to extract).
    A default-surface family carries `surface == "default"`.
-2. **Generated/vendored.** The `generated` surface already flags generated-header families and CSS
-   source-plus-compiled/minified build pipelines; also drop families whose paths are vendored
-   (`vendor/`, `.min.`, `*.pb.go`, lockfiles). A *partly* generated family keeps a ranked surface
+2. **Generated/vendored.** The `generated` surface already flags generated-header families,
+   conventional vendored/generated paths (`vendor/`, `build/`, `.min.`, `*.pb.go`, …), and CSS
+   source-plus-compiled/minified build pipelines; also drop families your project vendors under
+   other names. A *partly* generated family keeps a ranked surface
    unless it is a CSS build pipeline — hand-written logic leaking into ordinary generated output is
    a real finding, so keep it.
 3. **Why did it merge — `witness`.**

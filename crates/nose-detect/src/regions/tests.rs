@@ -307,6 +307,7 @@ fn shared_analysis_key_uses_the_selected_review_values() {
         values: reference.value.clone(),
         returns: reference.returns.clone(),
         cond_sinks: reference.cond_sinks.clone(),
+        unproven: Vec::new(),
     });
     changed.value.push(u64::MAX);
     changed.returns.push(u64::MAX);
@@ -384,6 +385,7 @@ fn exact_value_evidence_keeps_selected_review_overrides() {
         values: vec![u64::MAX],
         returns: vec![1],
         cond_sinks: vec![2],
+        unproven: Vec::new(),
     });
     assert_ne!(unit_analysis_key(&changed), unit_analysis_key(&reference));
     assert_eq!(

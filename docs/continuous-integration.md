@@ -200,6 +200,10 @@ repositories also need GitHub Code Security enabled. Public fork pull requests u
 not receive a token that can write code-scanning results, so PR workflows should not use
 `pull_request_target` as a workaround for untrusted code.
 
+Locations are percent-encoded URIs, relative for a relative root (`src`, `.`) and `file://`
+for an absolute root outside the working directory. Run from the repository root with a
+relative path so annotations resolve.
+
 **Pass `top=0` for a complete upload.** Every output format truncates to the row limit —
 `top=N` (default 30); `top=0` means *all*.
 Without it a repo with more than 30 families uploads only the first 30. The SARIF run records

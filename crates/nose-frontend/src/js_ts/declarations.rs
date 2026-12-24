@@ -1,8 +1,9 @@
 use super::expressions::lower_expr;
-use super::globals::js_binding_shadows_at;
+use super::outer_names::with_outer_names;
+use super::shadowing::js_binding_shadows_at;
 use super::syntax::static_string_key;
 use super::{lower_block, lower_stmt};
-use crate::lower::Lowering;
+use crate::lower::{first_named_non_comment, last_named_non_comment, Lowering};
 use crate::tree_sitter_ext::child_at;
 use nose_il::{
     stable_symbol_hash, EvidenceAnchor, EvidenceKind, LitClass, NodeId, NodeKind, Payload,
@@ -10,24 +11,40 @@ use nose_il::{
     SymbolEvidenceKind, UnitBodyKind, UnitDomain, UnitDomains, UnitEvidenceFlag, UnitKind,
     UnitOrigin, UnitSubkind,
 };
+use std::borrow::Cow;
 use tree_sitter::Node as TsNode;
 
 pub(super) fn lower_func(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
-    let span = lo.span(node);
-    let is_async = node_has_async_modifier(node);
-    crate::lower::function_unit(lo, node, method, lower_params, |lo, body| {
-        let lowered = lower_func_body(lo, body);
-        if is_async {
-            lo.protocol_boundary(
-                span,
-                SourceProtocolKind::AsyncFunction,
-                "async_function",
-                &[lowered],
-            )
-        } else {
-            lowered
-        }
+    with_outer_names(lo, node, |lo| {
+        crate::lower::function_unit(lo, node, method, lower_params, |lo, body| {
+            lower_modified_func_body(lo, node, body)
+        })
     })
+}
+
+/// The body of `function`, with the boundary that its `async` or `*` modifier adds.
+fn lower_modified_func_body(lo: &mut Lowering, function: TsNode, body: TsNode) -> NodeId {
+    let span = lo.span(function);
+    let mut lowered = lower_func_body(lo, body);
+    if crate::lower::node_has_child_kind(function, "*") {
+        // Calling a generator runs nothing, even without a `yield` in its body.
+        let generator = lo.raw("generator_function", span, &[]);
+        lowered = lo.add(
+            NodeKind::Block,
+            Payload::None,
+            lo.span(body),
+            &[generator, lowered],
+        );
+    }
+    if crate::lower::node_has_child_kind(function, "async") {
+        lowered = lo.protocol_boundary(
+            span,
+            SourceProtocolKind::AsyncFunction,
+            "async_function",
+            &[lowered],
+        );
+    }
+    lowered
 }
 
 /// A function body is normally a `statement_block`, but arrow functions may have
@@ -214,7 +231,7 @@ fn lower_params(lo: &mut Lowering, params: TsNode, out: &mut Vec<NodeId>) {
 fn lower_param(lo: &mut Lowering, param: TsNode, out: &mut Vec<NodeId>) {
     let span = lo.span(param);
     let payload = param_name(lo, param)
-        .map(|name| Payload::Name(lo.sym(name)))
+        .map(|name| Payload::Name(lo.sym(&name)))
         .unwrap_or(Payload::None);
     if let Some(domain) = lo.type_domain_from_text_with_dependencies(lo.text(param)) {
         lo.record_param_domain_resolution(span, domain);
@@ -249,7 +266,7 @@ fn non_plain_parameter_shape(lo: &mut Lowering, param: TsNode) -> Vec<NodeId> {
         .and_then(|assignment| {
             assignment
                 .child_by_field_name("right")
-                .or_else(|| assignment.named_child(1))
+                .or_else(|| last_named_non_comment(assignment))
         })
         .or_else(|| {
             (surface == "js_default_parameter")
@@ -270,7 +287,7 @@ fn plain_parameter_identifier(param: TsNode) -> bool {
         && param.child_by_field_name("value").is_none()
         && param
             .child_by_field_name("pattern")
-            .or_else(|| param.named_child(0))
+            .or_else(|| first_named_non_comment(param))
             .is_some_and(|pattern| matches!(pattern.kind(), "identifier" | "undefined"))
 }
 
@@ -285,16 +302,15 @@ fn first_named_descendant_of_kind<'a>(root: TsNode<'a>, expected: &[&str]) -> Op
     None
 }
 
-fn param_name<'a>(lo: &Lowering<'a>, p: TsNode<'a>) -> Option<&'a str> {
-    match p.kind() {
-        "identifier" | "shorthand_property_identifier_pattern" | "undefined" => Some(lo.text(p)),
+fn param_name<'a>(lo: &Lowering<'a>, p: TsNode<'a>) -> Option<Cow<'a, str>> {
+    let name = match p.kind() {
+        "identifier" | "shorthand_property_identifier_pattern" | "undefined" => Some(p),
         "required_parameter" | "optional_parameter" => p
             .child_by_field_name("pattern")
-            .or_else(|| p.named_child(0))
-            .map(|n| lo.text(n)),
-        "rest_pattern" | "assignment_pattern" => p.named_child(0).map(|n| lo.text(n)),
-        _ => p.named_child(0).map(|n| lo.text(n)),
-    }
+            .or_else(|| first_named_non_comment(p)),
+        _ => first_named_non_comment(p),
+    };
+    name.map(|name| lo.scoped_name(name))
 }
 
 pub(super) fn lower_var_decl(lo: &mut Lowering, node: TsNode) -> NodeId {
@@ -421,8 +437,7 @@ fn object_pattern_projections<'a>(
 fn object_pattern_projection(lo: &Lowering, node: TsNode) -> Option<(String, String)> {
     match node.kind() {
         "shorthand_property_identifier_pattern" => {
-            let name = lo.text(node).to_string();
-            Some((name.clone(), name))
+            Some((lo.text(node).to_string(), lo.scoped_name(node).into_owned()))
         }
         "pair_pattern" => {
             let kids = Lowering::named_children(node);
@@ -440,7 +455,7 @@ fn object_pattern_projection(lo: &Lowering, node: TsNode) -> Option<(String, Str
 fn binding_pattern_name(lo: &Lowering, node: TsNode) -> Option<String> {
     match node.kind() {
         "identifier" | "shorthand_property_identifier_pattern" | "property_identifier" => {
-            Some(lo.text(node).to_string())
+            Some(lo.scoped_name(node).into_owned())
         }
         _ => None,
     }
@@ -502,10 +517,6 @@ fn is_func_value(kind: &str) -> bool {
     )
 }
 
-fn node_has_async_modifier(node: TsNode) -> bool {
-    crate::lower::node_has_child_kind(node, "async")
-}
-
 /// Lower a function-valued expression as a named `Func` unit (params + body),
 /// registering it for detection. Mirrors `lower_func`/`lower_arrow` but takes the
 /// binding name explicitly (arrow/function expressions have no own name).
@@ -515,28 +526,7 @@ pub(super) fn lower_func_value(
     name: Option<nose_il::Symbol>,
 ) -> NodeId {
     let span = lo.span(node);
-    let is_async = node_has_async_modifier(node);
-    let mut kids = Vec::new();
-    if let Some(params) = node
-        .child_by_field_name("parameters")
-        .or_else(|| node.child_by_field_name("parameter"))
-    {
-        lower_params(lo, params, &mut kids);
-    }
-    let body = match node.child_by_field_name("body") {
-        Some(b) => lower_func_body(lo, b),
-        None => lo.empty_block(span),
-    };
-    if is_async {
-        kids.push(lo.protocol_boundary(
-            span,
-            SourceProtocolKind::AsyncFunction,
-            "async_function",
-            &[body],
-        ));
-    } else {
-        kids.push(body);
-    }
+    let kids = with_outer_names(lo, node, |lo| lower_params_and_body(lo, node));
     let func = lo.add(NodeKind::Func, Payload::None, span, &kids);
     lo.push_unit(func, UnitKind::Function, name);
     func
@@ -544,27 +534,25 @@ pub(super) fn lower_func_value(
 
 pub(super) fn lower_arrow(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let is_async = node_has_async_modifier(node);
+    // Inside a function, a closure shares the names of that function.
+    let kids = match lo.global_decls.is_empty() {
+        true => with_outer_names(lo, node, |lo| lower_params_and_body(lo, node)),
+        false => lower_params_and_body(lo, node),
+    };
+    lo.add(NodeKind::Lambda, Payload::None, span, &kids)
+}
+
+fn lower_params_and_body(lo: &mut Lowering, function: TsNode) -> Vec<NodeId> {
     let mut kids = Vec::new();
-    if let Some(params) = node
+    if let Some(params) = function
         .child_by_field_name("parameters")
-        .or_else(|| node.child_by_field_name("parameter"))
+        .or_else(|| function.child_by_field_name("parameter"))
     {
         lower_params(lo, params, &mut kids);
     }
-    let body = match node.child_by_field_name("body") {
-        Some(b) => lower_func_body(lo, b),
-        None => lo.empty_block(span),
-    };
-    if is_async {
-        kids.push(lo.protocol_boundary(
-            span,
-            SourceProtocolKind::AsyncFunction,
-            "async_function",
-            &[body],
-        ));
-    } else {
-        kids.push(body);
-    }
-    lo.add(NodeKind::Lambda, Payload::None, span, &kids)
+    kids.push(match function.child_by_field_name("body") {
+        Some(body) => lower_modified_func_body(lo, function, body),
+        None => lo.empty_block(lo.span(function)),
+    });
+    kids
 }

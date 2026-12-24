@@ -49,13 +49,17 @@ impl<'a> Builder<'a> {
         if let Some(&cond) = kids.first() {
             a.push(self.eval(cond, env));
         }
+        let calls = self.call_point();
+        let mut other_calls = BranchCalls::default();
         for &branch in kids.iter().skip(1).take(2) {
+            other_calls = self.take_branch_calls(calls, false);
             let mut branch_env = env.clone();
             let value = self
                 .eval_block_return(branch, &mut branch_env)
                 .unwrap_or_else(|| self.eval(branch, env));
             a.push(value);
         }
+        self.join_branch_calls(calls, other_calls);
         // abs/min/max idiom recognition happens in `mk(Phi, …)` so it applies to
         // both the ternary and the equivalent if/else-assign form uniformly.
         self.mk(ValOp::Phi, a)

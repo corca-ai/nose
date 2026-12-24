@@ -1,24 +1,31 @@
 use super::*;
-use crate::tree_sitter_ext::last_named_child;
 
 pub(super) fn lower_assign(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let compound = node.kind() == "operator_assignment";
+    if compound {
+        if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {
+            return raw;
+        }
+    }
     let span = lo.span(node);
-    let l = node
-        .child_by_field_name("left")
-        .map(|x| lower_expr(lo, x))
+    let left = node.child_by_field_name("left");
+    let l = left
+        .map(|x| match compound {
+            true => crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, x)),
+            false => lower_expr(lo, x),
+        })
         .unwrap_or_else(|| lo.empty_block(span));
     let r = node
         .child_by_field_name("right")
         .map(|x| lower_expr(lo, x))
         .unwrap_or_else(|| lo.empty_block(span));
-    if node.kind() == "operator_assignment" {
+    if compound {
         let opt = node
             .child_by_field_name("operator")
             .map(|o| lo.text(o))
             .unwrap_or("+=");
-        let l2 = node
-            .child_by_field_name("left")
-            .map(|x| lower_expr(lo, x))
+        let l2 = left
+            .map(|x| crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, x)))
             .unwrap_or_else(|| lo.empty_block(span));
         // An unmapped compound operator keeps its own raw shape — dropping the
         // operator would merge it with `x = y`.
@@ -44,7 +51,7 @@ pub(super) fn lower_string(lo: &mut Lowering, node: TsNode) -> NodeId {
     }
     let has_string_parts = children
         .iter()
-        .any(|c| matches!(c.kind(), "string_content" | "interpolation"));
+        .any(|c| is_string_text(c.kind()) || c.kind() == "interpolation");
     if !has_string_parts {
         let text = lo.text(node);
         if matches!(
@@ -58,9 +65,11 @@ pub(super) fn lower_string(lo: &mut Lowering, node: TsNode) -> NodeId {
     let mut parts = Vec::new();
     for child in children {
         match child.kind() {
-            "string_content" => parts.push(lo.str_content(lo.text(child), lo.span(child))),
+            kind if is_string_text(kind) => {
+                parts.push(lo.str_content(lo.text(child), lo.span(child)));
+            }
             "interpolation" => {
-                if let Some(expr) = child.named_child(0) {
+                if let Some(expr) = first_named_non_comment(child) {
                     parts.push(lower_expr(lo, expr));
                 }
             }
@@ -72,11 +81,36 @@ pub(super) fn lower_string(lo: &mut Lowering, node: TsNode) -> NodeId {
         .reduce(|acc, part| lo.add(NodeKind::BinOp, Payload::Op(Op::Add), span, &[acc, part]))
         .unwrap_or_else(|| lo.str_content("", span))
 }
+fn is_string_text(kind: &str) -> bool {
+    matches!(
+        kind,
+        "string_content" | "escape_sequence" | "heredoc_content"
+    )
+}
+/// `*args` / `**kw` / `&blk` are not the plain argument `args`.
+fn lower_spread_argument(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
+    let operand = first_named_non_comment(node)
+        .map(|operand| lower_expr(lo, operand))
+        .unwrap_or_else(|| lo.empty_block(span));
+    let marker = match node.kind() {
+        "splat_argument" => lo.sym("*"),
+        "hash_splat_argument" => lo.sym("**"),
+        _ => return lo.tagged_operand("ruby_block_argument", span, operand),
+    };
+    lo.add(NodeKind::Splat, Payload::Name(marker), span, &[operand])
+}
+
 pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     match node.kind() {
-        "identifier" | "constant" | "instance_variable" | "class_variable" | "global_variable"
-        | "self" => lo.var(lo.text(node), span),
+        "identifier" | "constant" | "self" => lo.var(lo.text(node), span),
+        // A store to `@x`, `@@x` or `$x` outlives the method. As a plain variable it would be
+        // renamed together with the locals.
+        "instance_variable" | "class_variable" | "global_variable" => {
+            let place = lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]);
+            lo.tagged_operand(lo.text(node), span, place)
+        }
         "integer" => lo.int_lit(lo.text(node), span),
         "float" => lo.float_lit(lo.text(node), span),
         "character" => {
@@ -126,10 +160,12 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "pair" => lower_hash_pair(lo, node),
         "block" | "do_block" => lower_block_lambda(lo, node),
         "lambda" => lower_arrow_lambda(lo, node),
-        "parenthesized_statements" => node
-            .named_child(0)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "parenthesized_statements" => match Lowering::named_children(node).as_slice() {
+            [] => lo.empty_block(span),
+            [only] => lower_expr(lo, *only),
+            // `(a.go; b)` runs every statement and has the value of the last one.
+            _ => block_of(lo, node),
+        },
         "if" | "unless" => lower_if(lo, node),
         "case" => lower_case(lo, node),
         // A guard modifier in expression/tail position (Ruby's implicit return lowers
@@ -139,11 +175,9 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "conditional" | "ternary" => crate::lower::conditional_expression(lo, node, lower_expr),
         // Adjacent string literals (`"a" "b"`) concatenate to one string.
         "chained_string" => lower_string(lo, node),
-        // `*args` / `&blk` / `**kw` argument forms — lower the wrapped expression.
-        "splat_argument" | "block_argument" | "hash_splat_argument" => node
-            .named_child(0)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "splat_argument" | "hash_splat_argument" | "block_argument" => {
+            lower_spread_argument(lo, node)
+        }
         // `Foo::Bar` — a qualified name; treat as one Var atom (robust to nesting).
         "scope_resolution" => lo.var(lo.text(node), span),
         "regex" => lower_regex(lo, node),
@@ -180,7 +214,7 @@ fn lower_regex(lo: &mut Lowering, node: TsNode) -> NodeId {
     let interpolations = Lowering::named_children(node)
         .into_iter()
         .filter(|child| child.kind() == "interpolation")
-        .filter_map(|interpolation| interpolation.named_child(0))
+        .filter_map(first_named_non_comment)
         .map(|value| lower_expr(lo, value))
         .collect::<Vec<_>>();
     if interpolations.is_empty() {
@@ -321,7 +355,7 @@ pub(super) fn ruby_bin_op(text: &str) -> Option<Op> {
 }
 pub(super) fn lower_unary(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let operand = last_named_child(node)
+    let operand = last_named_non_comment(node)
         .map(|o| lower_expr(lo, o))
         .unwrap_or_else(|| lo.empty_block(span));
     // Map by the operator token, not the leading byte: `+`→Pos, `-`→Neg,
@@ -331,6 +365,7 @@ pub(super) fn lower_unary(lo: &mut Lowering, node: TsNode) -> NodeId {
         Some("+") => Op::Pos,
         Some("~") => Op::BitNot,
         Some("!") | Some("not") => Op::Not,
+        Some("defined?") => return lo.tagged_operand("ruby_defined", span, operand),
         _ => Op::Neg,
     };
     lo.add(NodeKind::UnOp, Payload::Op(op), span, &[operand])

@@ -19,11 +19,12 @@ pub(super) fn lower_empty_java_collection_constructor(
     };
     let uses_simple_type = type_name == type_ref.simple_type();
     if uses_simple_type {
-        let root = java_root(node);
-        if !java_tree_resolves_simple_type(lo, root, type_ref.module(), type_ref.simple_type()) {
-            return None;
-        }
-        if java_tree_declares_type(lo, root, type_ref.simple_type()) {
+        let names = java_type_names(lo, node);
+        let import = names.import_resolution(type_ref.module(), type_ref.simple_type());
+        if !(import.exact || import.wildcard)
+            || import.conflict
+            || names.declares(type_ref.simple_type())
+        {
             return None;
         }
     }
@@ -47,26 +48,15 @@ pub(super) fn lower_java_completable_future_constructor(
     match type_name.as_str() {
         COMPLETABLE_FUTURE_QUALIFIED => {}
         COMPLETABLE_FUTURE_TYPE => {
-            let root = java_root(node);
-            let mut saw_wildcard = false;
-            let mut saw_exact = false;
-            let mut saw_conflict = false;
-            java_tree_import_resolution(
-                lo,
-                root,
-                JAVA_CONCURRENT_MODULE,
-                COMPLETABLE_FUTURE_TYPE,
-                &mut saw_wildcard,
-                &mut saw_exact,
-                &mut saw_conflict,
-            );
-            if saw_conflict
-                || !(saw_exact || saw_wildcard)
-                || java_tree_declares_type(lo, root, COMPLETABLE_FUTURE_TYPE)
+            let names = java_type_names(lo, node);
+            let import = names.import_resolution(JAVA_CONCURRENT_MODULE, COMPLETABLE_FUTURE_TYPE);
+            if import.conflict
+                || !(import.exact || import.wildcard)
+                || names.declares(COMPLETABLE_FUTURE_TYPE)
             {
                 return None;
             }
-            if saw_exact {
+            if import.exact {
                 lo.record_evidence(
                     EvidenceAnchor::binding(type_span, stable_symbol_hash(COMPLETABLE_FUTURE_TYPE)),
                     EvidenceKind::Symbol(SymbolEvidenceKind::ImportedBinding {
@@ -85,7 +75,7 @@ pub(super) fn lower_java_completable_future_constructor(
     ))
 }
 
-fn lower_java_construct_call(
+pub(super) fn lower_java_construct_call(
     lo: &mut Lowering,
     type_name: &str,
     type_span: Span,
@@ -113,85 +103,21 @@ pub(super) fn java_constructor_type_name(text: &str) -> String {
         .filter(|c| !c.is_whitespace())
         .collect()
 }
-pub(super) fn java_root(mut node: TsNode) -> TsNode {
-    while let Some(parent) = node.parent() {
-        node = parent;
-    }
-    node
-}
-pub(super) fn java_tree_resolves_simple_type(
-    lo: &Lowering,
-    node: TsNode,
-    module: &str,
-    simple_type: &str,
-) -> bool {
-    let mut saw_wildcard = false;
-    let mut saw_exact = false;
-    let mut saw_conflict = false;
-    java_tree_import_resolution(
-        lo,
-        node,
-        module,
-        simple_type,
-        &mut saw_wildcard,
-        &mut saw_exact,
-        &mut saw_conflict,
-    );
-    (saw_exact || saw_wildcard) && !saw_conflict
-}
-pub(super) fn java_tree_import_resolution(
-    lo: &Lowering,
-    node: TsNode,
-    module: &str,
-    simple_type: &str,
-    saw_wildcard: &mut bool,
-    saw_exact: &mut bool,
-    saw_conflict: &mut bool,
-) {
-    if node.kind() == "import_declaration" {
-        let compact: String = lo
-            .text(node)
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect();
-        let exact = format!("import{module}.{simple_type};");
-        let wildcard = format!("import{module}.*;");
-        if compact == exact {
-            *saw_exact = true;
-        } else if compact == wildcard {
-            *saw_wildcard = true;
-        } else if compact.starts_with("import") && compact.ends_with(&format!(".{simple_type};")) {
-            *saw_conflict = true;
-        }
-        return;
-    }
-    for child in Lowering::named_children(node) {
-        java_tree_import_resolution(
-            lo,
-            child,
-            module,
-            simple_type,
-            saw_wildcard,
-            saw_exact,
-            saw_conflict,
-        );
-    }
-}
-pub(super) fn java_tree_declares_type(lo: &Lowering, node: TsNode, simple_type: &str) -> bool {
-    if matches!(
-        node.kind(),
-        "class_declaration"
-            | "interface_declaration"
-            | "enum_declaration"
-            | "record_declaration"
-            | "annotation_type_declaration"
-    ) && node
-        .child_by_field_name("name")
-        .is_some_and(|name| lo.text(name) == simple_type)
-    {
-        return true;
-    }
-    Lowering::named_children(node)
-        .into_iter()
-        .any(|child| java_tree_declares_type(lo, child, simple_type))
+
+/// The class that `new T<…>(…)` instantiates: type arguments do not exist at run time.
+pub(super) fn java_erased_type_name(text: &str) -> String {
+    let mut depth = 0usize;
+    text.chars()
+        .filter(|&c| {
+            match c {
+                '<' => depth += 1,
+                '>' => {
+                    depth = depth.saturating_sub(1);
+                    return false;
+                }
+                _ => {}
+            }
+            depth == 0 && !c.is_whitespace()
+        })
+        .collect()
 }

@@ -187,6 +187,51 @@ index 0000000..b859599
     assert_eq!(entries[0].new_path.as_deref(), Some("src dir/new copy.py"));
 }
 
+#[test]
+fn patch_headers_with_quoted_or_ambiguous_paths_are_recovered() {
+    let edit = |header: &str| format!("{header}\nindex 1..2 100644\n@@ -1 +1 @@\n-old\n+new\n");
+    for (headers, old, new) in [
+        (
+            "diff --git \"a/ta\\tb/q\\\"\\\\.py\" \"b/ta\\tb/q\\\"\\\\.py\"\n--- \"a/ta\\tb/q\\\"\\\\.py\"\n+++ \"b/ta\\tb/q\\\"\\\\.py\"",
+            "ta\tb/q\"\\.py",
+            "ta\tb/q\"\\.py",
+        ),
+        (
+            "diff --git \"a/\\355\\225\\234/a.py\" \"b/\\355\\225\\234/a.py\"\n--- \"a/\\355\\225\\234/a.py\"\n+++ \"b/\\355\\225\\234/a.py\"",
+            "한/a.py",
+            "한/a.py",
+        ),
+        ("diff --git a/x b/y.py b/x b/y.py", "x b/y.py", "x b/y.py"),
+        ("diff --git \"a/x\\ty\" \"b/x\\ty\"", "x\ty", "x\ty"),
+        (
+            "diff --git \"a/o\\tld\" b/new\nsimilarity index 90%\nrename from \"o\\tld\"\nrename to new",
+            "o\tld",
+            "new",
+        ),
+    ] {
+        let diff = edit(headers);
+        let entries = parse_patch_entries(&diff);
+        assert_eq!(entries.len(), 1, "{headers}");
+        assert_eq!(entries[0].old_path.as_deref(), Some(old), "{headers}");
+        assert_eq!(entries[0].new_path.as_deref(), Some(new), "{headers}");
+        if headers.contains("\n--- ") {
+            assert!(parse_old_side_ranges(&diff).contains_key(old), "{headers}");
+            assert!(parse_new_side_ranges(&diff).contains_key(new), "{headers}");
+        }
+    }
+}
+
+#[test]
+fn patch_entries_ignore_body_lines_that_look_like_headers() {
+    // The deleted line `-- a/other.py` and the added line `++ b/other.py`.
+    let diff = "diff --git a/f.sql b/f.sql\n--- a/f.sql\n+++ b/f.sql\n@@ -1 +1 @@\n--- a/other.py\n+++ b/other.py\n";
+    let entries = parse_patch_entries(diff);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].status, DiffStatus::Modified);
+    assert_eq!(entries[0].old_path.as_deref(), Some("f.sql"));
+    assert_eq!(entries[0].new_path.as_deref(), Some("f.sql"));
+}
+
 fn fragment_loc(file: &str, start: u32, end: u32) -> Loc {
     let mut loc = Loc::new(LocInit {
         file: file.into(),

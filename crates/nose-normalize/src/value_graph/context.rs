@@ -300,6 +300,9 @@ impl<'a> Builder<'a> {
             if required_bindings.is_some_and(|required| !required.contains(&name)) {
                 continue;
             }
+            if self.declares_no_value(kids[0], kids[1]) {
+                continue;
+            }
             let unit_defines_symbol = unit_symbols
                 .map(|symbols| symbols.contains(&name))
                 .unwrap_or_else(|| self.unit_defines_symbol(name));
@@ -426,6 +429,17 @@ impl<'a> Builder<'a> {
                 .children(node)
                 .iter()
                 .any(|&child| self.node_contains_cid(child, cid))
+    }
+
+    /// `var first int` names something whose value comes from elsewhere. The frontends fill
+    /// the missing value with an empty block, or with a null that covers the name; a null
+    /// that somebody wrote starts after it.
+    pub(in crate::value_graph) fn declares_no_value(&self, name: NodeId, value: NodeId) -> bool {
+        let start = |node: NodeId| self.il.node(node).span.start_byte;
+        match self.il.node(value).payload {
+            Payload::Lit(LitClass::Null) => start(value) <= start(name),
+            _ => self.il.kind(value) == NodeKind::Block && self.il.children(value).is_empty(),
+        }
     }
 
     pub(in crate::value_graph) fn immutable_binding_safe(

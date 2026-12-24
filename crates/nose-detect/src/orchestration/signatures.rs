@@ -35,7 +35,7 @@ pub(super) fn finish(units: &mut [UnitFeat], shape_features: bool, seeds: &[u64]
             let value = if unit.value.is_empty() {
                 shape
             } else {
-                Some(inputs.intern(&unit.value))
+                Some(inputs.intern(unit.signature_values()))
             };
             if unit.value.is_empty() {
                 if let Some(i) = value {

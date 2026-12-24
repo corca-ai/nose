@@ -383,3 +383,35 @@ fn call_node_with_result_domain(il: &Il, domain: DomainEvidence) -> Option<NodeI
         (node.kind == NodeKind::Call && node.span == span).then_some(NodeId(idx as u32))
     })
 }
+
+/// Markup and CSS in an older encoding, such as Latin-1: values that do not decode as UTF-8 stay
+/// apart, and broken markup without a value is no panic.
+#[test]
+fn values_that_are_not_utf8_stay_different() {
+    let interner = Interner::new();
+    let payloads = |path: &str, lang, source: &[u8]| {
+        let ils = crate::lower_source_regions(FileId(0), path, source, lang, &interner);
+        let nodes = ils.iter().flat_map(|il| &il.nodes);
+        nodes.map(|node| node.payload).collect::<Vec<_>>()
+    };
+    let cases: [(&str, Lang, &str); 5] = [
+        ("a.html", Lang::Html, "<p title=\"x%\">hello</p>"),
+        ("a.html", Lang::Html, "<p>hello %</p>"),
+        ("a.vue", Lang::Vue, "<template><p a=\"%\">b</p></template>"),
+        (
+            "a.tsx",
+            Lang::TypeScript,
+            "const f = () => <p a=\"%\">b</p>;",
+        ),
+        ("a.css", Lang::Css, ".a { content: \"%\"; }"),
+    ];
+    for (path, lang, template) in cases {
+        let with = |byte: u8| {
+            let bytes = template.bytes().map(|b| if b == b'%' { byte } else { b });
+            payloads(path, lang, &bytes.collect::<Vec<_>>())
+        };
+        assert_ne!(with(0xe9), with(0xf6), "{template}");
+        assert_eq!(with(0xe9), with(0xe9), "{template}");
+    }
+    payloads("a.html", Lang::Html, b"<a f=\"\xf6\"");
+}

@@ -54,6 +54,8 @@ impl<'a> Builder<'a> {
             h = combine(h, self.vhash[a as usize]);
         }
         let ty = self.value_domain_of(&op, &args);
+        let unproven = self.is_unproven_node(&op, &args);
+        self.unproven.push(unproven);
         self.nodes.push(ValNode { op, args });
         self.vhash.push(h);
         self.vty.push(ty);

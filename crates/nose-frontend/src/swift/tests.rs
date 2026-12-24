@@ -3,6 +3,7 @@ use super::*;
 mod aggregate_proof;
 mod async_protocols;
 mod flat_map_proof;
+mod operators;
 mod parameter_domains;
 mod surfaces;
 
@@ -527,4 +528,36 @@ extension Array where Element == Bool {
                 == SWIFT_COMPACT_MAP_DISPATCH_BARRIER_MARKER)
         }));
     }
+}
+
+#[test]
+fn names_of_cases_and_labels_are_not_variables() {
+    let (il, interner) = il_with_interner(
+        r#"
+func f(part: Part) {
+switch part {
+case .head(let head) where head.last:
+check(next == .head)
+case .head:
+check(next == .head)
+case .tail(size: let count):
+check(count)
+tail = part
+}
+_ = check(size)
+xs.map { _ in check(size) }
+}
+"#,
+    );
+    let names: Vec<String> = il
+        .nodes
+        .iter()
+        .filter_map(|node| match node.payload {
+            Payload::Name(name) => Some(interner.resolve(name).to_string()),
+            _ => None,
+        })
+        .collect();
+    // The outer `head` would be the case or the member, and `_` a global. `tail` is one.
+    let marked = names.iter().filter(|name| name.starts_with('\\'));
+    assert_eq!(marked.collect::<Vec<_>>(), ["\\global"]);
 }

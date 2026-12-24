@@ -24,6 +24,10 @@
 //! proof-obligation: normalize.css.browser_remainder
 // proof-claim: nose.claim.normalize.css.browser_remainder
 
+mod properties;
+
+use self::properties::{is_integer_property, keeps_zero_units, takes_color};
+
 /// Canonicalize a declaration's value (a list of raw tokens) toward computed
 /// equivalence: normalize each token, then collapse a box-model shorthand if the
 /// property is one. Returns the canonical token list (length may shrink on collapse).
@@ -33,14 +37,36 @@ pub(crate) fn canonicalize_value(property: &str, tokens: &[&str]) -> Vec<String>
     if property.starts_with("--") {
         return tokens.iter().map(|token| (*token).to_string()).collect();
     }
-    let norm: Vec<String> = tokens.iter().map(|t| normalize_token(t)).collect();
-    if is_box_shorthand(property) {
+    let (tokens, important) = match tokens {
+        [value @ .., last @ "!important"] => (value, Some(*last)),
+        _ => (tokens, None),
+    };
+    let norm: Vec<String> = tokens
+        .iter()
+        .map(|token| {
+            // A separator belongs to the token before it.
+            let value = token.trim_end_matches([',', '/']);
+            let is_name =
+                !takes_color(property) && named_color(&value.to_ascii_lowercase()).is_some();
+            if value.is_empty() || is_name || is_integer_property(property) {
+                return (*token).to_string();
+            }
+            let canonical = normalize_token(value);
+            if canonical == "0" && keeps_zero_units(property, tokens.len()) {
+                return token.to_ascii_lowercase();
+            }
+            canonical + &token[value.len()..]
+        })
+        .collect();
+    let mut value = if is_box_shorthand(property) {
         collapse_box(&norm)
     } else if is_two_axis_shorthand(property) {
         collapse_two_axis(&norm)
     } else {
         norm
-    }
+    };
+    value.extend(important.map(str::to_string));
+    value
 }
 
 /// Normalize a single value token: a color → canonical hex; a number/length →
@@ -62,15 +88,19 @@ pub(crate) fn normalize_token(tok: &str) -> String {
 }
 
 /// `url("x")` / `url('x')` / `url(x)` → `url(x)` (the quotes are insignificant). `None`
-/// if not a `url(...)` token.
+/// if not a `url(...)` token, or if the address is one that needs its quotes.
 fn normalize_url(tok: &str) -> Option<String> {
     let lower_prefix = tok.get(..4)?.to_ascii_lowercase();
     if lower_prefix != "url(" || !tok.ends_with(')') {
         return None;
     }
     let inner = tok[4..tok.len() - 1].trim();
-    let unquoted = inner.trim_matches(|c| c == '"' || c == '\'');
-    Some(format!("url({unquoted})"))
+    let unquoted = ['"', '\'']
+        .iter()
+        .find_map(|&quote| inner.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(inner);
+    let needs_quotes = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')' | '\\');
+    (!unquoted.contains(needs_quotes)).then(|| format!("url({unquoted})"))
 }
 
 /// Canonicalize the SPELLING (separators) of an `hsl()/hsla()/hwb()` color — `hsl(0,
@@ -109,14 +139,11 @@ pub(crate) fn canonicalize_at_rule_prelude(s: &str) -> String {
     };
     // Only the query-bearing at-rules get condition canonicalization; for others (e.g.
     // `@keyframes name`, `@font-face`, `@page`) the rest is a case-sensitive name — keep it.
-    if !matches!(at.as_str(), "@media" | "@supports" | "@container") {
-        return if rest.is_empty() {
-            at
-        } else {
-            format!("{at} {rest}")
-        };
-    }
-    let cond = canonicalize_query(rest);
+    let cond = if matches!(at.as_str(), "@media" | "@supports" | "@container") {
+        canonicalize_query(rest)
+    } else {
+        tidy_spaces(rest)
+    };
     if cond.is_empty() {
         at
     } else {
@@ -124,7 +151,8 @@ pub(crate) fn canonicalize_at_rule_prelude(s: &str) -> String {
     }
 }
 
-fn canonicalize_query(s: &str) -> String {
+/// Remove the whitespace around `( ) : ,`.
+fn tidy_spaces(s: &str) -> String {
     let mut t = s.split_whitespace().collect::<Vec<_>>().join(" ");
     for (a, b) in [
         ("( ", "("),
@@ -136,8 +164,16 @@ fn canonicalize_query(s: &str) -> String {
     ] {
         t = t.replace(a, b);
     }
+    t
+}
+
+fn canonicalize_query(s: &str) -> String {
+    let t = tidy_spaces(s);
     // `,` = a media-query LIST (a set → order-independent).
-    let mut queries: Vec<String> = t.split(',').map(canon_and_terms).collect();
+    let mut queries: Vec<String> = split_outside_parentheses(&t, ",")
+        .into_iter()
+        .map(canon_and_terms)
+        .collect();
     queries.sort();
     queries.join(",")
 }
@@ -145,9 +181,32 @@ fn canonicalize_query(s: &str) -> String {
 /// Sort the `and`-joined terms of one query (logical AND is commutative) and
 /// canonicalize each term's parenthesized value.
 fn canon_and_terms(q: &str) -> String {
-    let mut terms: Vec<String> = q.split(" and ").map(canon_term).collect();
+    let mut terms: Vec<String> = split_outside_parentheses(q, " and ")
+        .into_iter()
+        .map(canon_term)
+        .collect();
     terms.sort();
     terms.join(" and ")
+}
+
+/// Split at `separator`, but not inside a nested condition such as `not ((a) and (b))`.
+fn split_outside_parentheses<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut from = 0;
+    for (at, c) in text.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ if depth == 0 && at >= from && text[at..].starts_with(separator) => {
+                parts.push(&text[from..at]);
+                from = at + separator.len();
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[from..]);
+    parts
 }
 
 /// Canonicalize one query term: a `(feature:value)` has its value normalized; a bare
@@ -155,7 +214,7 @@ fn canon_and_terms(q: &str) -> String {
 fn canon_term(t: &str) -> String {
     if let Some(inner) = t.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
         if let Some((feat, val)) = inner.split_once(':') {
-            return format!("({}:{})", feat, normalize_token(val));
+            return format!("({}:{})", feat, canonicalize_value(feat, &[val]).concat());
         }
         return format!("({inner})");
     }

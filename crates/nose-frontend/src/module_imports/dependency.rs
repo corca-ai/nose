@@ -76,7 +76,15 @@ pub fn resolution_dependency_summary(
     files: &[Il],
     interner: &Interner,
 ) -> ResolutionDependencySummary {
-    let prepared = super::prepare_import_resolution(files, interner);
+    let mut prepared = super::prepare_import_resolution(files, interner);
+    // `files` can be one changed file, whose providers are elsewhere in the corpus. The
+    // shortcut for a corpus without exports would hide its unresolved package members.
+    prepared.namespace_analyses = super::namespace_members::collect_namespace_member_analyses(
+        files,
+        interner,
+        &prepared.contexts,
+        &prepared.exports,
+    );
     resolution_dependency_summary_prepared(files, interner, &prepared)
 }
 

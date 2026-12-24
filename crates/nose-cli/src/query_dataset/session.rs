@@ -152,6 +152,10 @@ impl QueryAnalysisSession {
         self.initial_invalidation.take()
     }
 
+    pub(crate) fn is_consulted(&self, path: &std::path::Path) -> bool {
+        self.units.is_consulted(path)
+    }
+
     pub(crate) fn source_path_for_event(
         &self,
         path: &std::path::Path,

@@ -134,7 +134,7 @@ impl Selection {
                     "change= needs an observation id prefix"
                 );
                 ensure!(q.change.is_none(), "only one change= is supported");
-                q.change = Some(v.into());
+                q.change = Some(v.to_ascii_lowercase());
                 continue;
             }
             if let Some(v) = t.strip_prefix("top=") {
@@ -220,6 +220,7 @@ fn validate_value(field: &str, value: &str) -> Result<()> {
         "evidence" => &["retained", "recheck"],
         "scope" => &["prod", "test", "mixed"],
         "witness" => WITNESSES,
+        "lang" => return crate::query_terms::validate_language(value),
         _ => return Ok(()),
     };
     if !valid.contains(&value) {

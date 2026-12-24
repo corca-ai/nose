@@ -4,6 +4,8 @@ use std::process::Output;
 
 #[path = "cache/incremental.rs"]
 mod incremental;
+#[path = "cache/matches_clean.rs"]
+mod matches_clean;
 #[path = "cache/transactional.rs"]
 mod transactional;
 
@@ -527,20 +529,17 @@ fn a_new_ambiguous_provider_invalidates_the_import_consumer_fail_safe() {
 #[test]
 fn a_new_go_namespace_export_invalidates_a_partially_resolved_consumer() {
     let project = TempProject::new("cache_go_partial_namespace");
-    project.write(
-        "tables.go",
-        "package tables\nvar Lookup = map[string]int{\"red\": 1}\n",
-    );
+    project.write("tables.go", "package tables\nconst Lookup = 1\n");
     project.write(
         "consumer.go",
-        "package consumer\nimport \"tables\"\nfunc value(key string) int { return tables.Lookup[key] + tables.Missing[key] }\n",
+        "package consumer\nimport \"tables\"\nfunc value(key int) int { return tables.Lookup + tables.Missing*key }\n",
     );
     let cache = project.path().join(".cache");
     query(project.path(), Some(&cache));
 
     project.write(
         "tables.go",
-        "package tables\nvar Lookup = map[string]int{\"red\": 1}\nvar Missing = map[string]int{\"red\": 2}\n",
+        "package tables\nconst Lookup = 1\nconst Missing = 2\n",
     );
     let clean = query(project.path(), None);
     let cached = query(project.path(), Some(&cache));

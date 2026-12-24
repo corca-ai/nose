@@ -8,7 +8,7 @@ use crate::query_baseline_gate::{
 use crate::query_dataset::{build_query_dataset, resolve_query_semantic_packs, QueryDataset};
 use crate::query_opportunities::OpportunityGroups;
 use crate::query_options::{FailOn, ReportFormat};
-use crate::query_output::{enforce_query_fail_on, render_query_output, QueryOutput};
+use crate::query_output::{query_gate, render_query_output, QueryOutput};
 use crate::query_semantic_packs::semantic_packs_json;
 use crate::query_terms::{parse_query, Query};
 use crate::query_views::render_query_base;
@@ -41,6 +41,11 @@ fn run_query_base(args: &QueryArgs, base_ref: &str, q: &Query, path_arg: &str) -
     };
     let (flagged, changed_files) =
         divergence::detect_divergences(args, base_ref)?.unwrap_or_default();
+    // The default gate fires on the v2 strict tier. Decide it before printing: a reader that
+    // closes the pipe must not skip it.
+    let gate_fails =
+        matches!(args.fail_on, Some(FailOn::Any)) && divergence::divergences_fire(&flagged);
+    crate::runtime::set_gate_passed(!gate_fails);
     if args.format == ReportFormat::Sarif {
         println!(
             "{}",
@@ -61,8 +66,7 @@ fn run_query_base(args: &QueryArgs, base_ref: &str, q: &Query, path_arg: &str) -
             },
         );
     }
-    // The default gate fires on the v2 strict tier.
-    if matches!(args.fail_on, Some(FailOn::Any)) && divergence::divergences_fire(&flagged) {
+    if gate_fails {
         std::process::exit(1);
     }
     Ok(())
@@ -94,6 +98,15 @@ fn validate_base_query(q: &Query, args: &QueryArgs) -> Result<()> {
     if !cfg.generated_paths.is_empty() {
         unsupported_flags.push("generated-paths config");
     }
+    // Shared with the ordinary query in one config file, so not an error like the flags.
+    for (set, key) in [
+        (cfg.min_members.is_some(), "min-members"),
+        (cfg.min_value.is_some(), "min-value"),
+    ] {
+        if set {
+            eprintln!("note: `base=` does not apply the configured `{key}`");
+        }
+    }
     if !args.generated_path.is_empty() {
         unsupported_flags.push("--generated-path");
     }
@@ -109,6 +122,37 @@ fn validate_base_query(q: &Query, args: &QueryArgs) -> Result<()> {
             unsupported_flags.join(", ")
         );
     }
+    Ok(())
+}
+
+/// The `reinvented` view lists helper/site pairs, not families: nothing that selects, orders,
+/// gates or reports families applies to it, and ignoring such a request would read as a pass.
+fn validate_reinvented_query(q: &Query, args: &QueryArgs) -> Result<()> {
+    let mut unsupported = Vec::new();
+    for (used, name) in [
+        (!q.filters.is_empty(), "family filters"),
+        (q.group.is_some(), "`group=`"),
+        (q.id.is_some(), "`id=`"),
+        (q.at.is_some(), "`at=`"),
+        (q.since.is_some(), "`since=`"),
+        (q.sort.is_some(), "`sort=`"),
+        (q.id_full, "`full`"),
+        (q.all, "`all`"),
+        (q.base.is_some(), "`base=`"),
+        (args.fail_on.is_some(), "`--fail-on`"),
+        (args.baseline.is_some(), "`--baseline`"),
+        (args.format == ReportFormat::Sarif, "`--format sarif`"),
+        (args.format == ReportFormat::Markdown, "`--format markdown`"),
+    ] {
+        if used {
+            unsupported.push(name);
+        }
+    }
+    anyhow::ensure!(
+        unsupported.is_empty(),
+        "`reinvented` is its own view and does not support {}; combine it only with `top=N`, detection flags, or `--format human|json`",
+        unsupported.join(", ")
+    );
     Ok(())
 }
 
@@ -346,9 +390,13 @@ pub(super) fn run_query_cmd(cmd: Cmd) -> Result<()> {
         return crate::query_evolution::capture(&args, path);
     }
     if show_config {
-        return crate::config::print_effective(&args);
+        return crate::config::print_effective(&args, &q);
     }
     ensure_query_fail_on_is_valid(&args)?;
+    if q.reinvented {
+        validate_reinvented_query(&q, &args)?;
+    }
+    crate::runtime::set_gate_passed(args.fail_on.is_none());
     if watch {
         return crate::query_watch::run(&args, &terms, &q, &path_arg);
     }
@@ -434,11 +482,15 @@ fn run_regular_query(args: QueryArgs, terms: &[String], q: &Query, path_arg: &st
         baseline_comparison: baseline_comparison.as_ref(),
         since,
     };
+    let gate = time_stage("query_gate", || query_gate(&output));
     let markdown_found = time_stage("query_render", || render_query_output(&output))?;
     if dataset.scope.files == 0 && !markdown_found {
         warn_no_files(&args.paths);
     }
-    time_stage("query_gate", || enforce_query_fail_on(&output))?;
+    if let Some(failure) = gate? {
+        eprintln!("{failure}");
+        std::process::exit(1);
+    }
     Ok(())
 }
 
@@ -446,5 +498,6 @@ pub(super) fn query_surface_overrides(dataset: &mut QueryDataset) -> SurfaceOver
     classify_surface_overrides_with_generated_paths(
         &mut dataset.families,
         &dataset.settings.generated_paths,
+        &dataset.settings.ambient_paths,
     )
 }

@@ -50,6 +50,20 @@ pub use module_imports::{
 
 use nose_il::{FileId, Il, Interner, Lang};
 
+/// Other files that lowering this source reads, with the text it would use. A cached
+/// result of the source is valid only while they stay the same.
+pub fn consulted_files(
+    path: &str,
+    lang: Lang,
+    src: &[u8],
+) -> Vec<(std::path::PathBuf, Option<String>)> {
+    if lang == Lang::C {
+        c::consulted_headers(path, src)
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_helpers {
     use nose_il::{Il, Interner, NodeId, NodeKind, Payload, SourceProtocolKind};
@@ -179,6 +193,7 @@ mod tests {
     };
 
     mod basic_origins;
+    mod operand_copies;
     mod type_contracts;
 
     fn unit_named<'a>(

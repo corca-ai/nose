@@ -60,7 +60,7 @@ fn group_key(view: &QueryGroupView<'_>, family: &nose_detect::RefactorFamily) ->
             || "?".to_string(),
             |comparison| family_status(family, comparison).to_string(),
         ),
-        _ => "?".to_string(),
+        field => unreachable!("parse_query rejects group={field}"),
     }
 }
 
@@ -169,7 +169,10 @@ fn expand_command(view: &QueryGroupView<'_>) -> String {
 fn group_command(view: &QueryGroupView<'_>, key: &str, exemplar: &str) -> String {
     let base = base_cmd(view.terms, view.navigation_path);
     let filter = format!("{}={key}", view.field);
-    let term = if crate::query_terms::parse_query(std::slice::from_ref(&filter)).is_ok() {
+    // A comma in a key would read as a set of alternatives.
+    let addressable = !key.contains(',')
+        && crate::query_terms::parse_query(std::slice::from_ref(&filter)).is_ok();
+    let term = if addressable {
         crate::path_utils::shell_quote(&filter)
     } else {
         format!("id={exemplar} full")

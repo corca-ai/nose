@@ -134,16 +134,18 @@ pub(crate) fn binary(
     mut lower_operand: impl FnMut(&mut Lowering, TsNode) -> NodeId,
 ) -> NodeId {
     let span = lo.span(node);
-    let l = node
-        .child_by_field_name("left")
-        .map(|x| lower_operand(lo, x));
-    let r = node
-        .child_by_field_name("right")
-        .map(|x| lower_operand(lo, x));
+    let left = node.child_by_field_name("left");
+    let right = node.child_by_field_name("right");
     let op_text = node.child_by_field_name("operator").map(|o| lo.text(o));
     let op = op_text.and_then(op_of);
-    match (l, r, op) {
-        (Some(l), Some(r), Some(op)) => lo.add(NodeKind::BinOp, Payload::Op(op), span, &[l, r]),
+    // Choose the shape before lowering: lowering the operands first and again for the raw
+    // fallback doubled the work per level of an unmapped chain (`a @ b @ c`).
+    match (left, right, op) {
+        (Some(left), Some(right), Some(op)) => {
+            let l = lower_operand(lo, left);
+            let r = lower_operand(lo, right);
+            lo.add(NodeKind::BinOp, Payload::Op(op), span, &[l, r])
+        }
         _ => {
             let kids: Vec<NodeId> = Lowering::named_children(node)
                 .into_iter()
@@ -160,6 +162,50 @@ pub(crate) fn binary(
     }
 }
 
+/// Total copies of one operand allowed before a desugaring keeps its source shape.
+const MAX_OPERAND_COPIES: u32 = 64;
+
+/// Lower an operand that the surrounding desugaring lowers `copies` times.
+pub(crate) fn copied_operand<T>(
+    lo: &mut Lowering,
+    copies: u32,
+    lower: impl FnOnce(&mut Lowering) -> T,
+) -> T {
+    let outer = lo.operand_copies;
+    lo.operand_copies = outer.saturating_mul(copies);
+    let lowered = lower(lo);
+    lo.operand_copies = outer;
+    lowered
+}
+
+/// Desugarings such as `x++` → `x = x + 1` and `a ?? b` → `a == null ? b : a` repeat an
+/// operand's whole subtree, so nesting them multiplies the IL per level: a stray `-----` rule
+/// or a long `??` chain never finished. Past the limit, keep one copy of each child under a
+/// raw node keyed by the operator, which stays closed to exact matching.
+pub(crate) fn operand_copy_boundary(
+    lo: &mut Lowering,
+    node: TsNode,
+    mut lower_operand: impl FnMut(&mut Lowering, TsNode) -> NodeId,
+) -> Option<NodeId> {
+    if lo.operand_copies < MAX_OPERAND_COPIES {
+        return None;
+    }
+    let mut cursor = node.walk();
+    let operator = match node.child_by_field_name("operator") {
+        Some(operator) => lo.text(operator).to_string(),
+        None => node
+            .children(&mut cursor)
+            .filter(|child| !child.is_named())
+            .map(|child| child.kind())
+            .collect(),
+    };
+    let kids: Vec<NodeId> = Lowering::named_children(node)
+        .into_iter()
+        .map(|child| lower_operand(lo, child))
+        .collect();
+    Some(lo.raw(&format!("{} {operator}", node.kind()), lo.span(node), &kids))
+}
+
 /// `a OP= b`  →  `a = a OP b` for grammars with `left`/`operator`/`right` fields
 /// (Python/JS/Rust). The lhs is lowered twice (two faithful subtrees). The
 /// operator is looked up by its compound spelling minus the trailing `=`; an
@@ -173,16 +219,19 @@ pub(crate) fn compound_assignment(
     mut lower_target: impl FnMut(&mut Lowering, TsNode) -> NodeId,
     mut lower_operand: impl FnMut(&mut Lowering, TsNode) -> NodeId,
 ) -> NodeId {
+    if let Some(raw) = operand_copy_boundary(lo, node, &mut lower_operand) {
+        return raw;
+    }
     let span = lo.span(node);
     let left = node.child_by_field_name("left");
     let right = node.child_by_field_name("right");
     let op_text = node.child_by_field_name("operator").map(|o| lo.text(o));
     let op = op_text.and_then(|t| op_of(t.trim_end_matches('=')));
     let lhs1 = left
-        .map(|l| lower_target(lo, l))
+        .map(|l| copied_operand(lo, 2, |lo| lower_target(lo, l)))
         .unwrap_or_else(|| lo.empty_block(span));
     let lhs2 = left
-        .map(|l| lower_operand(lo, l))
+        .map(|l| copied_operand(lo, 2, |lo| lower_operand(lo, l)))
         .unwrap_or_else(|| lo.empty_block(span));
     let rhs = right
         .map(|r| lower_operand(lo, r))
@@ -250,4 +299,13 @@ pub(crate) fn assignment(
         .map(|r| lower_expr(lo, r))
         .unwrap_or_else(|| lo.empty_block(span));
     lo.add(NodeKind::Assign, Payload::None, span, &[lhs, rhs])
+}
+
+/// Span of the `if` for `arm` in the chain that a `match` or `case` over `arms` lowers to. The
+/// first one is the `whole` statement; a later one holds only its own arm and those after it.
+pub(crate) fn arm_chain_span(lo: &Lowering, whole: Span, arms: &[TsNode], arm: TsNode) -> Span {
+    match (arms.first(), arms.last()) {
+        (Some(first), Some(last)) if first.id() != arm.id() => lo.span(arm).merge(lo.span(*last)),
+        _ => whole,
+    }
 }

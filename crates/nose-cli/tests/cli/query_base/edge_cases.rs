@@ -30,6 +30,30 @@ fn query_base_json(dir: &Path) -> serde_json::Value {
 }
 
 #[test]
+fn query_base_ignores_an_edit_to_one_of_several_vendored_copies() {
+    // The same edit between two maintained copies is flagged.
+    for (tag, first, second, expected) in [
+        ("maintained", "a/f.py", "b/f.py", 1),
+        ("vendored", "a/vendor/f.py", "b/vendor/f.py", 0),
+    ] {
+        let dir = make_temp_dir(&format!("query_base_vendored_{tag}"));
+        write_files(
+            &dir,
+            &[
+                (first, &edge_body("first", "total", "x")),
+                (second, &edge_body("second", "acc", "v")),
+            ],
+        );
+        init_git_repo(&dir);
+        let edited = edge_body("first", "total", "x").replace("x * x", "x * x + 1");
+        fs::write(dir.join(first), edited).unwrap();
+
+        let json = query_base_json(&dir);
+        assert_eq!(json["summary"]["divergences"], expected, "{tag}: {json}");
+    }
+}
+
+#[test]
 fn query_base_pure_rename_without_content_change_stays_quiet() {
     let dir = edge_project("query_base_pure_rename");
     git_in(&dir, &["mv", "a/f.py", "a/moved.py"]);

@@ -19,12 +19,43 @@ pub(crate) fn parse(
     src: &[u8],
 ) -> anyhow::Result<tree_sitter::Tree> {
     with_parser(key, lang, |parser| {
-        let tree = parser
-            .parse(src, None)
-            .ok_or_else(|| anyhow::anyhow!("parse failed"))?;
+        let tree = parse_within_limit(parser, src)?;
         check_tree_budget(&tree)?;
         Ok(tree)
     })
+}
+
+/// Tree-sitter can loop forever while it recovers from an error; `{}=>E(i(.x()}` does it in Rust.
+/// The parser reports its progress every 100 operations. Of 67,048 corpus files none needs more
+/// than 0.05 reports per byte, so the limit counts reports. A time limit would make the result
+/// depend on the machine.
+fn parse_within_limit(
+    parser: &mut tree_sitter::Parser,
+    src: &[u8],
+) -> anyhow::Result<tree_sitter::Tree> {
+    let limit = 1_000 + src.len() / 4;
+    let mut reports = 0;
+    let mut progress = |_: &tree_sitter::ParseState| {
+        reports += 1;
+        if reports > limit {
+            std::ops::ControlFlow::Break(())
+        } else {
+            std::ops::ControlFlow::Continue(())
+        }
+    };
+    let mut input = |offset, _| src.get(offset..).unwrap_or_default();
+    let tree = parser.parse_with_options(
+        &mut input,
+        None,
+        Some(tree_sitter::ParseOptions::new().progress_callback(&mut progress)),
+    );
+    // A canceled parse is resumable; the next file must start from scratch.
+    parser.reset();
+    anyhow::ensure!(
+        reports <= limit,
+        "source syntax recovery exceeds analysis limit of {limit} parser steps"
+    );
+    tree.ok_or_else(|| anyhow::anyhow!("parse failed"))
 }
 
 pub(crate) fn is_clean_c(src: &[u8]) -> bool {
@@ -245,6 +276,18 @@ mod tests {
         assert!(check_tree_budget(&tree).is_err());
         assert!(!is_clean_c(source.as_bytes()));
         assert!(is_clean_c(b"int valid(void) { return 1; }"));
+    }
+
+    #[test]
+    fn endless_error_recovery_is_an_error_and_the_parser_stays_usable() {
+        let rust = |src: &str| {
+            let language = || tree_sitter_rust::LANGUAGE.into();
+            parse(grammar::RUST, language, src.as_bytes())
+        };
+        let error = rust("{}=>E(i(.x()}\n").unwrap_err().to_string();
+        assert!(error.contains("analysis limit"), "{error}");
+        let tree = rust("fn f() -> i32 { 1 }\n").unwrap();
+        assert!(!tree.root_node().has_error());
     }
 
     #[test]

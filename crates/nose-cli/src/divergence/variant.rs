@@ -442,6 +442,7 @@ mod tests {
             source_region: None,
             analysis_digest: None,
             shared_source_region: None,
+            convention_path: None,
             file: file.to_string(),
             start_line: 1,
             end_line: 2,

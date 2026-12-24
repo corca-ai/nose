@@ -91,12 +91,13 @@ pub(crate) fn partition_ignored(
     active
 }
 
-pub(crate) fn enforce_query_fail_on_selection(
+/// The failure message of a requested gate that does not pass.
+pub(crate) fn query_gate_failure(
     args: &QueryArgs,
     channels: DetectionChannels,
     reportable: &[&nose_detect::RefactorFamily],
     baseline_comparison: Option<&BaselineComparison>,
-) {
+) -> Option<String> {
     if let (true, Some(comparison)) = (
         matches!(args.fail_on, Some(FailOn::New)) && !reportable.is_empty(),
         baseline_comparison,
@@ -112,20 +113,18 @@ pub(crate) fn enforce_query_fail_on_selection(
             }
         }
         let reportable_families = new_families + changed_families;
-        eprintln!(
+        return Some(format!(
             "\nnose: {} new and {} changed {} found (--fail-on new)",
             new_families,
             changed_families,
             channels.report_label(reportable_families)
-        );
-        std::process::exit(1);
+        ));
     }
-    if matches!(args.fail_on, Some(FailOn::Any)) && !reportable.is_empty() {
-        eprintln!(
+    (matches!(args.fail_on, Some(FailOn::Any)) && !reportable.is_empty()).then(|| {
+        format!(
             "\nnose: {} {} found (--fail-on any)",
             reportable.len(),
             channels.report_label(reportable.len())
-        );
-        std::process::exit(1);
-    }
+        )
+    })
 }

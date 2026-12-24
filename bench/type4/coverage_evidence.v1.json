@@ -2086,7 +2086,7 @@
       "hard_negatives": 7,
       "hard_negatives_merged": 0,
       "oracle_under_merged": 1,
-      "oracle_completeness_pct": 78,
+      "oracle_completeness_pct": 77,
       "oracle_canon_changed_budget": null
     },
     {
@@ -2229,8 +2229,8 @@
       "gen_axis": "numeric_minmax_abs",
       "hard_negatives": 85,
       "hard_negatives_merged": 0,
-      "oracle_under_merged": 1,
-      "oracle_completeness_pct": 99,
+      "oracle_under_merged": 3,
+      "oracle_completeness_pct": 88,
       "oracle_canon_changed_budget": null
     },
     {

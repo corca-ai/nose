@@ -216,18 +216,17 @@ fn record_java_concurrent_wildcard_type_domain_aliases(
 pub(super) fn lower_type(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let name = node.child_by_field_name("name").map(|n| lo.sym(lo.text(n)));
-    let mut kids = Vec::new();
-    if let Some(body) = node.child_by_field_name("body") {
-        for c in Lowering::named_children(body) {
-            let id = match c.kind() {
+    let kids: Vec<NodeId> = with_type_fields(lo, node, |lo| {
+        node.child_by_field_name("body")
+            .map(Lowering::named_children)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|c| match c.kind() {
                 "enum_constant" => Some(lower_expr(lo, c)),
                 _ => lower_item(lo, c),
-            };
-            if let Some(id) = id {
-                kids.push(id);
-            }
-        }
-    }
+            })
+            .collect()
+    });
     let block = lo.add(NodeKind::Block, Payload::None, span, &kids);
     lo.push_unit_with_origin(block, UnitKind::Class, name, java_type_origin(node));
     block
@@ -244,8 +243,13 @@ pub(super) fn lower_method(lo: &mut Lowering, node: TsNode) -> NodeId {
 }
 
 fn lower_method_node(lo: &mut Lowering, node: TsNode) -> (NodeId, Option<nose_il::Symbol>, bool) {
-    let span = lo.span(node);
     let name = node.child_by_field_name("name").map(|n| lo.sym(lo.text(n)));
+    let func = with_outer_names(lo, node, |lo| lower_method_func(lo, node));
+    (func, name, node.child_by_field_name("body").is_some())
+}
+
+fn lower_method_func(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
     let mut kids = Vec::new();
     if let Some(params) = node.child_by_field_name("parameters") {
         for p in Lowering::named_children(params) {
@@ -269,8 +273,7 @@ fn lower_method_node(lo: &mut Lowering, node: TsNode) -> (NodeId, Option<nose_il
         .map(|b| lower_block(lo, b))
         .unwrap_or_else(|| lo.empty_block(span));
     kids.push(body);
-    let func = lo.add(NodeKind::Func, Payload::None, span, &kids);
-    (func, name, body_node.is_some())
+    lo.add(NodeKind::Func, Payload::None, span, &kids)
 }
 
 fn java_param_type_text<'a>(lo: &'a Lowering<'a>, param: TsNode) -> &'a str {
@@ -292,7 +295,7 @@ pub(super) fn lower_compact_constructor(lo: &mut Lowering, node: TsNode) -> Node
             .find(|child| child.kind() == "block" || child.kind() == "constructor_body")
     });
     let body = body_node
-        .map(|body| lower_block(lo, body))
+        .map(|body| with_outer_names(lo, node, |lo| lower_block(lo, body)))
         .unwrap_or_else(|| lo.empty_block(span));
     let func = lo.add(NodeKind::Func, Payload::None, span, &[body]);
     lo.push_unit_with_origin(
@@ -513,6 +516,7 @@ pub(super) fn java_is_nested_type_decl(kind: &str) -> bool {
 pub(super) fn lower_field(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let type_domain = java_receiver_declaration_domain(lo, node);
+    let is_shared = node.kind() == "field_declaration" && !is_private_or_final(lo.src, node);
     // a field_declaration has one or more variable_declarators
     let mut assigns = Vec::new();
     for d in Lowering::named_children(node) {
@@ -527,7 +531,11 @@ pub(super) fn lower_field(lo: &mut Lowering, node: TsNode) -> NodeId {
                 if let Some(domain) = type_domain.clone() {
                     lo.record_binding_domain_resolution(dspan, local, domain);
                 }
-                lo.var(local, dspan)
+                match is_shared {
+                    // Another file can store to it, so it is no constant.
+                    true => crate::lower::outer_place(lo, lo.sym(local), dspan),
+                    false => lo.var(local, dspan),
+                }
             })
             .unwrap_or_else(|| lo.empty_block(dspan));
         let rhs = d
@@ -541,6 +549,16 @@ pub(super) fn lower_field(lo: &mut Lowering, node: TsNode) -> NodeId {
     } else {
         lo.add(NodeKind::Block, Payload::None, span, &assigns)
     }
+}
+
+fn is_private_or_final(source: &[u8], field: TsNode) -> bool {
+    let children = Lowering::named_children(field);
+    let modifiers = children.iter().find(|child| child.kind() == "modifiers");
+    modifiers.is_some_and(|modifiers| {
+        let mut cursor = modifiers.walk();
+        let mut words = modifiers.children(&mut cursor);
+        words.any(|word| matches!(word.utf8_text(source), Ok("private" | "final")))
+    })
 }
 
 pub(super) fn java_receiver_declaration_domain(

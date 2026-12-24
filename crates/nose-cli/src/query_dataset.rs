@@ -1,9 +1,10 @@
 use anyhow::Result;
 
+use crate::ambient_paths::AmbientPaths;
 use crate::cache;
 use crate::cli_args::QueryArgs;
 use crate::detect_pipeline::{detection_engine, detection_options};
-use crate::path_utils::{relativize, relativize_loc};
+use crate::path_utils::{cwd_relative_roots, paths_as_refs, relativize, relativize_loc};
 use crate::query_options::{QueryScope, QUERY_DEFAULT_MODES};
 use crate::source_lines::{
     apply_cached_family_lines, cached_line_idf, corpus_line_idf, family_anchor, is_trivial_line,
@@ -57,6 +58,8 @@ pub(super) fn build_query_dataset_with_settings(
     settings: QuerySettings,
     semantic_packs: nose_semantics::SemanticPackSet,
 ) -> Result<QueryDataset> {
+    let roots = cwd_relative_roots(refs);
+    let refs = &paths_as_refs(&roots)[..];
     let opts = detection_options(settings.channels, settings.min_tokens, settings.min_lines)?;
     let detector = detection_engine(settings.channels, &opts);
     let detection = query_detect_report(QueryDetectRequest {
@@ -68,6 +71,7 @@ pub(super) fn build_query_dataset_with_settings(
         semantic_packs: &semantic_packs,
         cache_max_bytes: settings.cache_max_bytes,
         accepted_coverage: AcceptedCoverage::Query,
+        corpus_paths: None,
     })
     .map_err(|error| {
         crate::query_recovery::explain(error, args, refs, &settings.exclude, recovery_terms)
@@ -93,7 +97,9 @@ fn finish_query_dataset(
         _retained_normalized,
     ) = detection;
 
-    let mut families = time_stage("rank_families", || nose_detect::rank_families(&report));
+    let mut families = time_stage("rank_families", || {
+        settings.ambient_paths.rank_families(&mut report, |_| true)
+    });
     annotate_semantic_pack_near(&mut families, &semantic_pack_near);
     annotate_semantic_pack_external_exact(&mut families, &semantic_pack_external_exact);
     preserve_query_accepted_coverage(&mut families);
@@ -240,6 +246,10 @@ struct QueryDetectRequest<'a> {
     semantic_packs: &'a nose_semantics::SemanticPackSet,
     cache_max_bytes: u64,
     accepted_coverage: AcceptedCoverage,
+    /// Neutral corpus paths for the extraction-time path conventions (nested block units are
+    /// skipped in dependency trees). Only the `base=` view, whose roots are always absolute,
+    /// asks for them; cached units embed their real path, so a cached run cannot apply it.
+    corpus_paths: Option<&'a AmbientPaths>,
 }
 
 struct PreparedDetectionFeatures {
@@ -271,7 +281,9 @@ fn query_detect_report(request: QueryDetectRequest<'_>) -> Result<DetectionRepor
         semantic_packs,
         cache_max_bytes: _,
         accepted_coverage,
+        corpus_paths,
     } = request;
+    let corpus_paths = corpus_paths.filter(|_| args.cache_dir.is_none());
     print_invalidation(invalidation_report.as_ref());
     let mut scope = QueryScope::from_corpus(&corpus);
     if let Some(context) = &line_context {
@@ -290,24 +302,33 @@ fn query_detect_report(request: QueryDetectRequest<'_>) -> Result<DetectionRepor
         &corpus,
     );
     semantic_pack_external_exact.apply(&mut corpus);
+    if let Some(ambient) = corpus_paths {
+        ambient.mask_corpus(&mut corpus);
+    }
     let PreparedDetectionFeatures {
         mut units,
         unit_keys,
         streams,
         files,
-        retained_normalized,
+        mut retained_normalized,
     } = prepare_detection_features(
         &mut corpus,
         opts,
         args.cache_dir.is_some(),
         line_context.as_ref(),
         unit_snapshot,
+        semantic_pack_external_exact.is_active(),
         accepted_coverage,
     );
+    if let (Some(ambient), Some(retained)) = (corpus_paths, &mut retained_normalized) {
+        ambient.unmask_retained(retained);
+    }
     if opts.shape_candidates && semantic_pack_near.is_active() {
         for unit in &mut units {
+            let path = corpus_paths.and_then(|ambient| ambient.unmask(&unit.path));
+            let path = path.as_deref().unwrap_or(&unit.path);
             unit.semantic_pack_near_protocols =
-                semantic_pack_near.protocols_for_unit(&unit.path, unit.start_line, unit.end_line);
+                semantic_pack_near.protocols_for_unit(path, unit.start_line, unit.end_line);
         }
     }
     drop(semantic_pack_evidence);
@@ -339,6 +360,7 @@ fn prepare_detection_features(
     cached: bool,
     line_context: Option<&cache::CachedLineContext>,
     unit_snapshot: Option<cache::CachedUnitSnapshot>,
+    external_exact: bool,
     accepted_coverage: AcceptedCoverage,
 ) -> PreparedDetectionFeatures {
     if cached {
@@ -356,6 +378,7 @@ fn prepare_detection_features(
                     .expect("cached corpus includes a cache run")
                     .run,
                 unit_snapshot.expect("cached corpus includes unit contexts"),
+                external_exact,
             )
         });
         if std::env::var_os("NOSE_CACHE_STATS").is_some() {

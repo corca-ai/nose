@@ -17,8 +17,20 @@ pub(super) mod sentinel {
     pub(crate) const THROW: u64 = 0xE22E_0000;
     /// An exception-path guard marker.
     pub(crate) const EXC: u64 = 0xCA7C_4A4D;
+    /// The effects a `try` body protects.
+    pub(crate) const TRY_BODY: u64 = 0x7219_B0D7;
+    /// The effects of a `finally` block.
+    pub(crate) const FINALLY: u64 = 0xF17A_1117;
     /// An early `break`'s path marker.
     pub(crate) const BREAK: u64 = 0xB2EA_C0DE;
+    /// The update of a loop-carried variable the loop itself still reads.
+    pub(crate) const LOOP_UPDATE: u64 = 0x1009_0DA7;
+    /// A held call result that ran before the next observable step.
+    pub(crate) const CALL_ORDER: u64 = 0xCA11_0D32;
+    /// The second and later runs of one call.
+    pub(crate) const CALL_AGAIN: u64 = 0xCA11_A6A1;
+    /// What a variable holds of a place since before some effect.
+    pub(crate) const READ_EARLIER: u64 = 0x5EAD_0A1D;
     /// Rust `Result::Ok` discriminant channel.
     pub(crate) const RUST_RESULT_OK: u64 = 0x052E_5A17;
     /// Rust `Result::Err` discriminant channel.
@@ -164,6 +176,13 @@ pub(super) enum HofAdmission {
     LibraryApi,
 }
 
+/// Values already computed for one borrowed environment. The frame lives only as long as the
+/// outermost `eval` that borrows it, so the address cannot be reused while it is on the stack.
+pub(super) struct EvalMemoFrame {
+    pub(super) env: usize,
+    pub(super) values: FxHashMap<NodeId, ValueId>,
+}
+
 pub(super) struct Builder<'a> {
     pub(super) il: &'a Il,
     pub(super) interner: &'a Interner,
@@ -178,8 +197,14 @@ pub(super) struct Builder<'a> {
     /// The source span of the expression currently being evaluated (set by `eval`), used to stamp
     /// `node_span` for every node `mk` creates while evaluating it.
     pub(super) cur_span: Option<Span>,
-    pub(super) source_salt_used: bool,
-    pub(super) review_source_ids: Option<FxHashMap<Span, u64>>,
+    /// Operation keys that stand for an unproven operation or fold one in.
+    pub(super) unproven_keys: FxHashSet<u64>,
+    /// Per node: its hash depends on an unproven operation.
+    pub(super) unproven: Vec<bool>,
+    /// Label unproven occurrences by first use instead of by source position.
+    pub(super) occurrence_ids: Option<FxHashMap<Span, u64>>,
+    /// Statements to process before the root of a loop, `if` or `try` region.
+    pub(super) region_header: Vec<NodeId>,
     /// The IL node kind currently being evaluated (set by `eval`, mirroring `cur_span`), so the
     /// opaque census can attribute each `Opaque` fallback to the construct that minted it.
     pub(super) cur_il_kind: Option<NodeKind>,
@@ -203,6 +228,8 @@ pub(super) struct Builder<'a> {
     pub(super) intern: FxHashMap<(ValOp, Vec<ValueId>), ValueId>,
     pub(super) sinks: Vec<Sink>,
     pub(super) opaque_ctr: u32,
+    /// Results reused while one outermost `eval` borrows the same environment.
+    pub(super) eval_memo: Vec<EvalMemoFrame>,
     /// Evidence-proven exact field writes, keyed by receiver identity plus field name -> its
     /// CURRENT value (last-write-wins). Today this is the Java `this.field` substrate backed
     /// by `Place(SelfField)` and `Effect(SelfFieldWrite)`. Raw dynamic attribute writes stay
@@ -233,6 +260,9 @@ pub(super) struct Builder<'a> {
     /// Per-builder proof caches for recursive value-subgraph predicates. Value nodes
     /// are immutable after interning, so these predicates are stable for a `Builder`.
     pub(super) reorder_safe_cache: FxHashMap<ValueId, bool>,
+    /// `Opaque` nodes that stand for a comparison.
+    pub(super) opaque_comparisons: FxHashSet<ValueId>,
+    pub(super) failure_points_cache: FxHashMap<ValueId, Option<Vec<FailurePoint>>>,
     pub(super) non_concat_cache: FxHashMap<ValueId, bool>,
     pub(super) possibly_float_cache: FxHashMap<ValueId, bool>,
     /// Inferred parameter value domains by position, seeding each positional `Input`.
@@ -299,6 +329,25 @@ pub(super) struct Builder<'a> {
     /// expand into a large raw expression DAG even though they are not clean reductions.
     pub(super) loop_recurrence: Option<LoopRecurrenceScope>,
     pub(super) next_loop_key_base: u32,
+    /// The update each compact `Recurrence` key stands for, so liveness can look inside one.
+    pub(super) recurrence_updates: FxHashMap<u64, ValueId>,
+    /// Variables that a closure assigns, so that any later call may change them; see
+    /// `rebinding.rs`.
+    pub(super) captured_writes: FxHashSet<u32>,
+    /// Expressions with an operand that writes a variable before a later operand runs, and the
+    /// environments of those later operands.
+    pub(super) writing_operands: FxHashSet<NodeId>,
+    pub(super) operand_env: FxHashMap<NodeId, Rc<FxHashMap<u32, ValueId>>>,
+    /// The values of `if` conditions that change a variable they read.
+    pub(super) rebinding_conditions: FxHashMap<NodeId, ValueId>,
+    /// Values assigned in the condition that a fragment starts with, and that condition.
+    pub(super) shown_by_condition: FxHashMap<ValueId, ValueId>,
+    /// Loop indices whose own collection the current loop also reads; see `index_covers`.
+    pub(super) paired_indices: FxHashSet<ValueId>,
+    /// Sources of the iterations being processed, outermost first; see `active_sources.rs`.
+    pub(super) active_sources: Vec<u64>,
+    /// Where the innermost loop statement's own entries in `active_sources` start.
+    pub(super) loop_sources_from: usize,
     /// Pointer-length contracts the unit RELIED ON to converge: `(array_param_pos,
     /// length_param_pos)` pairs recorded wherever `full_pointer_length_contract` fired (the
     /// loop bound `n` was treated as `len(array)`, not data, and dropped from the
@@ -308,6 +357,13 @@ pub(super) struct Builder<'a> {
     /// fires where the value graph actually used the contract (it cannot mask a non-contract
     /// false merge). Sorted+deduped on read for determinism.
     pub(super) contracts: Vec<(u32, u32)>,
+    /// Order and number of the calls without a contract; see `call_order.rs`.
+    pub(super) calls: CallHistory,
+    /// The unit is a piece of a function, so its variables may have a value already.
+    pub(super) is_fragment: bool,
+    /// When each variable was bound; see `held_reads.rs`.
+    pub(super) reads: HeldReads,
+    pub(super) earlier_reads: FxHashMap<(ValueId, u32), ValueId>,
     /// Pack-facing value laws that actually rewrote or bridged this unit's value graph.
     pub(super) value_laws: Vec<ValueLaw>,
     /// Internal test counters for clamp canonicalization. They record clamp-shaped min/max
@@ -316,11 +372,12 @@ pub(super) struct Builder<'a> {
     pub(super) clamp_proof_backed_candidate_count: usize,
 }
 
-#[derive(Clone)]
 pub(super) struct LoopRecurrenceScope {
     pub(super) loop_values: FxHashMap<u32, ValueId>,
     pub(super) loop_keys: FxHashMap<u32, u32>,
     pub(super) loop_key_set: FxHashSet<u32>,
+    /// The `break`s and `continue`s met so far.
+    pub(super) exits: Vec<IterationExit>,
 }
 
 #[derive(Clone, Copy)]

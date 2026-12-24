@@ -9,6 +9,7 @@ impl<'a> Builder<'a> {
         let path_base = self.path.len();
         let bound_order_base = self.bound_order_facts.len();
         for s in self.il.children(block).to_vec() {
+            let exits = self.iteration_exit_count();
             self.process_stmt(s, env);
             // GUARD-CLAUSE normalization: an `if c { …terminates… }` with no else means
             // the REST of the block is reached only when `!c`. Narrow the path by `!c`
@@ -24,6 +25,10 @@ impl<'a> Builder<'a> {
                 );
                 self.path.push(ncond);
                 continue;
+            }
+            // A `break` or `continue` deeper inside `s` skips the rest of the block too.
+            if !self.narrow_path_past_exits(exits) {
+                break;
             }
             // Statements after an UNCONDITIONAL terminator (a `return`/`throw` at this
             // block level — only when no guard narrowing is in effect) are unreachable
@@ -56,7 +61,7 @@ impl<'a> Builder<'a> {
         if kids.len() != 2 || !self.branch_exits(kids[1]) {
             return None; // has an else, or the then-branch can fall through
         }
-        let cond = self.eval(kids[0], env);
+        let cond = self.condition_value(kids[0], env);
         let ncond = self.mk(ValOp::Un(Op::Not as u32), vec![cond]);
         Some((kids[0], ncond))
     }
@@ -237,6 +242,17 @@ impl<'a> Builder<'a> {
             }
             _ => false,
         }
+    }
+
+    /// Whether `handler` runs for some exceptions only (`except KeyError`). What the body raises
+    /// then decides the outcome, so a body that surely raises cannot be left out.
+    pub(in crate::value_graph) fn handler_tests_exception(&self, handler: NodeId) -> bool {
+        let first = self.il.children(handler).first();
+        first.is_some_and(|&first| match self.il.kind(handler) {
+            NodeKind::Block => self.handler_tests_exception(first),
+            NodeKind::If => nose_semantics::is_caught_type_test(self.il, self.interner, first),
+            _ => false,
+        })
     }
 
     pub(in crate::value_graph) fn is_effect_free_throw_body(&self, node: NodeId) -> bool {

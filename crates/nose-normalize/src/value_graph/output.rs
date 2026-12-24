@@ -12,7 +12,9 @@ impl<'a> Builder<'a> {
     /// partial clone: an extractable common sub-computation, even when the units differ
     /// elsewhere (the case whole-unit Jaccard misses). `Const`/`Input`/`Elem` leaves are never
     /// anchors (no computation to extract). Weight is the memoized subtree size (args precede
-    /// their parent in id order); capped so a deeply-shared DAG can't blow it up. Returned as
+    /// their parent in id order); capped so a deeply-shared DAG can't blow it up. Nodes that only
+    /// keep a value apart weigh nothing, or `init(&li)` would make every later use of `li` look
+    /// like a large computation. Returned as
     /// `(hash, weight)` so the detector can RANK a shared sub-DAG by how big the shared
     /// computation is (a larger shared chunk is a stronger partial-clone signal).
     pub(super) fn anchors(&self, min_weight: u32) -> Anchors {
@@ -20,7 +22,7 @@ impl<'a> Builder<'a> {
         self.anchors_from_reachable(min_weight, &reachable)
     }
 
-    fn reachable_values(&self) -> Vec<bool> {
+    pub(super) fn reachable_values(&self) -> Vec<bool> {
         let mut reachable = vec![false; self.nodes.len()];
         let mut stack: Vec<ValueId> = self.sinks.iter().map(|s| s.value).collect();
         while let Some(v) = stack.pop() {
@@ -43,6 +45,10 @@ impl<'a> Builder<'a> {
         let n = self.nodes.len();
         let mut weight = vec![0u32; n];
         for i in 0..n {
+            if let Some(inner) = self.kept_apart(i) {
+                weight[i] = weight[inner as usize];
+                continue;
+            }
             let mut w: u32 = 1;
             for &a in &self.nodes[i].args {
                 w = w.saturating_add(weight[a as usize]);
@@ -116,6 +122,7 @@ impl<'a> Builder<'a> {
                 _ => other = true,
             }
         }
+        conds.extend(self.call_markers().iter().map(|&v| self.vhash[v as usize]));
         conds.sort_unstable();
         conds.dedup();
         (!other && returns == 1, conds, !self.contracts.is_empty())
@@ -153,21 +160,25 @@ impl<'a> Builder<'a> {
         }
         let mut returns: Vec<u64> = Vec::new();
         for sink in &self.sinks {
-            let mut tag = 0x5117 + sink.kind as u64;
-            if matches!(sink.kind, SinkKind::Effect) {
-                if let Some(ord) = sink.effect_ord {
-                    tag = combine(tag, EFFECT_ORDINAL_SINK_TAG ^ u64::from(ord));
-                }
-            }
-            out.push(combine(tag, h[sink.value as usize]));
             if matches!(sink.kind, SinkKind::Return) {
                 returns.push(h[sink.value as usize]);
             }
         }
+        out.extend(self.sink_hashes().into_iter().map(|(hash, _)| hash));
         out.sort_unstable();
         lits.sort_unstable();
         returns.sort_unstable();
         (out, lits, returns)
+    }
+
+    pub(super) fn sink_hash(&self, sink: &Sink) -> u64 {
+        let mut tag = 0x5117 + sink.kind as u64;
+        if matches!(sink.kind, SinkKind::Effect) {
+            if let Some(ord) = sink.effect_ord {
+                tag = combine(tag, EFFECT_ORDINAL_SINK_TAG ^ u64::from(ord));
+            }
+        }
+        combine(tag, self.vhash[sink.value as usize])
     }
 
     pub(super) fn seq_tag(&self, node: NodeId) -> u64 {

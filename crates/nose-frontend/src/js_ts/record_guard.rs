@@ -1,4 +1,4 @@
-use super::globals::js_binding_shadows_at;
+use super::shadowing::js_binding_shadows_at;
 use super::syntax::{compact_js_expr, simple_js_ident, strip_outer_parens_owned};
 use crate::lower::Lowering;
 use nose_il::{

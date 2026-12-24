@@ -1,6 +1,16 @@
+use std::sync::atomic::{AtomicI32, Ordering};
+
 /// Bounded recursive language adapters run only after the iterative parser
 /// depth/node check. Common IL traversals use explicit work stacks.
 pub(crate) const STACK_SIZE: usize = 64 * 1024 * 1024;
+
+static BROKEN_PIPE_STATUS: AtomicI32 = AtomicI32::new(0);
+
+/// Record whether a requested gate has passed so far. A reader that closes the pipe must not
+/// turn a failing or still undecided gate into success.
+pub(crate) fn set_gate_passed(passed: bool) {
+    BROKEN_PIPE_STATUS.store(i32::from(!passed), Ordering::Relaxed);
+}
 
 /// When a reader closes the pipe early — `nose query … | head`, quitting a pager —
 /// the next write to stdout fails with `BrokenPipe`, and `println!` turns that into
@@ -8,13 +18,13 @@ pub(crate) const STACK_SIZE: usize = 64 * 1024 * 1024;
 /// filter is to stop quietly instead. The textbook fix is to reset the `SIGPIPE`
 /// disposition to `SIG_DFL`, but that needs `unsafe` and this crate is `unsafe`-free
 /// (`unsafe_code = "forbid"`), so we install a panic hook that recognizes the
-/// broken-pipe panic and exits 0 without a backtrace, while leaving every other panic
-/// to the normal hook.
+/// broken-pipe panic and exits without a backtrace, while leaving every other panic
+/// to the normal hook. The status is 0 unless a requested gate has not passed.
 pub(crate) fn install_broken_pipe_guard() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if is_broken_pipe_panic(info) {
-            std::process::exit(0);
+            std::process::exit(BROKEN_PIPE_STATUS.load(Ordering::Relaxed));
         }
         default_hook(info);
     }));
