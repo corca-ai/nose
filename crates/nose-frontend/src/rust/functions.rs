@@ -14,9 +14,14 @@ pub(super) fn lower_func(lo: &mut Lowering, node: TsNode, method: bool) -> NodeI
             }
             name_use => name_use,
         };
-    crate::lower::with_scoped_names(lo, node, name_use, pattern_scope, |lo| {
-        lower_callable(lo, node, method)
-    })
+    crate::lower::with_scoped_names(
+        lo,
+        node,
+        |_| false,
+        name_use,
+        pattern_scope,
+        |lo| lower_callable(lo, node, method),
+    )
 }
 /// Whether `child` of `node` is a plain name that is assigned or bound there.
 pub(super) fn name_use(node: TsNode, child: TsNode, field: Option<&str>) -> NameUse {

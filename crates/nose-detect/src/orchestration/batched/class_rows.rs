@@ -24,6 +24,23 @@ struct Row {
     by_path: FxHashMap<usize, Vec<usize>>,
 }
 
+/// What each pair of rows asks for. A [`Row`] is too large to load for that.
+struct Outline {
+    members: usize,
+    shares_spans: bool,
+    connected: bool,
+}
+
+impl Outline {
+    fn of(row: &Row) -> Self {
+        Self {
+            members: row.members.len(),
+            shares_spans: !row.shared_spans.is_empty(),
+            connected: row.connected,
+        }
+    }
+}
+
 struct PairSources<'a> {
     units: &'a [UnitFeat],
     paths: &'a [usize],
@@ -181,6 +198,7 @@ pub(super) fn score(
             row.by_path.entry(path_ids[unit]).or_default().push(unit);
         }
     }
+    let outlines = rows.iter().map(Outline::of).collect::<Vec<_>>();
     let sources = PairSources {
         units,
         paths: &path_ids,
@@ -203,8 +221,10 @@ pub(super) fn score(
                 memo.clear();
                 let row_scores = prepared.as_ref().map(|p| p.row(row_id, &neighbors));
                 for (position, &right_id) in neighbors.iter().enumerate() {
-                    let right_row = &rows[right_id];
-                    if row_id <= right_id {
+                    let (right_row, right) = (&rows[right_id], &outlines[right_id]);
+                    if row_id < right_id && !(right.shares_spans && outlines[row_id].shares_spans) {
+                        result.candidate_count += row.members.len() * right.members;
+                    } else if row_id <= right_id {
                         result.candidate_count += row.pair_count(right_row, row_id == right_id);
                     }
                     // Score classes are interchangeable, but source admission is per edge.
@@ -216,8 +236,7 @@ pub(super) fn score(
                         },
                         |scores| scores[position],
                     );
-                    let connected =
-                        opts.connected_witnesses && row.connected && right_row.connected;
+                    let connected = opts.connected_witnesses && row.connected && right.connected;
                     if score >= opts.threshold {
                         relations[offset].push((right_id, score));
                         if !connected {

@@ -16,7 +16,27 @@ pub(super) fn with_outer_names<T>(
         let is_name = child.kind() == "identifier" && child.utf8_text(source) != Ok("_");
         patterns.of(node, child, is_name, || binding(node, field))
     };
-    crate::lower::with_scoped_names(lo, function, name_use, declared_scope, lower)
+    crate::lower::with_scoped_names(lo, function, may_pass_on, name_use, declared_scope, lower)
+}
+
+/// Whether [`binding`] may find a use for a pattern in a node of this `kind`.
+fn may_pass_on(kind: &str) -> bool {
+    matches!(
+        kind,
+        "short_var_declaration"
+            | "var_spec"
+            | "const_spec"
+            | "parameter_declaration"
+            | "variadic_parameter_declaration"
+            | "type_switch_statement"
+            | "range_clause"
+            | "receive_statement"
+            | "assignment_statement"
+            | "inc_statement"
+            | "dec_statement"
+            | "expression_list"
+            | "parenthesized_expression"
+    )
 }
 
 /// What `node` does with the names in `field`; `None` leaves them to the list around `node`.

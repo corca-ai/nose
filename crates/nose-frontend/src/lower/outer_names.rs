@@ -229,12 +229,7 @@ fn name_uses(
 pub(super) struct KindMemo(Vec<Option<bool>>);
 
 impl KindMemo {
-    /// Whether `node` is a name or has nodes inside.
-    pub(super) fn may_hold_name(&mut self, node: TsNode) -> bool {
-        self.of(node, |kind| kind.contains("identifier")) || node.child_count() > 0
-    }
-
-    fn of(&mut self, node: TsNode, answer: impl FnOnce(&'static str) -> bool) -> bool {
+    pub(super) fn of(&mut self, node: TsNode, answer: impl FnOnce(&'static str) -> bool) -> bool {
         let id = usize::from(node.kind_id());
         if self.0.len() <= id {
             self.0.resize(id + 1, None);

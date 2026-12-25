@@ -38,7 +38,8 @@ impl Kind {
     /// `#if` and `#elif`, whose condition the IL leaves out.
     pub(super) const PREPROCESSOR_IF: Self = Self(1 << 20);
     pub(super) const TRY: Self = Self(1 << 21);
-    const KNOWN: Self = Self(1 << 22);
+    pub(super) const STATEMENT: Self = Self(1 << 22);
+    const KNOWN: Self = Self(1 << 23);
 
     pub(super) fn is(self, other: Self) -> bool {
         self.0 & other.0 != 0
@@ -78,6 +79,7 @@ impl Kind {
             ),
             (Self::TEXT, kind == "string_content"),
             (Self::TRY, kind == "try_statement"),
+            (Self::STATEMENT, kind.ends_with("_statement")),
             (
                 Self::PREPROCESSOR_IF,
                 matches!(kind, "preproc_if" | "preproc_elif"),

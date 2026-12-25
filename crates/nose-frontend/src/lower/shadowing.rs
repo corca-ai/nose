@@ -73,9 +73,12 @@ impl Declaration {
 /// [`with_outer_names`] for a language with block scopes. In `lower`, [`Lowering::scoped_name`] also
 /// tells an inner variable from the outer one that it hides. `scope_of` gets the nodes around a
 /// declared name, from the outside inwards, and the name; `None` stands for the whole function.
+/// `may_pass_on` tells for the kind of a node whether `name_use` has to see its children that are
+/// not names, as they are patterns with names inside.
 pub(crate) fn with_scoped_names<'t, T>(
     lo: &mut Lowering,
     function: TsNode<'t>,
+    may_pass_on: impl Fn(&str) -> bool,
     name_use: impl Fn(TsNode, TsNode, Option<&str>) -> NameUse,
     scope_of: impl Fn(&[TsNode<'t>], TsNode<'t>) -> Option<Scope>,
     lower: impl FnOnce(&mut Lowering) -> T,
@@ -83,7 +86,7 @@ pub(crate) fn with_scoped_names<'t, T>(
     // One scan serves the nested functions too, however deep they are.
     let outermost = lo.global_decls.is_empty();
     if outermost {
-        scan_names(lo, function, name_use, scope_of);
+        scan_names(lo, function, may_pass_on, name_use, scope_of);
     }
     let outer = names_assigned_in(&lo.name_uses, function);
     let lowered = with_names(lo, outer, lower);
@@ -96,17 +99,19 @@ pub(crate) fn with_scoped_names<'t, T>(
 fn scan_names<'t>(
     lo: &mut Lowering,
     function: TsNode<'t>,
+    may_pass_on: impl Fn(&str) -> bool,
     name_use: impl Fn(TsNode, TsNode, Option<&str>) -> NameUse,
     scope_of: impl Fn(&[TsNode<'t>], TsNode<'t>) -> Option<Scope>,
 ) {
     let mut uses = Vec::new();
     let mut seen = Vec::new();
-    let mut kinds = KindMemo::default();
+    let (mut names, mut parents) = (KindMemo::default(), KindMemo::default());
     visit_named(function, |around, node, cursor| {
-        if !kinds.may_hold_name(node) {
+        let parent = around.last().copied().unwrap_or(function);
+        let is_name = names.of(node, |kind| kind.contains("identifier"));
+        if !is_name && !parents.of(parent, &may_pass_on) {
             return;
         }
-        let parent = around.last().copied().unwrap_or(function);
         let field = cursor.field_name();
         let found = name_use(parent, node, field);
         let role = match found {

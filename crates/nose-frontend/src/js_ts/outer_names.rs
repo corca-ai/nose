@@ -17,7 +17,36 @@ pub(super) fn with_outer_names<T>(
         );
         patterns.of(node, child, is_name, || binding(node, child, field))
     };
-    crate::lower::with_scoped_names(lo, function, name_use, declared_scope, lower)
+    crate::lower::with_scoped_names(lo, function, may_pass_on, name_use, declared_scope, lower)
+}
+
+/// Whether [`binding`] may find a use for a pattern in a node of this `kind`.
+fn may_pass_on(kind: &str) -> bool {
+    matches!(
+        kind,
+        "variable_declarator"
+            | "function_declaration"
+            | "generator_function_declaration"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "required_parameter"
+            | "optional_parameter"
+            | "arrow_function"
+            | "catch_clause"
+            | "formal_parameters"
+            | "for_in_statement"
+            | "assignment_expression"
+            | "augmented_assignment_expression"
+            | "update_expression"
+            | "object_pattern"
+            | "array_pattern"
+            | "rest_pattern"
+            | "pair_pattern"
+            | "assignment_pattern"
+            | "object_assignment_pattern"
+            | "parenthesized_expression"
+            | "non_null_expression"
+    )
 }
 
 /// What `node` does with the names in `child`; `None` leaves them to the pattern around `node`.

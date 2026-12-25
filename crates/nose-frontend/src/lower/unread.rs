@@ -9,6 +9,7 @@ mod assumed;
 mod dropped;
 mod grammar;
 mod implied;
+mod words;
 
 use super::*;
 use dropped::Lowered;
@@ -16,22 +17,15 @@ use grammar::{Field, Grammar, Kind};
 use implied::Signature;
 use nose_il::{stable_symbol_hash, unread_hash, UnreadKind, UnreadSource};
 use rustc_hash::{FxHashMap, FxHashSet};
+use words::{is_inert_word, is_parameter_marker, is_structure_word};
 
 /// How many enclosing syntax nodes may carry the name of a token.
 const NAME_REACH: usize = 6;
-
-/// Words that decide who may use, override or reassign something, not what it does.
-const INERT_WORDS: &str = " public private protected internal fileprivate open final abstract \
-     override inline extern pub crate super self in default const let var mut register restrict \
-     sealed readonly declare export required convenience ";
 
 /// Annotations that only inform the compiler or the reader.
 const INERT_ANNOTATIONS: &str = " Override Deprecated SuppressWarnings SafeVarargs \
      FunctionalInterface inline allow warn deny expect must_use doc cold track_caller inlinable \
      usableFromInline discardableResult available ";
-
-/// Marks in a parameter or a type that change what is passed.
-const PARAMETER_MARKERS: &str = " * ** ... .. / & && [ [] ? ! ";
 
 fn listed(list: &str, word: &str) -> bool {
     list.split_ascii_whitespace().any(|entry| entry == word)
@@ -436,15 +430,15 @@ impl Walk<'_> {
         let outer = self.open.last().map_or(Kind::default(), |open| open.kind);
         let marker = !word
             && (token.in_param || outer.is(Kind::PARAMETER_LIST))
-            && listed(PARAMETER_MARKERS, text);
+            && is_parameter_marker(text);
         let counts = match role {
             Role::Ignored => false,
             Role::Type => {
-                (word || listed(PARAMETER_MARKERS, text))
+                (word || is_parameter_marker(text))
                     && !self.is_read_type()
                     && !self.is_read_container(token)
             }
-            Role::Modifier => word && !listed(INERT_WORDS, text) && !self.is_access_static(text),
+            Role::Modifier => word && !is_inert_word(text) && !self.is_access_static(text),
             Role::Code | Role::Binding => {
                 marker
                     || role == Role::Binding && !word && !listed(" = ( ) [ ] { } , : ", text)

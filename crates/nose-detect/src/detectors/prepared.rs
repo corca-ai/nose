@@ -1,6 +1,6 @@
 //! Exact multiset intersections shared across a row of structural comparisons.
 use super::{multisets::Multisets, ScoreInputs, StructuralDetector, UnitFeat};
-use crate::exact_policy::Unread;
+use crate::exact_policy::{exact_claim_eligible_parts, exact_value_rich, Unread};
 use rustc_hash::FxHashMap;
 use std::cell::{OnceCell, RefCell};
 
@@ -58,6 +58,9 @@ pub(super) struct StructuralScores<'a> {
     shapes: Multisets,
     linear: Vec<usize>,
     linear_count: usize,
+    /// For each input, whether its value fingerprint is long enough to be trusted alone. A row
+    /// asks for millions of inputs, and `inputs` is far too large for that.
+    rich: Vec<bool>,
     anchors: Option<Anchors<'a>>,
 }
 
@@ -147,6 +150,8 @@ impl<'a> StructuralScores<'a> {
             })
             .collect();
         let linear_count = linear_ids.len();
+        let rich = inputs.iter().map(|i| exact_value_rich(i.value.len()));
+        let rich = rich.collect();
         let anchors = detector
             .candidate_mode
             .then(|| Anchors::new(inputs.iter().map(|i| i.anchors.0)));
@@ -157,6 +162,7 @@ impl<'a> StructuralScores<'a> {
             shapes,
             linear,
             linear_count,
+            rich,
             anchors,
         }
     }
@@ -180,7 +186,25 @@ impl PreparedScores for StructuralScores<'_> {
             });
         let alignment = vec![OnceCell::new(); if direct { 0 } else { self.linear_count }];
         let anchors = self.anchors.as_ref().map(|a| a.row(left));
+        let shared_anchor = |right: usize| anchors.as_ref().map_or(0, |a| a.shared[right]);
+        // Without protocols and exact claims on the left side, the overlap decides alone.
+        let input = &self.inputs[left];
+        let exact = self.detector.exact_behavior
+            && exact_claim_eligible_parts(input.exact_safe, input.value.len());
+        let by_overlap =
+            self.detector.candidate_mode && !exact && input.semantic_pack_near_protocols.is_empty();
         let score = |right: usize, value: f64, shape: f64, alignment: &OnceCell<f64>| {
+            if by_overlap {
+                let align = || crate::align::ransac_ratio(input.linear, self.inputs[right].linear);
+                return self.detector.candidate_score(
+                    value,
+                    self.rich[left] && self.rich[right],
+                    false,
+                    || shape,
+                    || shared_anchor(right),
+                    || *alignment.get_or_init(align),
+                );
+            }
             self.detector.score_inputs(
                 &self.inputs[left],
                 &self.inputs[right],
@@ -188,7 +212,7 @@ impl PreparedScores for StructuralScores<'_> {
                     value,
                     equal_value: self.values.classes[left] == self.values.classes[right],
                     shape,
-                    shared_anchor: anchors.as_ref().map_or(0, |a| a.shared[right]),
+                    shared_anchor: shared_anchor(right),
                     alignment,
                 }),
             )

@@ -1,7 +1,9 @@
 use crate::{Group, Loc, Report};
 use nose_semantics::value_law_provenance;
 use rayon::prelude::*;
+use rustc_hash::FxHashSet;
 
+use super::site_index::SiteIndex;
 use super::{
     cover::{may_leave_default, Cover},
     model::{AcceptedCoverage, AcceptedEdge, RefactorFamily},
@@ -224,29 +226,14 @@ fn rank(report: &Report, with_covered: bool) -> Vec<RefactorFamily> {
                 .then_with(|| site_kinds(a).cmp(&site_kinds(b)))
         })
     });
-    // Keep a family unless an already-kept (larger) one subsumes it. `subsumes(k, f)`
-    // requires `k` to cover *every* `f` site, so it must cover `f`'s first site. Index
-    // kept location intervals by file and test only families whose interval actually
-    // covers that first site, instead of every family that merely touches the same file.
-    // Same result: every possible subsumer is still in the candidate set, but generated
-    // docs with thousands of overlapping HTML slices no longer walk the whole file bucket.
+    // Keep a family unless an already-kept (larger) one covers it. The index compares only
+    // families with sites in the same files, and finds the lines there without a scan.
     let mut kept: Vec<RefactorFamily> = Vec::with_capacity(fams.len());
     let mut covered = Vec::new();
-    let mut by_file: rustc_hash::FxHashMap<String, Vec<(u32, u32, usize)>> =
-        rustc_hash::FxHashMap::default();
+    let mut sites = SiteIndex::default();
     time_rank_stage("dedup", || {
         for mut f in fams {
-            let subsumer = f.locations.first().and_then(|first| {
-                by_file.get(first.file.as_str()).and_then(|spans| {
-                    let mut seen = rustc_hash::FxHashSet::default();
-                    spans.iter().find_map(|&(start, end, ki)| {
-                        (overlap_frac_span(start, end, first) >= SUBSUME_COVER
-                            && seen.insert(ki)
-                            && covers(&kept[ki], &f))
-                        .then_some(ki)
-                    })
-                })
-            });
+            let subsumer = sites.first_cover(&f.locations, |ki| may_cover(&kept[ki], &f));
             if let Some(ki) = subsumer {
                 let may_return = with_covered
                     && f.recommended_surface() == "default"
@@ -268,13 +255,7 @@ fn rank(report: &Report, with_covered: bool) -> Vec<RefactorFamily> {
                     std::mem::take(&mut f.accepted_coverage),
                 );
             } else {
-                let ki = kept.len();
-                for l in &f.locations {
-                    by_file
-                        .entry(l.file.clone())
-                        .or_default()
-                        .push((l.start_line, l.end_line, ki));
-                }
+                sites.push(&f.locations);
                 kept.push(f);
             }
         }
@@ -285,11 +266,15 @@ fn rank(report: &Report, with_covered: bool) -> Vec<RefactorFamily> {
 
 /// Whether a list that shows `outer` needs no entry for the smaller `inner`.
 pub(super) fn covers(outer: &RefactorFamily, inner: &RefactorFamily) -> bool {
+    may_cover(outer, inner) && subsumes(outer, inner)
+}
+
+/// [`covers`] apart from where the sites are.
+fn may_cover(outer: &RefactorFamily, inner: &RefactorFamily) -> bool {
     !is_same_unit(outer)
         && (!is_connected(outer) || is_connected(inner))
         && (!is_same_unit(inner) || same_sites(outer, inner))
         && !hides_proof(outer, inner)
-        && subsumes(outer, inner)
 }
 
 fn is_connected(family: &RefactorFamily) -> bool {
@@ -307,13 +292,7 @@ fn same_sites(left: &RefactorFamily, right: &RefactorFamily) -> bool {
     if left.locations.len() != right.locations.len() {
         return false;
     }
-    left.locations.iter().all(|location| {
-        right.locations.iter().any(|candidate| {
-            candidate.file == location.file
-                && candidate.start_line == location.start_line
-                && candidate.end_line == location.end_line
-        })
-    })
+    has_sites(right, left)
 }
 
 fn merge_accepted_coverage(existing: &mut Vec<AcceptedCoverage>, incoming: Vec<AcceptedCoverage>) {
@@ -375,12 +354,17 @@ fn hides_proof(outer: &RefactorFamily, inner: &RefactorFamily) -> bool {
             kind(outer),
             Some("structural-similarity" | "shared-sub-dag")
         )
-        && inner.locations.iter().all(|i| {
-            outer
-                .locations
-                .iter()
-                .any(|o| (&o.file, o.start_line, o.end_line) == (&i.file, i.start_line, i.end_line))
-        })
+        && has_sites(outer, inner)
+}
+
+/// Whether `outer` has every site of `inner`. In generated pages both can have thousands.
+fn has_sites(outer: &RefactorFamily, inner: &RefactorFamily) -> bool {
+    fn place(site: &Loc) -> (&str, u32, u32) {
+        (&site.file, site.start_line, site.end_line)
+    }
+    let places = outer.locations.iter().map(place).collect::<FxHashSet<_>>();
+    let mut sites = inner.locations.iter();
+    sites.all(|site| places.contains(&place(site)))
 }
 
 /// Does family `outer` subsume `inner` — i.e. every `inner` site lands on (mostly
@@ -405,9 +389,9 @@ pub(super) fn subsumes(outer: &RefactorFamily, inner: &RefactorFamily) -> bool {
     })
 }
 
-const SUBSUME_COVER: f64 = 0.60;
+pub(super) const SUBSUME_COVER: f64 = 0.60;
 
-fn overlap_frac_span(start_line: u32, end_line: u32, inner: &Loc) -> f64 {
+pub(super) fn overlap_frac_span(start_line: u32, end_line: u32, inner: &Loc) -> f64 {
     let start = start_line.max(inner.start_line);
     let end = end_line.min(inner.end_line);
     if end < start {

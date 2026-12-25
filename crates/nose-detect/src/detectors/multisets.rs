@@ -5,7 +5,7 @@ use std::cell::RefCell;
 pub(super) struct Multisets {
     /// The distinct multiset of each input.
     pub classes: Vec<usize>,
-    lens: Vec<usize>,
+    lens: Vec<u32>,
     features: Lists<u32>,
     /// The features that occur more than once, and how often after the first time.
     repeats: Lists<(u32, u32)>,
@@ -41,8 +41,18 @@ impl<T> Lists<T> {
 struct Postings {
     // Common features start at one everywhere and record only missing classes.
     complement: bool,
-    members: Vec<usize>,
-    repeated: Vec<(usize, usize)>,
+    members: Vec<u32>,
+    repeated: Vec<(u32, u32)>,
+}
+
+/// `both` is the size of the two multisets together.
+fn jaccard(both: u32, shared: u32) -> f64 {
+    let union = both - shared;
+    if union == 0 {
+        1.0
+    } else {
+        f64::from(shared) / f64::from(union)
+    }
 }
 
 impl Multisets {
@@ -58,16 +68,18 @@ impl Multisets {
                 let next = lens.len();
                 let id = *ids.entry(input).or_insert(next);
                 if id == next {
-                    lens.push(input.len());
+                    lens.push(input.len() as u32);
                     for run in input.chunk_by(|a, b| a == b) {
                         let feature = *numbers.entry(run[0]).or_insert_with(|| {
                             postings.push(Postings::default());
                             postings.len() - 1
                         });
                         features.items.push(feature as u32);
-                        postings[feature].members.push(id);
+                        postings[feature].members.push(id as u32);
                         if run.len() > 1 {
-                            postings[feature].repeated.push((id, run.len() - 1));
+                            postings[feature]
+                                .repeated
+                                .push((id as u32, run.len() as u32 - 1));
                             repeats.items.push((feature as u32, run.len() as u32 - 1));
                         }
                     }
@@ -94,7 +106,7 @@ impl Multisets {
         for posting in &mut postings {
             if posting.members.len() > lens.len() / 2 {
                 let mut present = posting.members.iter().copied().peekable();
-                posting.members = (0..lens.len())
+                posting.members = (0..lens.len() as u32)
                     .filter(|id| {
                         if present.peek() == Some(id) {
                             present.next();
@@ -133,13 +145,8 @@ impl Multisets {
         members.chain(repeated).fold(fixed, usize::saturating_add)
     }
 
-    fn jaccard(&self, left: usize, right: usize, shared: usize) -> f64 {
-        let union = self.lens[left] + self.lens[right] - shared;
-        if union == 0 {
-            1.0
-        } else {
-            shared as f64 / union as f64
-        }
+    fn jaccard(&self, left: usize, right: usize, shared: u32) -> f64 {
+        jaccard(self.lens[left] + self.lens[right], shared)
     }
 
     /// The score of `left` with every distinct multiset.
@@ -149,29 +156,29 @@ impl Multisets {
         let baseline = features
             .iter()
             .filter(|&&feature| self.postings[feature as usize].complement)
-            .count();
+            .count() as u32;
         let mut intersections = vec![baseline; self.lens.len()];
         for &feature in features {
             let posting = &self.postings[feature as usize];
             if posting.complement {
                 for &id in &posting.members {
-                    intersections[id] -= 1;
+                    intersections[id as usize] -= 1;
                 }
             } else {
                 for &id in &posting.members {
-                    intersections[id] += 1;
+                    intersections[id as usize] += 1;
                 }
             }
         }
         for &(feature, count) in self.repeats.of(left) {
             for &(id, extra) in &self.postings[feature as usize].repeated {
-                intersections[id] += extra.min(count as usize);
+                intersections[id as usize] += extra.min(count);
             }
         }
-        intersections
-            .into_iter()
-            .enumerate()
-            .map(|(right, shared)| self.jaccard(left, right, shared))
+        let len = self.lens[left];
+        let shared = intersections.iter().zip(&self.lens);
+        shared
+            .map(|(&shared, &right)| jaccard(len + right, shared))
             .collect()
     }
 
@@ -231,7 +238,7 @@ impl Counts<'_> {
         let more: u32 = repeats
             .map(|&(feature, count)| self.counts.more[feature as usize].min(count))
             .sum();
-        self.all.jaccard(self.left, right, (first + more) as usize)
+        self.all.jaccard(self.left, right, first + more)
     }
 }
 

@@ -39,7 +39,7 @@ impl Walk<'_> {
         }
         let directive = self.open.last();
         let whole = kind.is(Kind::FRESH)
-            || node.kind().ends_with("_statement")
+            || kind.is(Kind::STATEMENT)
             || directive.is_some_and(|open| open.kind.is(Kind::PREPROCESSOR_IF));
         whole && node.named_child_count() > 0 && !self.lowered.has_node_in(span)
     }

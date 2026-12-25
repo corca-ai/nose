@@ -267,6 +267,55 @@ fn external_near_protocol_match(a: &ScoreInputs<'_>, b: &ScoreInputs<'_>) -> boo
 }
 
 impl StructuralDetector {
+    /// The score in candidate mode from the overlap of two units. `rich` tells that both value
+    /// fingerprints are long enough to be trusted alone.
+    #[inline]
+    fn candidate_score(
+        &self,
+        vj: f64,
+        rich: bool,
+        protocol_match: bool,
+        shape: impl FnOnce() -> f64,
+        shared_anchor: impl FnOnce() -> u32,
+        alignment: impl FnOnce() -> f64,
+    ) -> f64 {
+        let [wv, ws, wr] = self.scoring.candidate_weights;
+        // Candidate mode trusts the value graph: a near-identical value fingerprint — produced
+        // AFTER semantic canonicalization (a `.then`-chain ≡ await code, a loop ≡ a
+        // comprehension) — is the strongest refactoring signal there is, even when the
+        // syntactic shapes diverge and the unit is NOT exact-safe (impure: async, I/O, opaque
+        // calls). The shape-dominant blend below would miss these, so accept a very-high `vj`
+        // directly. Impure units never reach the exact channel, so this is the only place such
+        // behaviorally-convergent pairs can surface. Tight threshold + size floor keep it precise.
+        if rich && vj >= self.scoring.candidate_value_accept {
+            return vj;
+        }
+        // Shape overlap is only needed after the value-graph fast path above. Corpus profiling
+        // showed many candidate-mode pairs exit there; computing shapes first spent measurable
+        // time without changing any accepted score.
+        let sj = shape();
+        // Partial / sub-DAG clone: the units share a rare heavy anchor (an extractable common
+        // sub-computation) even though the whole-unit blend is low. Surface it for inspection at a
+        // score above the near floor but below a full clone — it's a real refactor lead (pull
+        // the shared computation into a helper), just a partial one. Keep the higher of the two.
+        let shared = shared_anchor();
+        if shared > 0 {
+            return (wv * vj + ws * sj).max(self.scoring.anchor_score(shared));
+        }
+        // The same early exits as in the strict mode.
+        if 0.6 * vj + 0.4 * sj < 0.15 {
+            return 0.6 * vj + 0.4 * sj;
+        }
+        if !protocol_match && wv * vj + ws * sj + wr < self.accept_threshold {
+            return wv * vj + ws * sj + wr;
+        }
+        // Near-candidate mode keeps the raw similarity — the gates of the strict mode
+        // demote precisely the near-duplicate families that are good refactor targets.
+        // (Tested: applying the data-table gate here to demote locale/version-table
+        // families gave no precision lift and cost recall on the labelset — §X.)
+        wv * vj + ws * sj + wr * alignment()
+    }
+
     fn base_score(
         &self,
         a: &ScoreInputs<'_>,
@@ -298,43 +347,23 @@ impl StructuralDetector {
         // same skeleton but a different operator (a sum-loop vs a product-loop) — now
         // behaviorally distinct in the value graph (`Reduce(Add)` vs `Reduce(Mul)`) —
         // still group as a refactoring family worth a human's attention.
-        let [wv, ws, wr] = if self.candidate_mode {
-            self.scoring.candidate_weights
-        } else {
-            self.scoring.strict_weights
-        };
         let vj = overlap.map_or_else(|| align::multiset_jaccard(a.value, b.value), |x| x.value);
-        // Candidate mode trusts the value graph: a near-identical value fingerprint — produced
-        // AFTER semantic canonicalization (a `.then`-chain ≡ await code, a loop ≡ a
-        // comprehension) — is the strongest refactoring signal there is, even when the
-        // syntactic shapes diverge and the unit is NOT exact-safe (impure: async, I/O, opaque
-        // calls). The shape-dominant blend below would miss these, so accept a very-high `vj`
-        // directly. Impure units never reach the exact channel, so this is the only place such
-        // behaviorally-convergent pairs can surface. Tight threshold + size floor keep it precise.
-        if self.candidate_mode
-            && exact_value_rich(a.value.len())
-            && exact_value_rich(b.value.len())
-            && vj >= self.scoring.candidate_value_accept
-        {
-            return vj;
-        }
-        // Shape overlap is only needed after the value-graph fast path above. Corpus profiling
-        // showed many candidate-mode pairs exit there; computing shapes first spent measurable
-        // time without changing any accepted score.
-        let sj = overlap.map_or_else(|| align::multiset_jaccard(a.shapes, b.shapes), |x| x.shape);
-        // Partial / sub-DAG clone: the units share a rare heavy anchor (an extractable common
-        // sub-computation) even though the whole-unit blend is low. Surface it for inspection at a
-        // score above the near floor but below a full clone — it's a real refactor lead (pull
-        // the shared computation into a helper), just a partial one. Keep the higher of the two.
+        let shape =
+            || overlap.map_or_else(|| align::multiset_jaccard(a.shapes, b.shapes), |x| x.shape);
+        let alignment = || align::ransac_ratio(a.linear, b.linear);
+        let alignment = || overlap.map_or_else(alignment, |x| *x.alignment.get_or_init(alignment));
         if self.candidate_mode {
-            let shared = overlap.map_or_else(
-                || shared_anchor_weight(a.anchors.0, b.anchors.0),
-                |x| x.shared_anchor,
-            );
-            if shared > 0 {
-                return (wv * vj + ws * sj).max(self.scoring.anchor_score(shared));
-            }
+            let shared = || {
+                overlap.map_or_else(
+                    || shared_anchor_weight(a.anchors.0, b.anchors.0),
+                    |x| x.shared_anchor,
+                )
+            };
+            let rich = exact_value_rich(a.value.len()) && exact_value_rich(b.value.len());
+            return self.candidate_score(vj, rich, protocol_match, shape, shared, alignment);
         }
+        let [wv, ws, wr] = self.scoring.strict_weights;
+        let sj = shape();
         if 0.6 * vj + 0.4 * sj < 0.15 {
             return 0.6 * vj + 0.4 * sj; // prefilter: not worth the alignment
         }
@@ -344,16 +373,7 @@ impl StructuralDetector {
         if !protocol_match && wv * vj + ws * sj + wr < self.accept_threshold {
             return wv * vj + ws * sj + wr;
         }
-        let alignment = || align::ransac_ratio(a.linear, b.linear);
-        let l = overlap.map_or_else(alignment, |x| *x.alignment.get_or_init(alignment));
-        let score = wv * vj + ws * sj + wr * l;
-        // Near-candidate mode keeps the raw similarity — the gates below
-        // demote precisely the near-duplicate families that are good refactor targets.
-        // (Tested: applying the data-table gate here to demote locale/version-table
-        // families gave no precision lift and cost recall on the labelset — §X.)
-        if self.candidate_mode {
-            return score;
-        }
+        let score = wv * vj + ws * sj + wr * alignment();
         // Data-table gate: a unit dominated by literal constants (a locale/message
         // map, a config table) is a clone of another only if the constants agree.
         // Cap such pairs by their literal Jaccard — surgically demotes "same shape,

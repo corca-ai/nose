@@ -206,6 +206,8 @@ break.
   the other leads.
 - Update `serde` to 1.0.230 and `serde_json` to 1.0.157, which fix RUSTSEC-2026-0649,
   RUSTSEC-2026-0650 and RUSTSEC-2026-0659. The previous `serde` release was withdrawn.
+- Projects with large generated pages, such as API documentation in HTML, take less time to rank and
+  score. The results are the same.
 
 ## [0.22.1] - 2026-11-22
 

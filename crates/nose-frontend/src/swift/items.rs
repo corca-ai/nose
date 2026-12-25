@@ -168,9 +168,14 @@ pub(super) fn lower_function(lo: &mut Lowering, node: TsNode, method: bool) -> N
     let source = lo.src;
     let name_use =
         |node: TsNode, child: TsNode, field: Option<&str>| name_use(source, node, child, field);
-    crate::lower::with_scoped_names(lo, node, name_use, declared_scope, |lo| {
-        lower_callable(lo, node, method)
-    })
+    crate::lower::with_scoped_names(
+        lo,
+        node,
+        |_| false,
+        name_use,
+        declared_scope,
+        |lo| lower_callable(lo, node, method),
+    )
 }
 fn lower_callable(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
     let span = lo.span(node);

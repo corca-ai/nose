@@ -15,6 +15,7 @@ mod model;
 mod paths;
 mod ranking;
 mod score;
+mod site_index;
 pub(crate) mod sites;
 
 #[cfg(test)]
