@@ -1,5 +1,6 @@
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::OnceLock;
 
 mod incremental;
 pub(crate) use incremental::apply_cached_family_lines;
@@ -376,60 +377,41 @@ impl LineIdf {
     }
 }
 
-/// Build the [`LineIdf`] by reading every analyzed file once (through `cache`, which the
-/// per-family diffs then reuse) and counting, per trimmed non-trivial line, how many
-/// distinct files contain it.
+/// Count for each of `wanted`, trimmed lines, how many of the `files` contain it. Only the lines
+/// that families share are ever weighed, so no other line has to be kept.
 pub(crate) fn corpus_line_idf(
-    refs: &[&std::path::Path],
-    exclude: &[String],
-    cache: &mut FileLineCache,
+    files: &[String],
+    wanted: FxHashSet<&str>,
+    cache: &FileLineCache,
 ) -> LineIdf {
-    let paths = nose_frontend::discover_unique_paths(refs, exclude)
-        .into_iter()
-        .map(|(path, _lang)| path)
-        .collect::<Vec<_>>();
-    let loaded = paths
-        .into_par_iter()
-        .map(|path| {
-            let data = std::fs::read_to_string(&path).ok().map(|text| {
-                let lines = text.lines().map(str::to_string).collect::<Vec<_>>();
-                let mut seen = FxHashSet::default();
-                for line in &lines {
-                    let t = line.trim();
-                    if !is_trivial_line(t) {
-                        seen.insert(t.to_string());
-                    }
-                }
-                (lines, seen)
-            });
-            (path, data)
+    let wanted = wanted.into_iter().collect::<Vec<_>>();
+    let ids = wanted.iter().enumerate();
+    let ids: FxHashMap<&str, usize> = ids.map(|(id, &line)| (line, id)).collect();
+    let found = files
+        .par_iter()
+        .filter_map(|file| cache.0.get(file)?.as_ref())
+        .map(|source| {
+            let lines = source.text.lines();
+            let mut found = lines
+                .filter_map(|line| ids.get(line.trim()).copied())
+                .collect::<Vec<_>>();
+            found.sort_unstable();
+            found.dedup();
+            found
         })
         .collect::<Vec<_>>();
-    let mut df: FxHashMap<String, u32> = FxHashMap::default();
-    let mut n_files = 0u32;
-    for (path, data) in loaded {
-        match data {
-            Some((lines, seen)) => {
-                n_files += 1;
-                for line in seen {
-                    *df.entry(line).or_insert(0) += 1;
-                }
-                cache.0.insert(path, Some(lines));
-            }
-            None => {
-                cache.0.insert(path, None);
-            }
-        }
+    let mut df = vec![0u32; wanted.len()];
+    for &id in found.iter().flatten() {
+        df[id] += 1;
     }
     LineIdf {
-        df,
-        n_files: n_files.max(1) as f64,
+        df: wanted.iter().map(|line| line.to_string()).zip(df).collect(),
+        n_files: found.len().max(1) as f64,
     }
 }
 
 pub(crate) fn cached_line_idf(
     context: &crate::cache::CachedLineContext,
-    cache: &mut FileLineCache,
     force_full: bool,
 ) -> (
     LineIdf,
@@ -440,22 +422,6 @@ pub(crate) fn cached_line_idf(
 ) {
     let (index, stats) =
         crate::cache::build_line_index(&context.run, &context.source_files, force_full);
-    let mut files = index.files;
-    let aliases = files
-        .iter()
-        .flat_map(|(path, lines)| {
-            let mut aliases = Vec::new();
-            if let Ok(canonical) = std::fs::canonicalize(path) {
-                aliases.push((canonical.to_string_lossy().into_owned(), lines.clone()));
-            }
-            if let Ok(cwd) = std::env::current_dir() {
-                aliases.push((crate::path_utils::relativize(path, &cwd), lines.clone()));
-            }
-            aliases
-        })
-        .collect::<Vec<_>>();
-    files.extend(aliases);
-    cache.0 = files;
     let file_count = index.file_count;
     let complete = index.complete;
     let changed_lines = index.changed_lines;
@@ -474,10 +440,48 @@ pub(crate) fn family_anchor(f: &nose_detect::RefactorFamily) -> (&str, u32) {
         .unwrap_or(("", 0))
 }
 
-/// Memoizes file contents (split into lines) so ranking many families that touch the
-/// same files reads each file at most once. `None` for files that fail to read.
+/// The text of a file, split into lines when they are first asked for.
+pub(crate) struct SourceText {
+    text: String,
+    /// Where each line starts, and the end of the text.
+    starts: OnceLock<Vec<usize>>,
+}
+
+impl SourceText {
+    fn read(path: &str) -> Option<Self> {
+        let text = std::fs::read_to_string(path).ok()?;
+        Some(Self {
+            text,
+            starts: OnceLock::new(),
+        })
+    }
+
+    /// Lines `start..=end` (1-based), split like [`str::lines`], as far as the file has them.
+    pub(crate) fn lines(&self, start: u32, end: u32) -> impl Iterator<Item = &str> + Clone {
+        let starts = self.starts.get_or_init(|| {
+            let lines = self.text.split_inclusive('\n');
+            let ends = lines.scan(0, |end, line| {
+                *end += line.len();
+                Some(*end)
+            });
+            std::iter::once(0).chain(ends).collect()
+        });
+        let count = starts.len() - 1;
+        let end = (end as usize).min(count);
+        let start = (start.saturating_sub(1) as usize).min(end);
+        let lines = starts[start..=end].windows(2);
+        lines.map(|line| {
+            let line = &self.text[line[0]..line[1]];
+            let line = line.strip_suffix('\n').unwrap_or(line);
+            line.strip_suffix('\r').unwrap_or(line)
+        })
+    }
+}
+
+/// Memoizes file contents so ranking many families that touch the same files reads each file at
+/// most once. `None` for files that fail to read.
 #[derive(Default)]
-pub(crate) struct FileLineCache(pub(crate) FxHashMap<String, Option<Vec<String>>>);
+pub(crate) struct FileLineCache(FxHashMap<String, Option<SourceText>>);
 
 impl FileLineCache {
     /// Read a set of files concurrently before a batch of family analyses.
@@ -494,35 +498,26 @@ impl FileLineCache {
         let loaded = paths
             .into_par_iter()
             .map(|path| {
-                let lines = std::fs::read_to_string(&path)
-                    .ok()
-                    .map(|text| text.lines().map(str::to_string).collect());
-                (path, lines)
+                let source = SourceText::read(&path);
+                (path, source)
             })
             .collect::<Vec<_>>();
         self.0.extend(loaded);
     }
 
-    /// All lines of `file`, reading and caching on first touch. `None` if unreadable.
-    pub(crate) fn whole(&mut self, file: &str) -> Option<&[String]> {
-        self.0
-            .entry(file.to_string())
-            .or_insert_with(|| {
-                std::fs::read_to_string(file)
-                    .ok()
-                    .map(|t| t.lines().map(str::to_string).collect())
-            })
-            .as_deref()
+    /// The text of `file`, reading and caching on first touch. `None` if unreadable.
+    pub(crate) fn whole(&mut self, file: &str) -> Option<&SourceText> {
+        if !self.0.contains_key(file) {
+            self.0.insert(file.to_string(), SourceText::read(file));
+        }
+        self.0[file].as_ref()
     }
 
     /// Lines `start..=end` (1-based) of `file`.
     pub(crate) fn slice(&mut self, file: &str, start: u32, end: u32) -> Option<Vec<String>> {
-        let all = self.whole(file)?;
-        let (s, e) = (
-            start.saturating_sub(1) as usize,
-            (end as usize).min(all.len()),
-        );
-        (s < e).then(|| all[s..e].to_vec())
+        let lines = self.whole(file)?.lines(start, end);
+        let lines = lines.map(str::to_string).collect::<Vec<_>>();
+        (!lines.is_empty()).then_some(lines)
     }
 }
 

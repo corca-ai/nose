@@ -11,6 +11,7 @@ mod grammar;
 mod implied;
 mod words;
 
+use super::flat_tree::{FlatNode, FlatTree};
 use super::*;
 use dropped::Lowered;
 use grammar::{Field, Grammar, Kind};
@@ -54,16 +55,13 @@ pub(super) fn type_aliases(lo: &Lowering) -> Aliases {
 
 pub(super) fn record_unread_source(
     il: &mut Il,
-    root: TsNode,
+    tree: &FlatTree,
     src: &[u8],
     interner: &Interner,
     aliases: &Aliases,
 ) {
-    // A rule or an element is compared by its declarations; its selector is left out on purpose.
-    if matches!(il.meta.lang, Lang::Css | Lang::Html) {
-        return;
-    }
     let mut walk = Walk {
+        tree,
         interner,
         read: read_spans(il),
         lowered: Lowered::new(il),
@@ -72,11 +70,11 @@ pub(super) fn record_unread_source(
         src,
         lang: il.meta.lang,
         aliases,
-        grammar: Grammar::new(il.meta.lang),
+        grammar: Grammar::new(il.meta.lang, tree),
         open: Vec::new(),
         out: Vec::new(),
     };
-    walk.run(root);
+    walk.run();
     il.edit().unread = walk.out;
 }
 
@@ -201,6 +199,8 @@ struct Param {
 
 /// A syntax node whose children are being visited.
 struct Open {
+    /// Where the nodes inside end in the list of nodes.
+    end: usize,
     kind: Kind,
     span: (u32, u32),
     role: Role,
@@ -224,6 +224,7 @@ struct Token {
 }
 
 struct Walk<'a> {
+    tree: &'a FlatTree<'a>,
     interner: &'a Interner,
     read: FxHashMap<(u32, u32), Read>,
     lowered: Lowered,
@@ -240,29 +241,32 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn run(&mut self, root: TsNode) {
-        let mut cursor = root.walk();
-        loop {
-            let node = cursor.node();
-            let field = self.grammar.field(&cursor);
-            let comment = node.is_extra() && !node.is_error();
-            if !comment && self.enter(node, field) && cursor.goto_first_child() {
-                continue;
-            }
-            while !cursor.goto_next_sibling() {
-                if !cursor.goto_parent() {
-                    return;
-                }
+    fn run(&mut self) {
+        let tree = self.tree;
+        let mut at = 0;
+        while at < tree.items.len() {
+            let item = tree.items[at];
+            while self.open.last().is_some_and(|open| open.end <= at) {
                 self.leave();
             }
+            let comment = item.is_extra() && !item.is_error();
+            at = match !comment && self.enter(at, item) {
+                true => at + 1,
+                false => item.end as usize,
+            };
+        }
+        while !self.open.is_empty() {
+            self.leave();
         }
     }
 
     /// Open `node`, or record it and return `false` when it is a token.
-    fn enter(&mut self, node: TsNode, field: Field) -> bool {
+    fn enter(&mut self, at: usize, item: FlatNode) -> bool {
+        let (node, field) = (self.tree.nodes[at], self.grammar.field(item.field));
+        let has_children = item.end as usize > at + 1;
         // In JavaScript this is mostly a Flow type, which does nothing when the program runs.
-        let inert = node.is_extra() && !self.typed();
-        if node.is_error() && (inert || node.child_count() == 0) {
+        let inert = item.is_extra() && !self.typed();
+        if item.is_error() && (inert || !has_children) {
             // `y: __owned String`, where the grammar does not know the modifier.
             let kind = if inert {
                 UnreadKind::Assumed
@@ -272,8 +276,8 @@ impl Walk<'_> {
             self.record(node, kind);
             return false;
         }
-        let kind = self.grammar.kind(node);
-        let named = node.is_named();
+        let kind = self.grammar.kind(item.kind, node);
+        let named = item.is_named();
         let (outer_role, in_param, outer, position) = match self.open.last_mut() {
             Some(open) => {
                 open.children += u64::from(named);
@@ -282,10 +286,9 @@ impl Walk<'_> {
             None => (Role::Code, false, Kind::default(), 0),
         };
         let role = self.role(node, kind, field, outer_role, in_param);
-        let span = (node.start_byte() as u32, node.end_byte() as u32);
-        let children = node.child_count();
-        let is_leaf = node.named_child_count() == 0 || kind.is(Kind::TEXT);
-        if children == 0 || named && role != Role::Modifier && is_leaf {
+        let span = item.span();
+        let is_leaf = !item.holds_named() || kind.is(Kind::TEXT);
+        if !has_children || named && role != Role::Modifier && is_leaf {
             if is_declared_name(kind, field, outer, in_param) {
                 if role != Role::Ignored && outer.is(Kind::DEFINITION) {
                     // It only matters for a definition inside the unit, such as a method of an
@@ -320,8 +323,9 @@ impl Walk<'_> {
                 .max(1),
             text: 0,
         });
-        let dropped = role == Role::Code && !in_param && self.is_dropped(node, kind, span);
+        let dropped = role == Role::Code && !in_param && self.is_dropped(item, kind);
         self.open.push(Open {
+            end: item.end as usize,
             dropped,
             kind,
             span,

@@ -160,6 +160,7 @@ mod evidence;
 mod exits;
 mod expr_helpers;
 mod file;
+pub(crate) mod flat_tree;
 mod imports;
 mod library_api_evidence;
 mod library_api_post_lower;
@@ -190,11 +191,11 @@ pub(crate) use imports::*;
 pub(crate) use number_types::{is_comparison, is_hex_or_binary, NumberUse};
 pub(crate) use outer_names::{
     declared_names, is_outer_place, mark_outer_store, name_place, names_assigned_in, outer_place,
-    visit_named, with_names, with_outer_names, NameAt, NameUse, OuterNames, PatternUses,
+    with_names, with_outer_names, NameAt, NameUse, OuterNames, PatternUses,
 };
 pub(crate) use parse::*;
 pub(crate) use precedence::{group_operators, OperatorPart, Precedence};
-pub(crate) use shadowing::{with_scoped_names, Scope};
+pub(crate) use shadowing::{with_scoped_names, NameRules, Scope};
 pub(crate) use switch::{
     fold_switch_labels, switch_arms_to_if_chain, switch_to_if_chain, SwitchArm,
 };
@@ -208,8 +209,12 @@ pub(crate) struct Unsigned32Alias {
 pub(crate) struct Lowering<'a> {
     pub b: IlBuilder,
     pub src: &'a [u8],
+    /// The same as text, if it is UTF-8 as a whole, so that no part has to be checked again.
+    src_text: Option<&'a str>,
     pub lang: Lang,
     pub interner: &'a Interner,
+    /// The syntax tree of the whole file, unless a test lowers a part.
+    pub(crate) tree: Option<&'a flat_tree::FlatTree<'a>>,
     pub language_core_provenance: EvidenceProvenance,
     pub language_source_fact_provenance: EvidenceProvenance,
     pub units: Vec<Unit>,
@@ -247,6 +252,8 @@ pub(crate) struct Lowering<'a> {
     /// The inner variables that hide an outer one which is still needed, by the position of the
     /// name: how many such scopes are around it.
     pub hiding_scopes: rustc_hash::FxHashMap<usize, usize>,
+    /// What the scan for names knows about the kinds of nodes.
+    pub(crate) name_kinds: shadowing::Kinds,
     /// The Swift postfix chain (`a.b(c)`) that is being lowered: its first byte, and the id of
     /// the node in it whose operator is applied to the whole chain instead.
     pub(crate) postfix_chain: Option<(usize, Option<usize>)>,
@@ -265,8 +272,10 @@ impl<'a> Lowering<'a> {
         Lowering {
             b: IlBuilder::new(file),
             src,
+            src_text: std::str::from_utf8(src).ok(),
             lang,
             interner,
+            tree: None,
             language_core_provenance: builtin_evidence_provenance(core_pack_id, core_producer_id),
             language_source_fact_provenance: builtin_evidence_provenance(
                 source_pack_id,
@@ -288,6 +297,7 @@ impl<'a> Lowering<'a> {
             name_uses: Vec::new(),
             bound_places: rustc_hash::FxHashMap::default(),
             hiding_scopes: rustc_hash::FxHashMap::default(),
+            name_kinds: shadowing::Kinds::default(),
             postfix_chain: None,
             python_variables: std::cell::OnceCell::new(),
             rust_items: crate::rust::ItemIndex::default(),
@@ -297,7 +307,10 @@ impl<'a> Lowering<'a> {
 
     /// Source text covered by a CST node.
     pub(crate) fn text(&self, n: TsNode) -> &'a str {
-        n.utf8_text(self.src).unwrap_or("")
+        match self.src_text {
+            Some(text) => text.get(n.byte_range()).unwrap_or(""),
+            None => n.utf8_text(self.src).unwrap_or(""),
+        }
     }
 
     /// Source text of a byte range. In a file that is not UTF-8, each byte that does not decode is

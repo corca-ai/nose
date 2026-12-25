@@ -1,5 +1,5 @@
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::generated_paths::GeneratedPathAssertions;
 use crate::ambient_paths::AmbientPaths;
@@ -13,7 +13,7 @@ pub(super) struct GeneratedSourceIndexes {
 }
 
 #[derive(Clone, Copy)]
-enum GeneratedSourceKind {
+pub(super) enum GeneratedSourceKind {
     Established,
     AdditionalSurface,
 }
@@ -22,6 +22,7 @@ pub(super) fn generated_source_indexes(
     families: &[nose_detect::RefactorFamily],
     caller_generated_paths: &GeneratedPathAssertions,
     ambient: &AmbientPaths,
+    known: &mut FxHashMap<String, Option<GeneratedSourceKind>>,
 ) -> GeneratedSourceIndexes {
     let cwd = std::env::current_dir().ok();
     let mut generated = GeneratedSourceIndexes::default();
@@ -42,18 +43,22 @@ pub(super) fn generated_source_indexes(
         .map(|path| {
             // A path convention only moves the output surface; a header also takes the family
             // out of the fold forest (#842), so it wins.
-            let kind = generated_source_kind(&path).or_else(|| {
+            let kind = match known.get(&path) {
+                Some(&kind) => kind,
+                None => generated_source_kind(&path),
+            };
+            let surface = kind.or_else(|| {
                 let judged = ambient.mask(&path);
                 nose_detect::is_generated_path(judged.as_deref().unwrap_or(&path))
                     .then_some(GeneratedSourceKind::AdditionalSurface)
             });
             let caller = caller_generated_paths.matches(&path);
-            (path, kind, caller)
+            (path, kind, surface, caller)
         })
         .collect::<Vec<_>>();
-    for (path, kind, caller) in generated_files {
-        if let Some(kind) = kind {
-            let index = match kind {
+    for (path, kind, surface, caller) in generated_files {
+        if let Some(surface) = surface {
+            let index = match surface {
                 GeneratedSourceKind::Established => &mut generated.sources,
                 GeneratedSourceKind::AdditionalSurface => &mut generated.additional_surface_sources,
             };
@@ -62,6 +67,7 @@ pub(super) fn generated_source_indexes(
         if caller {
             insert_path_aliases(&mut generated.caller_surface_sources, &path, cwd.as_deref());
         }
+        known.insert(path, kind);
     }
     generated
 }

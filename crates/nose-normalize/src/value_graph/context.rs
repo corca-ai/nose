@@ -144,11 +144,15 @@ impl ModuleSeedContext {
 
     fn collect_symbols_in_subtree(&self, il: &Il, node: NodeId) -> Vec<Symbol> {
         let mut symbols = Vec::new();
-        if let Some(symbol) = node_symbol_in_scope(il, node, &self.local_scope) {
-            symbols.push(symbol);
-        }
-        for &child in il.children(node) {
-            symbols.extend_from_slice(self.symbols_in_subtree(il, child));
+        let mut stack = vec![node];
+        while let Some(node) = stack.pop() {
+            // What is known below a node saves the walk there.
+            if let Some(known) = self.subtree_symbols[node.0 as usize].get() {
+                symbols.extend_from_slice(known);
+                continue;
+            }
+            symbols.extend(node_symbol_in_scope(il, node, &self.local_scope));
+            stack.extend(il.children(node));
         }
         symbols.sort_unstable();
         symbols.dedup();

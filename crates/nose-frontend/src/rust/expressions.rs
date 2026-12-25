@@ -353,7 +353,7 @@ fn record_rust_self_field_runtime_domain(lo: &mut Lowering, node: TsNode, field_
     {
         return;
     }
-    if !rust_enclosing_function_has_self_parameter(node) {
+    if !rust_enclosing_function_has_self_parameter(lo, node) {
         return;
     }
     let Some(field_name) = node
@@ -362,11 +362,14 @@ fn record_rust_self_field_runtime_domain(lo: &mut Lowering, node: TsNode, field_
     else {
         return;
     };
-    let Some(impl_type) = rust_enclosing_impl_type_name(lo, node) else {
+    let Some(impl_item) = lo.enclosing(node, "impl_item") else {
         return;
     };
-    let Some(type_node) = rust_enclosing_impl_item(node)
-        .and_then(|item| item.parent())
+    let Some(impl_type) = rust_enclosing_impl_type_name(lo, impl_item) else {
+        return;
+    };
+    let Some(type_node) = impl_item
+        .parent()
         .and_then(|scope| item_index::struct_field_type(lo, scope, &impl_type, field_name))
     else {
         return;
@@ -387,41 +390,20 @@ fn rust_field_expression_base_is_self(node: TsNode) -> bool {
     node.child_by_field_name("value")
         .is_some_and(|base| base.kind() == "self")
 }
-fn rust_enclosing_function_has_self_parameter(mut node: TsNode) -> bool {
-    while let Some(parent) = node.parent() {
-        if parent.kind() == "function_item" {
-            return parent
-                .child_by_field_name("parameters")
-                .is_some_and(rust_params_include_self);
-        }
-        node = parent;
-    }
-    false
+fn rust_enclosing_function_has_self_parameter(lo: &Lowering, node: TsNode) -> bool {
+    let function = lo.enclosing(node, "function_item");
+    let parameters = function.and_then(|it| it.child_by_field_name("parameters"));
+    parameters.is_some_and(rust_params_include_self)
 }
 fn rust_params_include_self(params: TsNode) -> bool {
     Lowering::named_children(params)
         .into_iter()
         .any(|child| child.kind() == "self_parameter")
 }
-fn rust_enclosing_impl_type_name(lo: &Lowering, mut node: TsNode) -> Option<String> {
-    while let Some(parent) = node.parent() {
-        if parent.kind() == "impl_item" {
-            let type_node = parent.child_by_field_name("type")?;
-            let head = rust_type_head_preserving_case(lo.text(type_node))?;
-            return (!head.contains("::")).then_some(head);
-        }
-        node = parent;
-    }
-    None
-}
-fn rust_enclosing_impl_item(mut node: TsNode) -> Option<TsNode> {
-    while let Some(parent) = node.parent() {
-        if parent.kind() == "impl_item" {
-            return Some(parent);
-        }
-        node = parent;
-    }
-    None
+fn rust_enclosing_impl_type_name(lo: &Lowering, impl_item: TsNode) -> Option<String> {
+    let type_node = impl_item.child_by_field_name("type")?;
+    let head = rust_type_head_preserving_case(lo.text(type_node))?;
+    (!head.contains("::")).then_some(head)
 }
 pub(super) fn lower_index(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);

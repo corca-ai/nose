@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Default)]
 pub struct ImportedOccurrenceValidationCache {
-    function_spans: Option<Vec<Span>>,
+    function_spans: Option<NestedSpans>,
     function_span_by_span: FxHashMap<Span, Option<Span>>,
     var_cid_by_span: FxHashMap<Span, Option<u32>>,
     local_shadows_by_function: Option<FxHashMap<Span, LocalShadowIndex>>,
@@ -134,6 +134,55 @@ pub(in crate::library_api) fn binding_has_no_visible_local_shadow_with_cache(
         .is_some_and(|spans| spans.iter().any(visible_before_occurrence))
 }
 
+/// Spans by their start, the outer ones first.
+#[derive(Default)]
+struct NestedSpans {
+    spans: Vec<Span>,
+    /// Which of `spans` is around each one.
+    outer: Vec<Option<usize>>,
+    /// Whether some overlap without one being inside the other.
+    crossed: bool,
+}
+
+impl NestedSpans {
+    fn of_functions(il: &Il) -> Self {
+        let functions = il.nodes.iter().filter(|node| node.kind == NodeKind::Func);
+        Self::new(functions.map(|node| node.span).collect())
+    }
+
+    fn new(mut spans: Vec<Span>) -> Self {
+        spans.sort_by_key(|span| (span.start_byte, std::cmp::Reverse(span.end_byte)));
+        let mut all = Self::default();
+        let mut open: Vec<usize> = Vec::new();
+        for (at, &span) in spans.iter().enumerate() {
+            while let Some(&last) = open.last().filter(|&&last| !spans[last].contains(span)) {
+                all.crossed |= spans[last].end_byte > span.start_byte;
+                open.pop();
+            }
+            all.outer.push(open.last().copied());
+            open.push(at);
+        }
+        all.spans = spans;
+        all
+    }
+
+    fn innermost_around(&self, span: Span) -> Option<Span> {
+        // An empty span can touch two functions side by side.
+        if self.crossed || span.start_byte == span.end_byte {
+            let around = self.spans.iter().copied().filter(|it| it.contains(span));
+            return around.min_by_key(|it| it.end_byte.saturating_sub(it.start_byte));
+        }
+        let before = self
+            .spans
+            .partition_point(|it| it.start_byte <= span.start_byte);
+        let mut around = before.checked_sub(1);
+        while let Some(at) = around.filter(|&at| !self.spans[at].contains(span)) {
+            around = self.outer[at];
+        }
+        around.map(|at| self.spans[at])
+    }
+}
+
 pub(in crate::library_api) fn innermost_enclosing_function_span_with_cache(
     il: &Il,
     span: Span,
@@ -142,17 +191,10 @@ pub(in crate::library_api) fn innermost_enclosing_function_span_with_cache(
     if let Some(cached) = cache.function_span_by_span.get(&span) {
         return *cached;
     }
-    let function_spans = cache.function_spans.get_or_insert_with(|| {
-        il.nodes
-            .iter()
-            .filter_map(|node| (node.kind == NodeKind::Func).then_some(node.span))
-            .collect()
-    });
-    let result = function_spans
-        .iter()
-        .copied()
-        .filter(|function_span| function_span.contains(span))
-        .min_by_key(|span| span.end_byte.saturating_sub(span.start_byte));
+    let functions = cache
+        .function_spans
+        .get_or_insert_with(|| NestedSpans::of_functions(il));
+    let result = functions.innermost_around(span);
     cache.function_span_by_span.insert(span, result);
     result
 }
@@ -218,12 +260,8 @@ fn local_shadow_indexes<'a>(
 }
 
 pub(in crate::library_api) fn var_cid_at_span(il: &Il, span: Span) -> Option<u32> {
-    il.nodes
-        .iter()
-        .enumerate()
-        .find_map(|(idx, node)| {
-            (node.kind == NodeKind::Var && node.span == span).then_some(NodeId(idx as u32))
-        })
+    il.nodes_spanning(span)
+        .find(|&node| il.kind(node) == NodeKind::Var && il.node(node).span == span)
         .and_then(|node| node_cid(il, node))
 }
 
@@ -269,4 +307,39 @@ pub(in crate::library_api) fn binding_symbol_evidence_consistent_for_local(
         saw_symbol = true;
     }
     saw_symbol
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nose_il::FileId;
+
+    #[test]
+    fn nested_spans_find_the_narrowest_one_around() {
+        let span = |(start, end)| Span::new(FileId(0), start, end, 1, 1);
+        let nested = vec![
+            (40, 50),
+            (0, 30),
+            (2, 9),
+            (2, 5),
+            (12, 28),
+            (14, 20),
+            (20, 28),
+        ];
+        let mut crossed = nested.clone();
+        crossed.push((25, 45));
+        for (spans, is_crossed) in [(vec![], false), (nested, false), (crossed, true)] {
+            let spans = spans.into_iter().map(span).collect::<Vec<_>>();
+            let all = NestedSpans::new(spans.clone());
+            assert_eq!(all.crossed, is_crossed);
+            for start in 0..52 {
+                for end in start..52 {
+                    let inner = span((start, end));
+                    let around = spans.iter().copied().filter(|it| it.contains(inner));
+                    let narrowest = around.min_by_key(|it| it.end_byte - it.start_byte);
+                    assert_eq!(all.innermost_around(inner), narrowest, "{start}..{end}");
+                }
+            }
+        }
+    }
 }

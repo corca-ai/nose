@@ -10,7 +10,9 @@ use crate::source_lines::{
     apply_cached_family_lines, cached_line_idf, corpus_line_idf, family_anchor, is_trivial_line,
     shared_lines_of, varying_spots_of, FileLineCache,
 };
-use crate::surfaces::{classify_surface_overrides_with_generated_paths, is_default_report_family};
+use crate::surfaces::{
+    classify_surface_overrides_with_generated_paths, is_default_report_family, SourceFacts,
+};
 use crate::timing::{time_lower, time_stage};
 use std::collections::BTreeSet;
 
@@ -41,6 +43,8 @@ pub(super) struct QueryDataset {
     pub(super) semantic_pack_external_exact_report: nose_semantics::SemanticPackExternalExactReport,
     pub(super) reinvented: Vec<nose_detect::ReinventedHelper>,
     pub(super) opts: nose_detect::DetectOptions,
+    /// What the surfaces of the families were read from so far.
+    pub(super) source_facts: SourceFacts,
 }
 
 pub(super) fn build_query_dataset(
@@ -152,21 +156,24 @@ fn finish_query_dataset(
         let cached_lines = line_context.as_ref().filter(|context| {
             !finalize_cache || context.source_files.len() <= cache::MAX_FOREGROUND_PORTABLE_IL_FILES
         });
-        weight_shared_lines(&mut families, refs, &settings.exclude, cached_lines)
+        let discover = || {
+            if !scope.discovered.is_empty() {
+                return scope.discovered.clone();
+            }
+            let files = nose_frontend::discover_unique_paths(refs, &settings.exclude);
+            files.into_iter().map(|(path, _)| path).collect()
+        };
+        weight_shared_lines(&mut families, discover, cached_lines)
     });
-    let mut families = time_stage("settle_covered", || settle_covered(families, &settings));
+    let mut source_facts = SourceFacts::default();
+    let mut families = time_stage("settle_covered", || {
+        settle_covered(families, &settings, &mut source_facts)
+    });
     if finalize_cache {
         time_stage("cache_commit", || cache::finish_query_run(line_context));
     }
-    let sort = settings.sort;
     time_stage("query_rank_sort", || {
-        families.sort_by(|a, b| {
-            sort.score(b)
-                .total_cmp(&sort.score(a))
-                // Deterministic tie-breaks: raw value, then first site's location.
-                .then(b.value.total_cmp(&a.value))
-                .then_with(|| family_anchor(a).cmp(&family_anchor(b)))
-        })
+        sort_families(&mut families, &settings)
     });
     let semantic_pack_near_report = semantic_pack_near.report_with_influential(
         families
@@ -187,13 +194,26 @@ fn finish_query_dataset(
         semantic_pack_external_exact_report,
         reinvented,
         opts,
+        source_facts,
     })
+}
+
+fn sort_families(families: &mut [nose_detect::RefactorFamily], settings: &QuerySettings) {
+    let sort = settings.sort;
+    families.sort_by(|a, b| {
+        sort.score(b)
+            .total_cmp(&sort.score(a))
+            // Deterministic tie-breaks: raw value, then first site's location.
+            .then(b.value.total_cmp(&a.value))
+            .then_with(|| family_anchor(a).cmp(&family_anchor(b)))
+    });
 }
 
 /// Bring back what only a family outside the default list covers, by the final surfaces.
 fn settle_covered(
     mut families: Vec<nose_detect::RefactorFamily>,
     settings: &QuerySettings,
+    source_facts: &mut SourceFacts,
 ) -> Vec<nose_detect::RefactorFamily> {
     let settled = |family: &nose_detect::RefactorFamily| family.cover == nose_detect::Cover::None;
     if families.iter().all(settled) {
@@ -203,6 +223,7 @@ fn settle_covered(
         &mut families,
         &settings.generated_paths,
         &settings.ambient_paths,
+        source_facts,
     );
     nose_detect::settle_covered(families, |family| {
         is_default_report_family(family, &overrides)

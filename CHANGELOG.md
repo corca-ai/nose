@@ -208,6 +208,9 @@ break.
   RUSTSEC-2026-0650 and RUSTSEC-2026-0659. The previous `serde` release was withdrawn.
 - Projects with large generated pages, such as API documentation in HTML, take less time to rank and
   score. The results are the same.
+- Analyze projects with less work, above all large Java projects: `near` gives up a pair as soon as
+  it cannot reach the threshold, each file is walked once for most checks, and surfaces are
+  classified once. The results are the same.
 
 ## [0.22.1] - 2026-11-22
 

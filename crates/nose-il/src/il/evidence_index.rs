@@ -16,7 +16,10 @@ pub(super) struct EvidenceIndex {
     /// boundary. Arbitrary edits must invalidate through `Il`; this sentinel
     /// alone cannot detect changes elsewhere in an existing prefix.
     pub(super) sentinel: Option<(u32, EvidenceAnchor)>,
-    pub(super) by_anchor_span: FxHashMap<(u32, u32, u32), Vec<u32>>,
+    /// The first and the last record at each span; `next_at_span` links those between.
+    by_anchor_span: FxHashMap<(u32, u32, u32), (u32, u32)>,
+    /// For each record the next one at the same span, or [`NO_RECORD`].
+    next_at_span: Vec<u32>,
     /// `Binding` anchors are queried by `local_hash` (not span) — see
     /// [`Il::evidence_binding_anchored`] — so they get their own bucket.
     pub(super) by_binding_hash: FxHashMap<u64, Vec<u32>>,
@@ -25,7 +28,45 @@ pub(super) struct EvidenceIndex {
     sparse_ids: FxHashMap<u32, u32>,
 }
 
+const NO_RECORD: u32 = u32::MAX;
+
+/// Records at one span. Nearly always there are only a few, and a pass asks for each node.
+#[derive(Default)]
+pub(super) struct Records {
+    first: [u32; 6],
+    len: usize,
+    more: Vec<u32>,
+}
+
+impl Records {
+    fn push(&mut self, record: u32) {
+        match self.first.get_mut(self.len) {
+            Some(place) => {
+                *place = record;
+                self.len += 1;
+            }
+            None => self.more.push(record),
+        }
+    }
+
+    pub(super) fn into_ids(self) -> impl Iterator<Item = u32> {
+        self.first.into_iter().take(self.len).chain(self.more)
+    }
+}
+
 impl EvidenceIndex {
+    /// The records at `span`, in evidence order.
+    pub(super) fn at_span(&self, span: Span) -> Records {
+        let mut records = Records::default();
+        let key = (span.file.0, span.start_byte, span.end_byte);
+        let mut next = self.by_anchor_span.get(&key).map_or(NO_RECORD, |it| it.0);
+        while next != NO_RECORD {
+            records.push(next);
+            next = self.next_at_span[next as usize];
+        }
+        records
+    }
+
     /// `false` when the already-indexed prefix no longer ends with the record
     /// the index last saw — evidence was rewritten, not appended to.
     pub(super) fn prefix_intact(&self, evidence: &[EvidenceRecord]) -> bool {
@@ -42,10 +83,15 @@ impl EvidenceIndex {
     pub(super) fn extend_from(&mut self, evidence: &[EvidenceRecord]) {
         for (idx, record) in evidence.iter().enumerate().skip(self.indexed_len) {
             let span = record.anchor.span();
+            let at = idx as u32;
+            self.next_at_span.push(NO_RECORD);
             self.by_anchor_span
                 .entry((span.file.0, span.start_byte, span.end_byte))
-                .or_default()
-                .push(idx as u32);
+                .and_modify(|(_, last)| {
+                    self.next_at_span[*last as usize] = at;
+                    *last = at;
+                })
+                .or_insert((at, at));
             if let EvidenceAnchor::Binding { local_hash, .. } = record.anchor {
                 self.by_binding_hash
                     .entry(local_hash)

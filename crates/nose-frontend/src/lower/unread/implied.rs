@@ -36,7 +36,7 @@ impl Walk<'_> {
         match self.lang {
             Lang::Swift => self.is_implied_in_closure(node) || self.is_implied_by_literal(node),
             Lang::Java | Lang::C => self.is_implied_int(node),
-            Lang::Rust => is_destructured(node),
+            Lang::Rust => self.is_destructured(node),
             _ => false,
         }
     }
@@ -129,17 +129,17 @@ impl Walk<'_> {
         found
     }
 
+    /// Rust's `let Reading { today, .. } = row;` names the type that `row` has anyway.
+    fn is_destructured(&self, node: TsNode) -> bool {
+        let mut parents = self.tree.parents(node);
+        parents.next().is_some_and(|p| p.kind() == "struct_pattern")
+            && parents.next().is_some_and(|outer| {
+                outer.kind() == "let_declaration"
+                    && outer.child_by_field_name("alternative").is_none()
+            })
+    }
+
     fn text(&self, node: TsNode) -> &str {
         std::str::from_utf8(&self.src[node.start_byte()..node.end_byte()]).unwrap_or("?")
     }
-}
-
-/// Rust's `let Reading { today, .. } = row;` names the type that `row` has anyway.
-fn is_destructured(node: TsNode) -> bool {
-    let Some(pattern) = node.parent().filter(|p| p.kind() == "struct_pattern") else {
-        return false;
-    };
-    pattern.parent().is_some_and(|outer| {
-        outer.kind() == "let_declaration" && outer.child_by_field_name("alternative").is_none()
-    })
 }

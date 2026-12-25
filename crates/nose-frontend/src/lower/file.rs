@@ -1,3 +1,4 @@
+use super::flat_tree::FlatTree;
 use super::library_api_post_lower::record_post_lower_library_api_evidence;
 use super::post_lower_evidence::record_post_lower_bound_order_guard_evidence;
 use super::suppression::record_suppressed_units;
@@ -56,9 +57,14 @@ pub(crate) fn lower_file_with_setup(
     lower_root: impl FnOnce(&mut Lowering, TsNode) -> NodeId,
 ) -> anyhow::Result<Il> {
     let tree = parse(key, lang_fn, src)?;
+    let root = tree.root_node();
+    // A rule or an element is compared by its declarations; its selector is left out on purpose,
+    // so no pass has to look for source that the IL lacks.
+    let flat = (!matches!(lang, Lang::Css | Lang::Html)).then(|| FlatTree::new(root));
     let mut lo = Lowering::new(file, src, lang, interner);
+    lo.tree = flat.as_ref();
     setup(&mut lo);
-    let module = lower_root(&mut lo, tree.root_node());
+    let module = lower_root(&mut lo, root);
     let meta = FileMeta {
         path: path.to_string(),
         lang,
@@ -72,7 +78,9 @@ pub(crate) fn lower_file_with_setup(
     (*il.evidence_mut()) = evidence;
     record_post_lower_bound_order_guard_evidence(&mut il, interner);
     record_post_lower_library_api_evidence(&mut il, interner);
-    record_suppressed_units(&mut il, tree.root_node(), src);
-    record_unread_source(&mut il, tree.root_node(), src, interner, &aliases);
+    record_suppressed_units(&mut il, root, src);
+    if let Some(flat) = &flat {
+        record_unread_source(&mut il, flat, src, interner, &aliases);
+    }
     Ok(il)
 }

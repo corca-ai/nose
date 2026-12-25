@@ -65,8 +65,7 @@ fn annotate_semantic_pack_external_exact(
 /// detector's structural estimate because they have no shared source lines to diff.
 fn weight_shared_lines(
     families: &mut [nose_detect::RefactorFamily],
-    refs: &[&std::path::Path],
-    exclude: &[String],
+    discover: impl FnOnce() -> Vec<String>,
     cached: Option<&cache::CachedLineContext>,
 ) {
     let needs_shared = |f: &nose_detect::RefactorFamily| f.languages == 1 && f.locations.len() >= 2;
@@ -76,7 +75,7 @@ fn weight_shared_lines(
     let mut lines = FileLineCache::default();
     if let Some(context) = cached {
         let (mut idf, mut stats, mut changed_lines, mut file_count, complete) =
-            cached_line_idf(context, &mut lines, false);
+            cached_line_idf(context, false);
         let mut family_stats = apply_cached_family_lines(
             families,
             &idf,
@@ -87,8 +86,7 @@ fn weight_shared_lines(
             complete,
         );
         if family_stats.is_none() {
-            lines = FileLineCache::default();
-            let full = cached_line_idf(context, &mut lines, true);
+            let full = cached_line_idf(context, true);
             idf = full.0;
             stats = full.1;
             changed_lines = full.2;
@@ -114,24 +112,28 @@ fn weight_shared_lines(
         }
         return;
     }
-    let idf = corpus_line_idf(refs, exclude, &mut lines);
+    let files = discover();
+    lines.preload(files.clone());
+    let mut analyzed = Vec::new();
     for f in families.iter_mut().filter(|f| needs_shared(f)) {
         f.varying_spots = f.locations[1..]
             .iter()
             .find_map(|b| varying_spots_of(&f.locations[0], b, &mut lines))
             .unwrap_or_default();
         if let Some(s) = shared_lines_of(&f.locations, &mut lines) {
-            let substantive: f64 = s
-                .rank_lines
-                .iter()
-                .filter(|l| !is_trivial_line(l))
-                .map(|l| idf.weight(l))
-                .sum();
-            let gate = (substantive / 2.0).clamp(0.0, 1.0);
-            f.shared_lines = s.display;
-            f.shared_weight = s.rank_lines.len() as f64 * gate;
-            f.params = s.params;
-            f.display_params = Some(s.display_params);
+            analyzed.push((f, s));
         }
+    }
+    let shared = analyzed.iter().flat_map(|(_, s)| &s.rank_lines);
+    let substantive = shared.map(String::as_str).filter(|l| !is_trivial_line(l));
+    let idf = corpus_line_idf(&files, substantive.collect(), &lines);
+    for (f, s) in analyzed {
+        let substantive = s.rank_lines.iter().filter(|l| !is_trivial_line(l));
+        let substantive: f64 = substantive.map(|l| idf.weight(l)).sum();
+        let gate = (substantive / 2.0).clamp(0.0, 1.0);
+        f.shared_lines = s.display;
+        f.shared_weight = s.rank_lines.len() as f64 * gate;
+        f.params = s.params;
+        f.display_params = Some(s.display_params);
     }
 }

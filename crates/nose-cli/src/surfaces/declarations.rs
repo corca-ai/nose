@@ -1,5 +1,4 @@
 use super::*;
-use crate::source_lines::FileLineCache;
 use rayon::prelude::*;
 
 pub(super) fn family_declaration_run(
@@ -99,11 +98,16 @@ fn is_declaration_only_type_contract(family: &nose_detect::RefactorFamily) -> bo
 /// statement keeps the family on its ranked surface.
 pub(super) fn declaration_run_families(
     families: &[nose_detect::RefactorFamily],
+    known: &mut SourceFacts,
 ) -> FxHashSet<FamilyHandle> {
     // Prescreen serially, parse the unique candidate files in parallel, then
     // classify against the shared facts. Parallel parsing avoids the measured
     // large-repository cost without duplicating work for repeated locations.
-    let mut lines = FileLineCache::default();
+    let SourceFacts {
+        declarations: facts,
+        lines,
+        ..
+    } = known;
     let mut candidates: Vec<&nose_detect::RefactorFamily> = Vec::new();
     let mut wanted: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for family in families {
@@ -111,9 +115,7 @@ pub(super) fn declaration_run_families(
             continue;
         }
         let pass = family.locations.iter().all(|location| {
-            lines.whole(&location.file).is_some_and(|all| {
-                declaration_prescreen(all, location.start_line, location.end_line)
-            })
+            location_lines(location, lines).is_some_and(|lines| declaration_prescreen(&lines))
         });
         if pass {
             candidates.push(family);
@@ -125,7 +127,8 @@ pub(super) fn declaration_run_families(
             );
         }
     }
-    let facts: std::collections::HashMap<String, Option<nose_frontend::DeclarationFacts>> = wanted
+    wanted.retain(|file| !facts.contains_key(file));
+    let read = wanted
         .into_iter()
         .collect::<Vec<_>>()
         .into_par_iter()
@@ -139,14 +142,15 @@ pub(super) fn declaration_run_families(
                 });
             (file, parsed)
         })
-        .collect();
+        .collect::<Vec<_>>();
+    facts.extend(read);
     candidates
         .iter()
         .filter(|family| {
             family
                 .locations
                 .iter()
-                .all(|location| declaration_run_span(location, &mut lines, &facts))
+                .all(|location| declaration_run_span(location, lines, facts))
         })
         .map(|family| family_handle(family))
         .collect()
@@ -176,7 +180,7 @@ const DECLARATION_SPAN_CAP: u32 = 80;
 fn declaration_run_span(
     location: &nose_detect::Loc,
     lines: &mut FileLineCache,
-    facts: &std::collections::HashMap<String, Option<nose_frontend::DeclarationFacts>>,
+    facts: &FxHashMap<String, Option<nose_frontend::DeclarationFacts>>,
 ) -> bool {
     if location.end_line.saturating_sub(location.start_line) > DECLARATION_SPAN_CAP {
         return false;
@@ -184,16 +188,19 @@ fn declaration_run_span(
     let Some(Some(facts)) = facts.get(&location.file) else {
         return false;
     };
-    let Some(all) = lines.whole(&location.file) else {
-        return false;
-    };
-    span_is_declarations(facts, all, location.start_line, location.end_line)
+    location_lines(location, lines)
+        .is_some_and(|lines| span_is_declarations(facts, &lines, location.start_line))
+}
+
+fn location_lines(location: &nose_detect::Loc, lines: &mut FileLineCache) -> Option<Vec<String>> {
+    let (start, end) = (location.start_line, location.end_line);
+    (start > 0).then(|| lines.slice(&location.file, start, end))?
 }
 
 /// Cheap starter check before the AST parse. Comment lines are transparent;
 /// the first content line must begin like wiring. False negatives only fail
 /// open, so they cannot misclassify an actionable family.
-fn declaration_prescreen(all: &[String], start: u32, end: u32) -> bool {
+fn declaration_prescreen(lines: &[String]) -> bool {
     const STARTERS: &[&str] = &[
         "import",
         "from ",
@@ -210,11 +217,7 @@ fn declaration_prescreen(all: &[String], start: u32, end: u32) -> bool {
         "extern ",
         "mod ",
     ];
-    let end = (end as usize).min(all.len());
-    if start == 0 || start as usize > end {
-        return false;
-    }
-    for line in &all[start as usize - 1..end] {
+    for line in lines {
         // The AST classifier strips one leading UTF-8 BOM, so the prescreen
         // must do the same.
         let text = line.trim_start_matches('\u{feff}').trim_start();
@@ -247,19 +250,14 @@ fn declaration_prescreen(all: &[String], start: u32, end: u32) -> bool {
 /// Every line in the span must be blank, a comment, or part of a declaration
 /// statement, and at least one declaration line must be present. A named code
 /// leaf on a declaration line poisons that line, so mixed `import; work()`
-/// statements fail open.
+/// statements fail open. The first of `lines` is the line `start`.
 pub(crate) fn span_is_declarations(
     facts: &nose_frontend::DeclarationFacts,
-    all: &[String],
+    lines: &[String],
     start: u32,
-    end: u32,
 ) -> bool {
-    let end = (end as usize).min(all.len()) as u32;
-    if start == 0 || start > end {
-        return false;
-    }
     let mut any = false;
-    for line_no in start..=end {
+    for (line_no, line) in (start..).zip(lines) {
         if facts.is_code_line(line_no) {
             return false;
         }
@@ -267,7 +265,7 @@ pub(crate) fn span_is_declarations(
             any = true;
             continue;
         }
-        if facts.is_comment_line(line_no) || all[line_no as usize - 1].trim().is_empty() {
+        if facts.is_comment_line(line_no) || line.trim().is_empty() {
             continue;
         }
         return false;

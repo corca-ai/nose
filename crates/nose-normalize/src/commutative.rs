@@ -140,10 +140,11 @@ fn shape_payload(kind: NodeKind, payload: Payload, interner: &Interner) -> Paylo
         // Copied text is compared before the variables get their numbers.
         Payload::Name(name) if matches!(kind, NodeKind::Var | NodeKind::Param) => {
             let hiding = interner.resolve(name);
-            match hiding.trim_start_matches(HIDING_VARIABLE) {
-                outer if outer.len() < hiding.len() => Payload::Name(interner.intern(outer)),
-                _ => payload,
+            // This runs for every name, and hardly any starts like that.
+            if !hiding.starts_with(HIDING_VARIABLE) {
+                return payload;
             }
+            Payload::Name(interner.intern(hiding.trim_start_matches(HIDING_VARIABLE)))
         }
         payload => payload,
     }

@@ -93,18 +93,22 @@ pub(crate) fn mapped_tokens(il: &Il, interner: &Interner, preorder: &[NodeId]) -
     if preorder.is_empty() || preorder.len() > MAX_TOKENS {
         return Vec::new();
     }
-    let mut positions = vec![usize::MAX; il.nodes.len()];
-    for (position, node) in preorder.iter().enumerate() {
-        positions[node.0 as usize] = position;
+    // The nodes of a unit have numbers close together, and the file may be far larger.
+    let ids = preorder.iter().map(|node| node.0 as usize);
+    let first = ids.clone().min().unwrap_or(0);
+    let mut positions = vec![usize::MAX; ids.clone().max().unwrap_or(0) + 1 - first];
+    for (position, id) in ids.enumerate() {
+        positions[id - first] = position;
     }
     let mut subtree_lens = vec![1usize; preorder.len()];
     for (position, &node) in preorder.iter().enumerate().rev() {
         let mut len = 1usize;
         for child in crate::units::shape_children(il, interner, node) {
-            let child_position = positions[child.0 as usize];
-            if child_position == usize::MAX {
+            let child_position = (child.0 as usize).checked_sub(first);
+            let child_position = child_position.and_then(|id| positions.get(id));
+            let Some(&child_position) = child_position.filter(|&&it| it != usize::MAX) else {
                 return Vec::new();
-            }
+            };
             len = match len.checked_add(subtree_lens[child_position]) {
                 Some(len) => len,
                 None => return Vec::new(),

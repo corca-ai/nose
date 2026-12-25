@@ -266,7 +266,35 @@ fn external_near_protocol_match(a: &ScoreInputs<'_>, b: &ScoreInputs<'_>) -> boo
     })
 }
 
+/// Far more than the rounding errors of a score, and far less than a difference that matters.
+const ROUNDING: f64 = 1e-9;
+
 impl StructuralDetector {
+    /// The least `vj` with which [`Self::candidate_score`] can reach `floor` when the shapes overlap
+    /// by `sj`, for two units that share no anchor and no protocol.
+    #[inline]
+    fn least_value(&self, floor: f64, rich: bool, sj: f64) -> f64 {
+        let [wv, ws, wr] = self.scoring.candidate_weights;
+        let floor = floor - ROUNDING;
+        let accepted = match rich {
+            true => self.scoring.candidate_value_accept.max(floor),
+            false => f64::INFINITY,
+        };
+        let shallow = (floor - 0.4 * sj) / 0.6;
+        ((floor - wr - ws * sj) / wv).min(shallow).min(accepted)
+    }
+
+    /// The least `sj` for a `vj`, like [`Self::least_value`].
+    #[inline]
+    fn least_shape(&self, floor: f64, rich: bool, vj: f64) -> f64 {
+        let [wv, ws, wr] = self.scoring.candidate_weights;
+        if rich && vj >= self.scoring.candidate_value_accept {
+            return f64::NEG_INFINITY;
+        }
+        let floor = floor - ROUNDING;
+        ((floor - wr - wv * vj) / ws).min((floor - 0.6 * vj) / 0.4)
+    }
+
     /// The score in candidate mode from the overlap of two units. `rich` tells that both value
     /// fingerprints are long enough to be trusted alone.
     #[inline]
@@ -351,7 +379,7 @@ impl StructuralDetector {
         let shape =
             || overlap.map_or_else(|| align::multiset_jaccard(a.shapes, b.shapes), |x| x.shape);
         let alignment = || align::ransac_ratio(a.linear, b.linear);
-        let alignment = || overlap.map_or_else(alignment, |x| *x.alignment.get_or_init(alignment));
+        let alignment = || overlap.map_or_else(alignment, |x| x.alignment.get_or_init(alignment));
         if self.candidate_mode {
             let shared = || {
                 overlap.map_or_else(

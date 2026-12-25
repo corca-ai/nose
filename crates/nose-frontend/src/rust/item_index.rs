@@ -2,6 +2,7 @@
 //! tree-sitter finds parents and siblings by scanning, so each fact is collected once per file.
 
 use super::*;
+use crate::lower::flat_tree::FlatTree;
 use memchr::memmem;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
@@ -26,7 +27,7 @@ pub(super) fn in_test_context(lo: &Lowering, function: TsNode) -> bool {
         .test_functions
         .get_or_init(|| {
             if memmem::find(lo.src, b"test").is_some() {
-                collect_test_functions(lo, root_of(function))
+                with_tree(lo, function, |tree| collect_test_functions(lo, tree))
             } else {
                 FxHashSet::default()
             }
@@ -44,7 +45,7 @@ pub(super) fn struct_field_type<'tree>(
     let structs = lo
         .rust_items
         .struct_fields
-        .get_or_init(|| collect_struct_fields(lo, root_of(scope)));
+        .get_or_init(|| with_tree(lo, scope, |tree| collect_struct_fields(lo, tree)));
     let (start, end) = (*structs
         .get(&scope.id())?
         .get(struct_name)?
@@ -66,34 +67,63 @@ pub(super) fn mentions_unsafe(lo: &Lowering) -> bool {
         .get_or_init(|| memmem::find(lo.src, b"unsafe").is_some())
 }
 
-fn root_of(mut node: TsNode) -> TsNode {
+/// Read the tree of the file that `node` stands in.
+fn with_tree<T>(lo: &Lowering, mut node: TsNode, read: impl FnOnce(&FlatTree) -> T) -> T {
+    if let Some(tree) = lo.tree {
+        return read(tree);
+    }
     while let Some(parent) = node.parent() {
         node = parent;
     }
-    node
+    read(&FlatTree::new(node))
 }
 
-fn collect_test_functions(lo: &Lowering, root: TsNode) -> FxHashSet<usize> {
+fn collect_test_functions(lo: &Lowering, tree: &FlatTree) -> FxHashSet<usize> {
     let mut functions = FxHashSet::default();
-    let mut pending = vec![(root, false)];
-    while let Some((node, inherited)) = pending.pop() {
-        if inherited && node.kind() == "function_item" {
-            functions.insert(node.id());
+    let text = |at: usize| lo.text(tree.nodes[at]);
+    // For each attribute the place it speaks for: what stands around it, or the item after it.
+    let mut test_spans = Vec::new();
+    for at in tree.of_kind("inner_attribute_item") {
+        let around = tree.items[at].parent as usize;
+        if matches!(
+            tree.nodes[around].kind(),
+            "source_file" | "declaration_list"
+        ) && is_test_attribute(text(at))
+        {
+            test_spans.push((around, tree.items[around].end as usize));
         }
-        let mut cursor = node.walk();
-        let children: Vec<TsNode> = node.named_children(&mut cursor).collect();
-        let in_test = inherited
-            || matches!(node.kind(), "source_file" | "declaration_list")
-                && children.iter().any(|child| {
-                    child.kind() == "inner_attribute_item" && is_test_attribute(lo.text(*child))
-                });
-        let mut attributed = false;
-        for child in children {
-            pending.push((child, in_test || attributed));
-            match child.kind() {
-                "attribute_item" => attributed |= is_test_attribute(lo.text(child)),
-                "line_comment" | "block_comment" => {}
-                _ => attributed = false,
+    }
+    for at in tree.of_kind("attribute_item") {
+        if !is_test_attribute(text(at)) {
+            continue;
+        }
+        let siblings = std::iter::successors(Some(tree.items[at].end as usize), |&next| {
+            Some(tree.items[next].end as usize)
+        });
+        let end = tree.items[tree.items[at].parent as usize].end as usize;
+        for next in siblings.take_while(|&next| next < end) {
+            if !tree.items[next].is_named() {
+                continue;
+            }
+            match tree.nodes[next].kind() {
+                "attribute_item" | "line_comment" | "block_comment" => {}
+                _ => {
+                    test_spans.push((next, tree.items[next].end as usize));
+                    break;
+                }
+            }
+        }
+    }
+    if !test_spans.is_empty() {
+        test_spans.sort_unstable();
+        let mut spans = test_spans.into_iter().peekable();
+        let mut end = 0;
+        for at in tree.of_kind("function_item") {
+            while let Some((_, next)) = spans.next_if(|span| span.0 <= at) {
+                end = end.max(next);
+            }
+            if at < end {
+                functions.insert(tree.nodes[at].id());
             }
         }
     }
@@ -110,31 +140,25 @@ fn is_test_attribute(text: &str) -> bool {
 
 fn collect_struct_fields(
     lo: &Lowering,
-    root: TsNode,
+    tree: &FlatTree,
 ) -> FxHashMap<usize, FxHashMap<String, FieldTypes>> {
     let mut scopes: FxHashMap<usize, FxHashMap<String, FieldTypes>> = FxHashMap::default();
-    let mut pending = vec![root];
-    while let Some(scope) = pending.pop() {
-        for item in Lowering::named_children(scope) {
-            pending.push(item);
-            if item.kind() != "struct_item" {
-                continue;
-            }
-            let Some(name) = item.child_by_field_name("name") else {
-                continue;
-            };
-            let known = scopes
-                .entry(scope.id())
-                .or_default()
-                .entry(lo.text(name).to_string())
-                .or_default();
-            for (field, range) in declared_fields(lo, item) {
-                if range.is_some() {
-                    known
-                        .entry(field)
-                        .and_modify(|known| *known = None)
-                        .or_insert(range);
-                }
+    for at in tree.of_kind("struct_item") {
+        let (item, scope) = (tree.nodes[at], tree.items[at].parent as usize);
+        let Some(name) = item.child_by_field_name("name") else {
+            continue;
+        };
+        let known = scopes
+            .entry(tree.nodes[scope].id())
+            .or_default()
+            .entry(lo.text(name).to_string())
+            .or_default();
+        for (field, range) in declared_fields(lo, item) {
+            if range.is_some() {
+                known
+                    .entry(field)
+                    .and_modify(|known| *known = None)
+                    .or_insert(range);
             }
         }
     }

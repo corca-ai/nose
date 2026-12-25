@@ -10,6 +10,8 @@ pub struct Corpus {
     /// Discovery/read/lowering failures; intentionally excluded artifacts are not failures.
     pub source_errors: Vec<String>,
     pub skipped_sources: Vec<SourceDiagnostic>,
+    /// Every discovered file in order, whether it was analyzed or not.
+    pub discovered: Vec<String>,
 }
 
 impl Corpus {
@@ -19,6 +21,7 @@ impl Corpus {
             files,
             source_errors: Vec::new(),
             skipped_sources: Vec::new(),
+            discovered: Vec::new(),
         }
     }
 

@@ -1,7 +1,7 @@
 //! Which names a Go function assigns and which it declares.
 
 use super::*;
-use crate::lower::{NameUse, PatternUses, Scope};
+use crate::lower::{NameRules, NameUse, PatternUses, Scope};
 
 /// Lower `function` with the names that it assigns but does not declare kept as outer places.
 pub(super) fn with_outer_names<T>(
@@ -16,11 +16,16 @@ pub(super) fn with_outer_names<T>(
         let is_name = child.kind() == "identifier" && child.utf8_text(source) != Ok("_");
         patterns.of(node, child, is_name, || binding(node, field))
     };
-    crate::lower::with_scoped_names(lo, function, may_pass_on, name_use, declared_scope, lower)
+    let rules = NameRules {
+        may_bind: Some(may_bind),
+        name_use,
+        scope_of: declared_scope,
+    };
+    crate::lower::with_scoped_names(lo, function, &rules, lower)
 }
 
-/// Whether [`binding`] may find a use for a pattern in a node of this `kind`.
-fn may_pass_on(kind: &str) -> bool {
+/// Whether [`binding`] may find a use for the children of a node of this `kind`.
+fn may_bind(kind: &str) -> bool {
     matches!(
         kind,
         "short_var_declaration"

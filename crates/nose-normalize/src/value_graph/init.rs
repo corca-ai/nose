@@ -30,6 +30,7 @@ impl<'a> Builder<'a> {
             async_protocol_depth: 0,
             opaque_census: None,
             intern: FxHashMap::default(),
+            same_hash: Vec::new(),
             sinks: Vec::new(),
             opaque_ctr: 0,
             eval_memo: Vec::new(),

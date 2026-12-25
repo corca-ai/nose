@@ -26,15 +26,25 @@ struct Row {
 
 /// What each pair of rows asks for. A [`Row`] is too large to load for that.
 struct Outline {
-    members: usize,
+    members: u32,
+    first: u32,
+    /// The only file with members, or [`SEVERAL`].
+    path: u32,
     shares_spans: bool,
     connected: bool,
 }
 
+const SEVERAL: u32 = u32::MAX;
+
 impl Outline {
     fn of(row: &Row) -> Self {
         Self {
-            members: row.members.len(),
+            members: row.members.len() as u32,
+            first: row.members[0] as u32,
+            path: match row.paths[..] {
+                [path] => path as u32,
+                _ => SEVERAL,
+            },
             shares_spans: !row.shared_spans.is_empty(),
             connected: row.connected,
         }
@@ -48,6 +58,55 @@ struct PairSources<'a> {
 }
 
 impl Row {
+    /// For each of `neighbors` a score that a pair must reach to be accepted or to become a seed.
+    /// The seeds that this row adds only raise it.
+    fn floors(
+        &self,
+        neighbors: &[usize],
+        rows: &[Row],
+        outlines: &[Outline],
+        seeds: &SeedSelection<'_, super::super::ScoredCandidate>,
+        opts: &DetectOptions,
+        out: &mut Vec<f64>,
+    ) {
+        let connects = opts.connected_witnesses && self.connected;
+        let floors = seeds.floors(&self.paths);
+        out.clear();
+        out.extend(neighbors.iter().map(|&right| {
+            let outline = &outlines[right];
+            if !(connects && outline.connected) {
+                return opts.threshold;
+            }
+            let first = (self.members[0], outline.first as usize);
+            let floor = match outline.path {
+                SEVERAL => floors.with(first, &rows[right].paths),
+                path => floors.with(first, &[path as usize]),
+            };
+            floor.min(opts.threshold)
+        }));
+    }
+
+    /// The number of pairs of units in the pairs of this row, which is `id`, with `neighbors`.
+    fn candidates(
+        &self,
+        id: usize,
+        neighbors: &[usize],
+        rows: &[Row],
+        outlines: &[Outline],
+    ) -> usize {
+        let counts = neighbors
+            .iter()
+            .filter(|&&right| id <= right)
+            .map(|&right| {
+                let outline = &outlines[right];
+                match id == right || outline.shares_spans && outlines[id].shares_spans {
+                    true => self.pair_count(&rows[right], id == right),
+                    false => self.members.len() * outline.members as usize,
+                }
+            });
+        counts.sum()
+    }
+
     fn collect_seeds(
         &self,
         other: &Row,
@@ -161,13 +220,32 @@ fn rows(
             bucket_rows[bucket].push(id);
         }
     }
-    let bucket_rows = Neighborhoods::new(
-        rows.iter()
-            .map(|row| *row.members.last().unwrap())
-            .collect(),
-        bucket_rows,
-    );
+    let ends = rows
+        .iter()
+        .map(|row| (row.members[0], row.members[row.members.len() - 1]));
+    let bucket_rows = Neighborhoods::new(&ends.collect::<Vec<_>>(), bucket_rows);
     (rows, bucket_rows)
+}
+
+/// The accepted rows of each row, with their scores.
+type Relations = Vec<Vec<(usize, f64)>>;
+
+/// One result of `partials`, which are in the order of the rows.
+fn merged(
+    partials: Vec<(DetectionStages, Relations)>,
+    mut seeds: SeedSelection<'_, super::super::ScoredCandidate>,
+) -> (DetectionStages, Relations) {
+    let mut result = DetectionStages::fresh(Vec::new(), Vec::new(), Vec::new());
+    let mut relations = Vec::new();
+    for (partial, accepted) in partials {
+        result.candidate_count += partial.candidate_count;
+        relations.extend(accepted);
+        for candidate in partial.scored {
+            seeds.push(candidate, (candidate.left, candidate.right), candidate);
+        }
+    }
+    result.scored = seeds.finish();
+    (result, relations)
 }
 
 pub(super) fn score(
@@ -213,65 +291,64 @@ pub(super) fn score(
             let mut relations = vec![Vec::new(); chunk.len()];
             let mut scratch = Scratch::new(rows.len());
             let mut neighbors = Vec::new();
+            let mut floors = Vec::new();
             let mut memo = FxHashMap::default();
             let mut seeds = SeedSelection::new(&path_ids, &weights, opts.threshold);
             for (offset, row) in chunk.iter().enumerate() {
                 let row_id = chunk_id * chunk_size + offset;
-                bucket_rows.collect(row.members[0], &row.buckets, &mut scratch, &mut neighbors);
-                memo.clear();
-                let row_scores = prepared.as_ref().map(|p| p.row(row_id, &neighbors));
-                for (position, &right_id) in neighbors.iter().enumerate() {
-                    let (right_row, right) = (&rows[right_id], &outlines[right_id]);
-                    if row_id < right_id && !(right.shares_spans && outlines[row_id].shares_spans) {
-                        result.candidate_count += row.members.len() * right.members;
-                    } else if row_id <= right_id {
-                        result.candidate_count += row.pair_count(right_row, row_id == right_id);
-                    }
-                    // Score classes are interchangeable, but source admission is per edge.
-                    let score = row_scores.as_ref().map_or_else(
-                        || {
-                            *memo.entry(right_row.class).or_insert_with(|| {
-                                detector.score(&units[row.members[0]], &units[right_row.members[0]])
+                bucket_rows.collect(
+                    row_id,
+                    row.members[0],
+                    &row.buckets,
+                    &mut scratch,
+                    &mut neighbors,
+                );
+                result.candidate_count += row.candidates(row_id, &neighbors, &rows, &outlines);
+                row.floors(&neighbors, &rows, &outlines, &seeds, opts, &mut floors);
+                let scores = match &prepared {
+                    Some(prepared) => prepared.row_above(row_id, &neighbors, &floors),
+                    None => {
+                        // Score classes are interchangeable, but source admission is per edge.
+                        memo.clear();
+                        let score = |&right: &usize| {
+                            *memo.entry(rows[right].class).or_insert_with(|| {
+                                detector.score(representatives[row_id], representatives[right])
                             })
-                        },
-                        |scores| scores[position],
-                    );
-                    let connected = opts.connected_witnesses && row.connected && right.connected;
+                        };
+                        neighbors.iter().map(score).collect()
+                    }
+                };
+                for (position, &score) in scores.iter().enumerate() {
+                    if score < floors[position] {
+                        continue;
+                    }
+                    let right_id = neighbors[position];
+                    let right_row = &rows[right_id];
+                    let connected =
+                        opts.connected_witnesses && row.connected && right_row.connected;
                     if score >= opts.threshold {
                         relations[offset].push((right_id, score));
-                        if !connected {
-                            continue;
-                        }
                     }
-                    if score < opts.threshold
-                        && (!connected
-                            || !seeds.may_select(
+                    // The floor was right before this row chose its first seeds.
+                    let may_connect = connected
+                        && (score >= opts.threshold
+                            || seeds.may_select(
                                 score,
                                 (row.members[0], right_row.members[0]),
                                 &row.paths,
                                 &right_row.paths,
-                            ))
-                    {
-                        continue;
+                            ));
+                    if may_connect {
+                        row.collect_seeds(right_row, score, opts.threshold, &sources, &mut seeds);
                     }
-                    row.collect_seeds(right_row, score, opts.threshold, &sources, &mut seeds);
                 }
             }
             result.scored = seeds.finish();
             (result, relations)
         })
         .collect::<Vec<_>>();
-    let mut result = DetectionStages::fresh(Vec::new(), Vec::new(), Vec::new());
-    let mut seeds = SeedSelection::new(&path_ids, &weights, opts.threshold);
-    let mut relations = Vec::new();
-    for (partial, accepted) in partials {
-        result.candidate_count += partial.candidate_count;
-        relations.extend(accepted);
-        for candidate in partial.scored {
-            seeds.push(candidate, (candidate.left, candidate.right), candidate);
-        }
-    }
-    result.scored = seeds.finish();
+    let seeds = SeedSelection::new(&path_ids, &weights, opts.threshold);
+    let (mut result, relations) = merged(partials, seeds);
     result.accepted = super::super::accepted::AcceptedPairs::from_rows(
         units,
         &path_ids,

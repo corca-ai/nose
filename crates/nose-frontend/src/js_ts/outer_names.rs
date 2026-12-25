@@ -1,6 +1,6 @@
 //! Which names a JavaScript function assigns and which it declares.
 
-use crate::lower::{Lowering, NameUse, PatternUses, Scope};
+use crate::lower::{Lowering, NameRules, NameUse, PatternUses, Scope};
 use tree_sitter::Node as TsNode;
 
 /// Lower `function` with the names that it assigns but does not declare kept as outer places.
@@ -17,11 +17,16 @@ pub(super) fn with_outer_names<T>(
         );
         patterns.of(node, child, is_name, || binding(node, child, field))
     };
-    crate::lower::with_scoped_names(lo, function, may_pass_on, name_use, declared_scope, lower)
+    let rules = NameRules {
+        may_bind: Some(may_bind),
+        name_use,
+        scope_of: declared_scope,
+    };
+    crate::lower::with_scoped_names(lo, function, &rules, lower)
 }
 
-/// Whether [`binding`] may find a use for a pattern in a node of this `kind`.
-fn may_pass_on(kind: &str) -> bool {
+/// Whether [`binding`] may find a use for the children of a node of this `kind`.
+fn may_bind(kind: &str) -> bool {
     matches!(
         kind,
         "variable_declarator"
@@ -46,6 +51,8 @@ fn may_pass_on(kind: &str) -> bool {
             | "object_assignment_pattern"
             | "parenthesized_expression"
             | "non_null_expression"
+            | "as_expression"
+            | "satisfies_expression"
     )
 }
 

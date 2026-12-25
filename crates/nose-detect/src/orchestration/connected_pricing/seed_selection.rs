@@ -66,12 +66,51 @@ impl<T> Top<T> {
                     || (score.total_cmp(&worst.score).is_eq() && ordinal < worst.ordinal)
             })
     }
+    /// No score below is retained.
+    fn floor(&self) -> f64 {
+        match self.entries.peek() {
+            Some(worst) if self.entries.len() >= self.cap => worst.score,
+            _ if self.cap == 0 => f64::INFINITY,
+            _ => f64::NEG_INFINITY,
+        }
+    }
     fn push(&mut self, entry: Ranked<T>) {
         if self.entries.len() < self.cap {
             self.entries.push(entry);
         } else if self.entries.peek().is_some_and(|worst| entry < *worst) {
             *self.entries.peek_mut().unwrap() = entry;
         }
+    }
+}
+
+/// What [`SeedSelection::may_select`] asks of the pairs of one row with others.
+pub(in crate::orchestration) struct Floors<'s, 'a, T> {
+    seeds: &'s SeedSelection<'a, T>,
+    left: &'s [usize],
+    /// For a pair in any two files.
+    any: f64,
+}
+
+impl<T: Copy> Floors<'_, '_, T> {
+    /// `may_select` is false for every score below this one.
+    pub(in crate::orchestration) fn with(&self, ordinal: (usize, usize), right: &[usize]) -> f64 {
+        let seeds = self.seeds;
+        right.iter().fold(self.any, |floor, &path| {
+            let floor = floor.min(seeds.cross_floors[path]);
+            let is_shared = match self.left {
+                &[left] => left == path,
+                left => left.binary_search(&path).is_ok(),
+            };
+            if !is_shared {
+                return floor;
+            }
+            if seeds.nested.may_retain(0.0, ordinal)
+                || seeds.nested_by_file[path].may_retain(0.0, ordinal)
+            {
+                return f64::NEG_INFINITY;
+            }
+            floor.min(seeds.same[path].floor())
+        })
     }
 }
 
@@ -83,6 +122,8 @@ pub(in crate::orchestration) struct SeedSelection<'a, T> {
     nested: Top<T>,
     same: Vec<Top<T>>,
     cross: Vec<Top<T>>,
+    /// The [`Top::floor`] of each in `cross`, which every pair of rows asks for.
+    cross_floors: Vec<f64>,
     nested_by_file: Vec<Top<T>>,
 }
 
@@ -102,7 +143,17 @@ impl<'a, T: Copy> SeedSelection<'a, T> {
             nested: Top::new(NESTED),
             same: per_file(SCORED_PER_FILE),
             cross: per_file(SCORED_PER_FILE),
+            cross_floors: vec![f64::NEG_INFINITY; count],
             nested_by_file: per_file(NESTED_PER_FILE),
+        }
+    }
+
+    pub(in crate::orchestration) fn floors<'s>(&'s self, left: &'s [usize]) -> Floors<'s, 'a, T> {
+        let cross = left.iter().map(|&path| self.cross_floors[path]);
+        Floors {
+            seeds: self,
+            left,
+            any: cross.fold(self.general.floor(), f64::min),
         }
     }
 
@@ -162,8 +213,10 @@ impl<'a, T: Copy> SeedSelection<'a, T> {
             if left == right {
                 self.same[left].push(entry);
             } else {
-                self.cross[left].push(entry);
-                self.cross[right].push(entry);
+                for path in [left, right] {
+                    self.cross[path].push(entry);
+                    self.cross_floors[path] = self.cross[path].floor();
+                }
             }
         } else if candidate.ordinary_score.is_none() {
             let entry = Ranked {

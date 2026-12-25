@@ -45,14 +45,11 @@ pub(super) fn finish(units: &mut [UnitFeat], shape_features: bool, seeds: &[u64]
             (shape, value)
         })
         .collect::<Vec<_>>();
+    let common = minhash::CommonFeatures::of(&inputs.features, seeds);
     let mut signatures = inputs
         .features
         .par_iter()
-        .map(|features| {
-            let mut distinct = features.to_vec();
-            distinct.dedup();
-            minhash::sign(&distinct, seeds)
-        })
+        .map(|features| common.sign(features, seeds))
         .collect::<Vec<_>>();
     let mut uses = inputs.uses;
     drop(inputs.index);

@@ -4,7 +4,7 @@
 
 use lasso::{Key, Spur, ThreadedRodeo};
 use rustc_hash::FxBuildHasher;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// What a frontend puts before the name of a variable that hides an outer one of the same name
 /// while the outer one is still needed, once for each such scope. No source name contains `\`.
@@ -28,6 +28,33 @@ pub fn symbol_index(s: Symbol) -> u32 {
 #[derive(Clone)]
 pub struct Interner {
     inner: Arc<ThreadedRodeo<Spur, FxBuildHasher>>,
+    names: Arc<Names>,
+}
+
+/// The text and the hash of each symbol by its number, filled when first asked for. Passes ask
+/// for both at almost every node, and `inner` would look the symbol up in a hash table.
+#[derive(Default)]
+struct Names {
+    /// Each chunk is twice as long as the one before, so that no entry ever moves.
+    chunks: [OnceLock<Box<[OnceLock<Name>]>>; 23],
+}
+
+struct Name {
+    text: Box<str>,
+    hash: u64,
+}
+
+impl Names {
+    const FIRST_CHUNK: usize = 1024;
+
+    fn slot(&self, symbol: Symbol) -> &OnceLock<Name> {
+        let at = symbol.into_usize() + Self::FIRST_CHUNK;
+        let chunk = (at / Self::FIRST_CHUNK).ilog2() as usize;
+        let size = Self::FIRST_CHUNK << chunk;
+        let slots = self.chunks[chunk]
+            .get_or_init(|| std::iter::repeat_with(OnceLock::new).take(size).collect());
+        &slots[at - size]
+    }
 }
 
 impl Default for Interner {
@@ -40,6 +67,7 @@ impl Interner {
     pub fn new() -> Self {
         Interner {
             inner: Arc::new(ThreadedRodeo::with_hasher(FxBuildHasher)),
+            names: Arc::default(),
         }
     }
 
@@ -56,14 +84,24 @@ impl Interner {
     /// Resolve a [`Symbol`] back to its string. Panics if the symbol came from a
     /// different interner (a programming error).
     pub fn resolve(&self, sym: Symbol) -> &str {
-        self.inner.resolve(&sym)
+        &self.name(sym).text
     }
 
     /// A content hash of a symbol's string (FNV-1a). Stable across runs — unlike
     /// the interner-assigned id — so it is safe to use in reproducible
     /// fingerprints even though lowering interns in parallel.
     pub fn symbol_hash(&self, sym: Symbol) -> u64 {
-        stable_symbol_hash(self.resolve(sym))
+        self.name(sym).hash
+    }
+
+    fn name(&self, symbol: Symbol) -> &Name {
+        self.names.slot(symbol).get_or_init(|| {
+            let text = self.inner.resolve(&symbol);
+            Name {
+                text: text.into(),
+                hash: stable_symbol_hash(text),
+            }
+        })
     }
 }
 
@@ -88,4 +126,22 @@ pub const fn stable_symbol_hash(name: &str) -> u64 {
         idx += 1;
     }
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbols_in_every_chunk_keep_their_text_and_hash() {
+        let interner = Interner::new();
+        let names = (0..10_000).map(|i| format!("n{i}")).collect::<Vec<_>>();
+        let symbols = names.iter().map(|name| interner.intern(name));
+        let symbols = symbols.collect::<Vec<_>>();
+        let other = interner.clone();
+        for (name, &symbol) in names.iter().zip(&symbols).rev() {
+            assert_eq!(other.resolve(symbol), name);
+            assert_eq!(interner.symbol_hash(symbol), stable_symbol_hash(name));
+        }
+    }
 }

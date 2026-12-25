@@ -499,5 +499,6 @@ pub(super) fn query_surface_overrides(dataset: &mut QueryDataset) -> SurfaceOver
         &mut dataset.families,
         &dataset.settings.generated_paths,
         &dataset.settings.ambient_paths,
+        &mut std::mem::take(&mut dataset.source_facts),
     )
 }

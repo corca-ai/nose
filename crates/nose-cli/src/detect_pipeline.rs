@@ -64,21 +64,45 @@ struct PreparedChannel<'a> {
     prepared: Option<Box<dyn nose_detect::PreparedScores + 'a>>,
 }
 
+impl ChannelScores<'_> {
+    fn best(
+        &self,
+        left: usize,
+        right: &[usize],
+        row: impl Fn(&dyn nose_detect::PreparedScores) -> Vec<f64>,
+    ) -> Vec<f64> {
+        let rows = self
+            .detectors
+            .iter()
+            .map(|channel| match &channel.prepared {
+                Some(prepared) => row(prepared.as_ref()),
+                None => {
+                    let scores = right.iter().map(|&right| {
+                        let (left, right) = (self.units[left], self.units[right]);
+                        channel.detector.score(left, right)
+                    });
+                    scores.collect()
+                }
+            });
+        let best = rows.reduce(|mut best, next| {
+            for (best, next) in best.iter_mut().zip(next) {
+                *best = best.max(next);
+            }
+            best
+        });
+        best.unwrap_or_else(|| vec![0.0; right.len()])
+    }
+}
+
 impl nose_detect::PreparedScores for ChannelScores<'_> {
     fn row(&self, left: usize, right: &[usize]) -> Vec<f64> {
-        let mut scores = vec![0.0_f64; right.len()];
-        for PreparedChannel { detector, prepared } in &self.detectors {
-            if let Some(prepared) = prepared {
-                for (score, next) in scores.iter_mut().zip(prepared.row(left, right)) {
-                    *score = score.max(next);
-                }
-            } else {
-                for (score, &right) in scores.iter_mut().zip(right) {
-                    *score = score.max(detector.score(self.units[left], self.units[right]));
-                }
-            }
-        }
-        scores
+        self.best(left, right, |channel| channel.row(left, right))
+    }
+
+    fn row_above(&self, left: usize, right: &[usize], floors: &[f64]) -> Vec<f64> {
+        self.best(left, right, |channel| {
+            channel.row_above(left, right, floors)
+        })
     }
 }
 

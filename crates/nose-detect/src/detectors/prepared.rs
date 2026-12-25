@@ -1,8 +1,9 @@
 //! Exact multiset intersections shared across a row of structural comparisons.
-use super::{multisets::Multisets, ScoreInputs, StructuralDetector, UnitFeat};
+use super::multisets::{highest, Multisets};
+use super::{ScoreInputs, StructuralDetector, UnitFeat};
 use crate::exact_policy::{exact_claim_eligible_parts, exact_value_rich, Unread};
 use rustc_hash::FxHashMap;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Copy)]
 pub(super) struct Overlap<'a> {
@@ -10,44 +11,65 @@ pub(super) struct Overlap<'a> {
     pub equal_value: bool,
     pub shape: f64,
     pub shared_anchor: u32,
-    pub alignment: &'a OnceCell<f64>,
+    pub alignment: Alignment<'a>,
 }
 
 pub trait PreparedScores: Sync {
     /// Scores in the order of `right`, exactly equal to the original detector.
     fn row(&self, left: usize, right: &[usize]) -> Vec<f64>;
+
+    /// Like [`Self::row`], but a score below its floor may come out lower than it is. `floors` has
+    /// one for each input in `right`.
+    fn row_above(&self, left: usize, right: &[usize], _floors: &[f64]) -> Vec<f64> {
+        self.row(left, right)
+    }
 }
 
-pub(super) struct ExactScores(Vec<Option<(usize, Unread)>>);
+/// Stands for a score below its floor.
+const DROPPED: f64 = f64::NEG_INFINITY;
+
+pub(super) struct ExactScores {
+    /// Equal for equal values, and [`NO_VALUE`] for a unit that is never exact.
+    values: Vec<u32>,
+    unread: Vec<Option<Unread>>,
+}
+
+const NO_VALUE: u32 = u32::MAX;
 
 impl ExactScores {
     pub(super) fn new(units: &[&UnitFeat]) -> Self {
-        let mut values = FxHashMap::default();
-        Self(
-            units
-                .iter()
-                .map(|unit| {
-                    if !crate::exact_policy::exact_claim_eligible(unit) {
-                        return None;
-                    }
-                    let next = values.len();
-                    let value = *values.entry(unit.value.as_slice()).or_insert(next);
-                    Some((value, Unread::of(unit)))
-                })
-                .collect(),
-        )
+        let mut known = FxHashMap::default();
+        let values = units.iter().map(|unit| {
+            if !crate::exact_policy::exact_claim_eligible(unit) {
+                return NO_VALUE;
+            }
+            let next = known.len() as u32;
+            *known.entry(unit.value.as_slice()).or_insert(next)
+        });
+        let values = values.collect::<Vec<_>>();
+        let unread = units.iter().zip(&values);
+        let unread = unread.map(|(unit, &value)| (value != NO_VALUE).then(|| Unread::of(unit)));
+        Self {
+            unread: unread.collect(),
+            values,
+        }
     }
 }
 
 impl PreparedScores for ExactScores {
     fn row(&self, left: usize, right: &[usize]) -> Vec<f64> {
-        right
-            .iter()
-            .map(|&right| match (self.0[left], self.0[right]) {
-                (Some(a), Some(b)) if a.0 == b.0 && a.1.agrees(b.1) => 1.0,
-                _ => 0.0,
-            })
-            .collect()
+        let mut scores = vec![0.0; right.len()];
+        let value = self.values[left];
+        if let Some(unread) = self.unread[left] {
+            for (score, &right) in scores.iter_mut().zip(right) {
+                if self.values[right] == value
+                    && self.unread[right].is_some_and(|it| unread.agrees(it))
+                {
+                    *score = 1.0;
+                }
+            }
+        }
+        scores
     }
 }
 
@@ -58,10 +80,18 @@ pub(super) struct StructuralScores<'a> {
     shapes: Multisets,
     linear: Vec<usize>,
     linear_count: usize,
-    /// For each input, whether its value fingerprint is long enough to be trusted alone. A row
-    /// asks for millions of inputs, and `inputs` is far too large for that.
-    rich: Vec<bool>,
+    /// What is asked first about each input. There are millions of pairs, and `inputs` is far too
+    /// large for that.
+    sizes: Vec<Size>,
     anchors: Option<Anchors<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct Size {
+    values: u32,
+    shapes: u32,
+    /// Whether the value fingerprint is long enough to be trusted alone.
+    is_rich: bool,
 }
 
 struct Anchors<'a> {
@@ -133,6 +163,59 @@ impl SharedAnchors {
     }
 }
 
+/// The alignments of one row by the class of the other sequence: units with the same sequence share
+/// one. Each row has a number of its own, so nothing has to be cleared for the next one.
+#[derive(Default)]
+struct Alignments {
+    row: u64,
+    known: Vec<Cell<(u64, f64)>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Alignment<'a> {
+    row: u64,
+    known: &'a Cell<(u64, f64)>,
+}
+
+impl Alignments {
+    fn next_row(classes: usize) -> Self {
+        let mut row = ROWS.with(|spare| spare.borrow_mut().pop().unwrap_or_default());
+        row.row += 1;
+        if row.known.len() < classes {
+            row.known.resize(classes, Cell::new((0, 0.0)));
+        }
+        row
+    }
+
+    fn of(&self, class: usize) -> Alignment<'_> {
+        let known = &self.known[class];
+        Alignment {
+            row: self.row,
+            known,
+        }
+    }
+
+    fn give_back(self) {
+        ROWS.with(|spare| spare.borrow_mut().push(self));
+    }
+}
+
+thread_local! {
+    static ROWS: RefCell<Vec<Alignments>> = const { RefCell::new(Vec::new()) };
+}
+
+impl Alignment<'_> {
+    pub(super) fn get_or_init(self, align: impl FnOnce() -> f64) -> f64 {
+        let (row, known) = self.known.get();
+        if row == self.row {
+            return known;
+        }
+        let score = align();
+        self.known.set((self.row, score));
+        score
+    }
+}
+
 impl<'a> StructuralScores<'a> {
     pub(super) fn new(detector: &'a StructuralDetector, units: &[&'a UnitFeat]) -> Self {
         let inputs = units
@@ -150,8 +233,12 @@ impl<'a> StructuralScores<'a> {
             })
             .collect();
         let linear_count = linear_ids.len();
-        let rich = inputs.iter().map(|i| exact_value_rich(i.value.len()));
-        let rich = rich.collect();
+        let sizes = inputs.iter().map(|input| Size {
+            values: input.value.len() as u32,
+            shapes: input.shapes.len() as u32,
+            is_rich: exact_value_rich(input.value.len()),
+        });
+        let sizes = sizes.collect();
         let anchors = detector
             .candidate_mode
             .then(|| Anchors::new(inputs.iter().map(|i| i.anchors.0)));
@@ -162,77 +249,119 @@ impl<'a> StructuralScores<'a> {
             shapes,
             linear,
             linear_count,
-            rich,
+            sizes,
             anchors,
         }
     }
 }
 
-impl PreparedScores for StructuralScores<'_> {
-    fn row(&self, left: usize, right: &[usize]) -> Vec<f64> {
-        // A small fraction of representatives can still contain very long fingerprints.
-        // Compare feature work before choosing lookups for each pair.
-        let direct = right.len() < 8
-            || (right.len() < self.inputs.len() / 8 && {
-                let lookups = right.iter().fold(0usize, |work, &right| {
-                    work.saturating_add(self.values.lookups(right))
-                        .saturating_add(self.shapes.lookups(right))
-                });
-                let indexed = self
-                    .values
-                    .estimated_row_work(left)
-                    .saturating_add(self.shapes.estimated_row_work(left));
-                lookups < indexed
-            });
-        let alignment = vec![OnceCell::new(); if direct { 0 } else { self.linear_count }];
-        let anchors = self.anchors.as_ref().map(|a| a.row(left));
-        let shared_anchor = |right: usize| anchors.as_ref().map_or(0, |a| a.shared[right]);
-        // Without protocols and exact claims on the left side, the overlap decides alone.
+impl StructuralScores<'_> {
+    /// Whether the overlap decides alone: without protocols and exact claims on the left side.
+    fn is_by_overlap(&self, left: usize) -> bool {
         let input = &self.inputs[left];
         let exact = self.detector.exact_behavior
             && exact_claim_eligible_parts(input.exact_safe, input.value.len());
-        let by_overlap =
-            self.detector.candidate_mode && !exact && input.semantic_pack_near_protocols.is_empty();
-        let score = |right: usize, value: f64, shape: f64, alignment: &OnceCell<f64>| {
-            if by_overlap {
-                let align = || crate::align::ransac_ratio(input.linear, self.inputs[right].linear);
-                return self.detector.candidate_score(
+        self.detector.candidate_mode && !exact && input.semantic_pack_near_protocols.is_empty()
+    }
+
+    /// Few pairs of a large project come near their floor. So each step gives up the pairs whose
+    /// highest possible score after it is below.
+    fn by_overlap(&self, left: usize, right: &[usize], floor: impl Fn(usize) -> f64) -> Vec<f64> {
+        let anchors = self.anchors.as_ref().map(|a| a.row(left));
+        let shared_anchor = |right: usize| anchors.as_ref().map_or(0, |a| a.shared[right]);
+        let mut scores = vec![DROPPED; right.len()];
+        let size = self.sizes[left];
+        let detector = self.detector;
+
+        // The position, the input and the least overlap of the values.
+        let mut near = Vec::with_capacity(right.len());
+        for (at, &id) in right.iter().enumerate() {
+            let other = self.sizes[id];
+            let shape = highest(size.shapes, other.shapes);
+            let least = detector.least_value(floor(at), size.is_rich && other.is_rich, shape);
+            if highest(size.values, other.values) >= least {
+                near.push((at, id, least));
+            } else if shared_anchor(id) > 0 {
+                near.push((at, id, DROPPED));
+            }
+        }
+        if !near.is_empty() {
+            let values = self.values.row(left, near.len());
+            let near = near.into_iter().filter_map(|(at, id, least)| {
+                let least = if shared_anchor(id) > 0 {
+                    DROPPED
+                } else {
+                    least
+                };
+                Some((at, id, values.jaccard_above(id, least)?))
+            });
+            let near = near.collect::<Vec<_>>();
+            let shapes = self.shapes.row(left, near.len());
+            let alignments = Alignments::next_row(self.linear_count);
+            for (at, id, value) in near {
+                let rich = size.is_rich && self.sizes[id].is_rich;
+                let anchor = shared_anchor(id);
+                let least = match anchor {
+                    0 => detector.least_shape(floor(at), rich, value),
+                    _ => DROPPED,
+                };
+                let Some(shape) = shapes.jaccard_above(id, least) else {
+                    continue;
+                };
+                let align =
+                    || crate::align::ransac_ratio(self.inputs[left].linear, self.inputs[id].linear);
+                scores[at] = detector.candidate_score(
                     value,
-                    self.rich[left] && self.rich[right],
+                    rich,
                     false,
                     || shape,
-                    || shared_anchor(right),
-                    || *alignment.get_or_init(align),
+                    || anchor,
+                    || alignments.of(self.linear[id]).get_or_init(align),
                 );
             }
+            alignments.give_back();
+        }
+        if let Some(anchors) = anchors {
+            anchors.give_back();
+        }
+        scores
+    }
+}
+
+impl PreparedScores for StructuralScores<'_> {
+    fn row_above(&self, left: usize, right: &[usize], floors: &[f64]) -> Vec<f64> {
+        match self.is_by_overlap(left) {
+            true => self.by_overlap(left, right, |at| floors[at]),
+            false => self.row(left, right),
+        }
+    }
+
+    fn row(&self, left: usize, right: &[usize]) -> Vec<f64> {
+        if self.is_by_overlap(left) {
+            return self.by_overlap(left, right, |_| DROPPED);
+        }
+        let alignments = Alignments::next_row(self.linear_count);
+        let anchors = self.anchors.as_ref().map(|a| a.row(left));
+        let shared_anchor = |right: usize| anchors.as_ref().map_or(0, |a| a.shared[right]);
+        let values = self.values.row(left, right.len());
+        let shapes = self.shapes.row(left, right.len());
+        let score = |right: usize| {
+            let alignment = alignments.of(self.linear[right]);
+            let value = values.jaccard(right);
             self.detector.score_inputs(
                 &self.inputs[left],
                 &self.inputs[right],
                 Some(Overlap {
                     value,
                     equal_value: self.values.classes[left] == self.values.classes[right],
-                    shape,
+                    shape: shapes.jaccard(right),
                     shared_anchor: shared_anchor(right),
                     alignment,
                 }),
             )
         };
-        let scores = if direct {
-            let (values, shapes) = (self.values.counts(left), self.shapes.counts(left));
-            let direct = right.iter().map(|&right| {
-                let (value, shape) = (values.jaccard(right), shapes.jaccard(right));
-                score(right, value, shape, &OnceCell::new())
-            });
-            direct.collect()
-        } else {
-            let (values, shapes) = (self.values.row(left), self.shapes.row(left));
-            let indexed = right.iter().map(|&right| {
-                let value = values[self.values.classes[right]];
-                let shape = shapes[self.shapes.classes[right]];
-                score(right, value, shape, &alignment[self.linear[right]])
-            });
-            indexed.collect()
-        };
+        let scores = right.iter().map(|&right| score(right)).collect();
+        alignments.give_back();
         if let Some(anchors) = anchors {
             anchors.give_back();
         }
@@ -366,6 +495,7 @@ mod tests {
                 );
             }
         }
+        let mut given_up = 0;
         for candidate in [false, true] {
             for exact in [false, true] {
                 for threshold in [0.0, 0.7, 0.95] {
@@ -380,6 +510,19 @@ mod tests {
                     for left in 0..units.len() {
                         for rights in [(0..units.len()).rev().collect::<Vec<_>>(), vec![0, 3, 7]] {
                             let scores = prepared.row(left, &rights);
+                            for floor in [0.1, 0.5, 0.7, 0.85] {
+                                // A floor of its own for each input, as files have.
+                                let floors =
+                                    (0..rights.len()).map(|at| floor + (at % 5) as f64 * 0.02);
+                                let floors = floors.collect::<Vec<_>>();
+                                let some = prepared.row_above(left, &rights, &floors);
+                                for (at, (&some, &score)) in some.iter().zip(&scores).enumerate() {
+                                    let same = some.to_bits() == score.to_bits();
+                                    let dropped = some == DROPPED && score < floors[at];
+                                    assert!(same || dropped, "{some} for {score}");
+                                    given_up += usize::from(dropped);
+                                }
+                            }
                             for (&right, score) in rights.iter().zip(scores) {
                                 assert_eq!(
                                     score.to_bits(),
@@ -392,5 +535,6 @@ mod tests {
                 }
             }
         }
+        assert!(given_up > 1000, "{given_up}");
     }
 }

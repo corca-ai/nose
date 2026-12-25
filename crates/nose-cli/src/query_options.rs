@@ -340,6 +340,8 @@ pub(crate) struct QueryScope {
     /// Source identities actually consumed, for exact complete-capture reuse.
     pub(crate) capture_sources: Option<nose_il::ContentDigest>,
     pub(crate) skipped_sources: Vec<nose_il::SourceDiagnostic>,
+    /// See [`Corpus::discovered`]; empty when the files came from the cache.
+    pub(crate) discovered: Vec<String>,
     /// `(language name, file count)`, largest first.
     pub(crate) langs: Vec<(&'static str, usize)>,
 }
@@ -348,6 +350,7 @@ impl QueryScope {
     pub(crate) fn from_corpus(corpus: &Corpus) -> Self {
         let mut scope = Self::from_langs(corpus.files.iter().map(|file| file.meta.lang));
         scope.skipped_sources = corpus.skipped_sources.clone();
+        scope.discovered = corpus.discovered.clone();
         scope
     }
 
@@ -367,6 +370,7 @@ impl QueryScope {
             capture_sources: None,
             langs,
             skipped_sources: Vec::new(),
+            discovered: Vec::new(),
         }
     }
 

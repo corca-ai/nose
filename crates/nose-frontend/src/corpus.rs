@@ -190,6 +190,7 @@ fn lower_corpus_raw_with_policy(
     let mut corpus = Corpus::new(interner, files);
     corpus.source_errors = source_errors;
     corpus.skipped_sources = skipped_sources;
+    corpus.discovered = paths.into_iter().map(|(path, _)| path).collect();
     corpus
 }
 

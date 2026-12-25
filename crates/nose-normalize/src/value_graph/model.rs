@@ -229,7 +229,9 @@ pub(super) struct Builder<'a> {
     /// #391 prevalence probe). `total-fallback` = an argless opaque (a "can't model this at all"
     /// node, the coverage gap) vs a semantic opaque carrying structure (`instanceof`, partial).
     pub(super) opaque_census: Option<FxHashMap<(NodeKind, bool), u32>>,
-    pub(super) intern: FxHashMap<(ValOp, Vec<ValueId>), ValueId>,
+    pub(super) intern: FxHashMap<u64, ValueId>,
+    /// For each node the next older one with the same structural hash, if there is one.
+    pub(super) same_hash: Vec<Option<ValueId>>,
     pub(super) sinks: Vec<Sink>,
     pub(super) opaque_ctr: u32,
     /// Results reused while one outermost `eval` borrows the same environment.

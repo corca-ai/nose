@@ -284,14 +284,43 @@ impl<'a> Lowering<'a> {
         });
     }
 
+    /// The innermost node of a kind around `node`.
+    pub(crate) fn enclosing<'n>(&self, node: TsNode<'n>, kind: &str) -> Option<TsNode<'n>>
+    where
+        'a: 'n,
+    {
+        let is_kind = |outer: &TsNode| outer.kind() == kind;
+        match self.tree {
+            Some(tree) => tree.parents(node).find(is_kind),
+            None => std::iter::successors(node.parent(), TsNode::parent).find(is_kind),
+        }
+    }
+
     /// Collect a CST node's named children into a `Vec` (decouples from the
     /// tree cursor so the borrow checker stays happy during recursion). Comments
     /// are skipped everywhere — they are never semantic and would otherwise land
     /// as `Raw` noise.
     pub(crate) fn named_children(n: TsNode<'a>) -> Vec<TsNode<'a>> {
-        let mut cur = n.walk();
-        n.named_children(&mut cur)
-            .filter(|c| !is_trivia(c.kind()))
-            .collect()
+        let count = n.named_child_count() as u32;
+        if count <= 3 {
+            // A cursor allocates, which costs more than to count from the first child again.
+            let children = (0..count).filter_map(|i| n.named_child(i));
+            return children.filter(|c| !is_trivia(c.kind())).collect();
+        }
+        let mut cursor = n.walk();
+        let mut children = Vec::with_capacity(count as usize);
+        let mut to_come = count;
+        let mut more = cursor.goto_first_child();
+        while more {
+            let child = cursor.node();
+            if child.is_named() {
+                to_come -= 1;
+                if !is_trivia(child.kind()) {
+                    children.push(child);
+                }
+            }
+            more = to_come > 0 && cursor.goto_next_sibling();
+        }
+        children
     }
 }

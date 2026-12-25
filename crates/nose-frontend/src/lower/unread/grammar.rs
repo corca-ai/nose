@@ -1,5 +1,5 @@
 //! What the node kinds and fields of the grammars mean to the unread-source pass.
-use super::{Lang, TsNode};
+use super::{FlatTree, Lang, TsNode};
 
 const CLOSURE_SIGNATURE: &str = "lambda_function_type";
 
@@ -125,25 +125,29 @@ impl Field {
 pub(super) struct Grammar {
     lang: Lang,
     kinds: Vec<Kind>,
-    fields: Vec<Option<Field>>,
+    fields: Vec<Field>,
 }
 
 impl Grammar {
-    pub(super) fn new(lang: Lang) -> Self {
+    pub(super) fn new(lang: Lang, tree: &FlatTree) -> Self {
+        let grammar = tree.nodes.first().map(TsNode::language);
+        let last = grammar.as_ref().map_or(0, |grammar| grammar.field_count());
+        let name = |id| grammar.as_ref()?.field_name_for_id(id);
+        let read = |id| Field::read(lang, name(id as u16).unwrap_or(""));
         Self {
             lang,
             kinds: Vec::new(),
-            fields: Vec::new(),
+            fields: (0..=last).map(read).collect(),
         }
     }
 
-    pub(super) fn kind(&mut self, node: TsNode) -> Kind {
-        let id = usize::from(node.kind_id());
+    pub(super) fn kind(&mut self, id: u16, node: TsNode) -> Kind {
+        // The id of a syntax error is the largest one.
+        if id == u16::MAX {
+            return Kind::read(self.lang, node.kind());
+        }
+        let id = usize::from(id);
         if id >= self.kinds.len() {
-            // The id of a syntax error is the largest one.
-            if id == usize::from(u16::MAX) {
-                return Kind::read(self.lang, node.kind());
-            }
             self.kinds.resize(id + 1, Kind::default());
         }
         if self.kinds[id] == Kind::default() {
@@ -152,16 +156,8 @@ impl Grammar {
         self.kinds[id]
     }
 
-    pub(super) fn field(&mut self, cursor: &tree_sitter::TreeCursor) -> Field {
-        let Some(id) = cursor.field_id() else {
-            return Field::Other;
-        };
-        let id = usize::from(id.get());
-        if id >= self.fields.len() {
-            self.fields.resize(id + 1, None);
-        }
-        *self.fields[id]
-            .get_or_insert_with(|| Field::read(self.lang, cursor.field_name().unwrap_or("")))
+    pub(super) fn field(&self, id: u16) -> Field {
+        self.fields[usize::from(id)]
     }
 }
 

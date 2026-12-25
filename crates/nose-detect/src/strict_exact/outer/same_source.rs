@@ -29,9 +29,12 @@ pub(super) fn digest(
     is_redefined: impl Fn(&str) -> bool,
 ) -> Option<u64> {
     let lang = il.meta.lang;
-    let source = std::str::from_utf8(il.source.as_deref()?.bytes()).ok()?;
+    // The file may be far longer than the function, so only the part in question becomes text.
+    let source = il.source.as_deref().filter(|source| source.is_text())?;
+    let source = source.bytes();
     let span = il.node(root).span;
     let text = source.get(span.start_byte as usize..span.end_byte as usize)?;
+    let text = std::str::from_utf8(text).ok()?;
     // `def self.empty?`
     let name = name.map(|name| name.trim_end_matches(['?', '!', '=']));
     let named = |(at, word): &(usize, &str)| {
@@ -69,8 +72,9 @@ fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
 }
 
 /// The lines right before a function that belong to it, such as `#[test]` or `@cached`.
-fn attributes(lang: Lang, before: &str) -> Vec<&str> {
-    let mut lines = before.rsplit('\n');
+fn attributes(lang: Lang, before: &[u8]) -> Vec<&str> {
+    let lines = before.rsplit(|&byte| byte == b'\n');
+    let mut lines = lines.map(|line| std::str::from_utf8(line).unwrap_or(""));
     let same_line = lines.next().unwrap_or("").trim();
     let above = lines
         .map(str::trim)

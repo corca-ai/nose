@@ -389,15 +389,8 @@ impl Il {
     /// match by exact span equality). Backed by the lazy evidence index, so a
     /// caller no longer pays a full `evidence` pass per query.
     pub fn evidence_anchored_at(&self, span: Span) -> impl Iterator<Item = &EvidenceRecord> {
-        let indices = self.with_evidence_index(|index| {
-            index
-                .by_anchor_span
-                .get(&(span.file.0, span.start_byte, span.end_byte))
-                .cloned()
-                .unwrap_or_default()
-        });
-        indices
-            .into_iter()
+        self.with_evidence_index(|index| index.at_span(span))
+            .into_ids()
             .map(move |idx| &self.evidence[idx as usize])
     }
 
@@ -431,13 +424,8 @@ impl Il {
     /// [`Il::evidence_anchored_at`] (returning indices lets a caller re-borrow
     /// `evidence` mutably while walking the bucket).
     pub fn evidence_indices_anchored_at(&self, span: Span) -> Vec<u32> {
-        self.with_evidence_index(|index| {
-            index
-                .by_anchor_span
-                .get(&(span.file.0, span.start_byte, span.end_byte))
-                .cloned()
-                .unwrap_or_default()
-        })
+        let records = self.with_evidence_index(|index| index.at_span(span));
+        records.into_ids().collect()
     }
 
     /// Evidence records with an [`EvidenceAnchor::Binding`] anchor carrying this

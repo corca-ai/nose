@@ -33,7 +33,7 @@ impl Lowered {
 
 impl Walk<'_> {
     /// Whether the node is, or belongs to, code that says something and has no node in the IL.
-    pub(super) fn is_dropped(&self, node: TsNode, kind: Kind, span: (u32, u32)) -> bool {
+    pub(super) fn is_dropped(&self, item: FlatNode, kind: Kind) -> bool {
         if self.open.last().is_some_and(|open| open.dropped) {
             return true;
         }
@@ -41,7 +41,7 @@ impl Walk<'_> {
         let whole = kind.is(Kind::FRESH)
             || kind.is(Kind::STATEMENT)
             || directive.is_some_and(|open| open.kind.is(Kind::PREPROCESSOR_IF));
-        whole && node.named_child_count() > 0 && !self.lowered.has_node_in(span)
+        whole && item.holds_named() && !self.lowered.has_node_in(item.span())
     }
 
     /// Whether the token is an operator or a keyword of dropped code.

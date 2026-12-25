@@ -7,8 +7,7 @@ fn ast_classifies(ext: &str, src: &str) -> bool {
         return false;
     };
     let all: Vec<String> = src.lines().map(str::to_string).collect();
-    let end = all.len().max(1) as u32;
-    span_is_declarations(&facts, &all, 1, end)
+    span_is_declarations(&facts, &all, 1)
 }
 
 #[test]

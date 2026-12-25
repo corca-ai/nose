@@ -1,7 +1,8 @@
 //! What a Java file declares, imports and assigns by name, read in one walk per file.
 
 use super::*;
-use crate::lower::{visit_named, NameAt};
+use crate::lower::flat_tree::FlatTree;
+use crate::lower::NameAt;
 use std::sync::OnceLock;
 
 pub(crate) struct JavaFileNames {
@@ -14,20 +15,24 @@ pub(crate) struct JavaFileNames {
 impl JavaFileNames {
     /// The names of the file that holds `node`.
     pub(super) fn of<'l>(lo: &'l Lowering, node: TsNode) -> &'l Self {
-        let names = lo
-            .java_file_names
-            .get_or_init(|| Box::new(Self::read(lo, file_root(node))));
+        let names = lo.java_file_names.get_or_init(|| {
+            Box::new(match lo.tree {
+                Some(tree) => Self::read(lo, tree),
+                None => Self::read(lo, &FlatTree::new(file_root(node))),
+            })
+        });
         names
     }
 
-    fn read(lo: &Lowering, root: TsNode) -> Self {
+    fn read(lo: &Lowering, tree: &FlatTree) -> Self {
+        let root = tree.nodes[0];
         let mut declared = JavaDeclaredTypes::default();
         let mut types = TypeNamesReader::new(lo, root);
         let mut assigned = Vec::new();
         // The nodes around the current one that end the scope of a name, with their depths.
         let mut blocks: Vec<(usize, TsNode)> = Vec::new();
         let roles = roles();
-        visit_named(root, |around, node, _| {
+        tree.visit_named(|around, node| {
             let role = roles[node.kind_id() as usize];
             if role == 0 {
                 return;

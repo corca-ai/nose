@@ -1,4 +1,5 @@
 use crate::ambient_paths::AmbientPaths;
+use crate::source_lines::FileLineCache;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod declarations;
@@ -11,7 +12,7 @@ use declarations::{
     declaration_only_type_contract_families, declaration_run_families,
     family_declaration_only_type_contract, family_declaration_run,
 };
-use generated::{generated_source_indexes, GeneratedSourceIndexes};
+use generated::{generated_source_indexes, GeneratedSourceIndexes, GeneratedSourceKind};
 #[cfg(test)]
 pub(crate) use generated::{
     has_version_tag, head_has_declared_generator_provenance, head_has_jazzy_generated_provenance,
@@ -31,18 +32,34 @@ pub(crate) fn classify_surface_overrides(
         families,
         &GeneratedPathAssertions::default(),
         &AmbientPaths::default(),
+        &mut SourceFacts::default(),
     )
+}
+
+/// What the source files say about surfaces. A run classifies its families twice, and to read and
+/// parse the files is most of that work.
+#[derive(Default)]
+pub(crate) struct SourceFacts {
+    generated: FxHashMap<String, Option<GeneratedSourceKind>>,
+    declarations: FxHashMap<String, Option<nose_frontend::DeclarationFacts>>,
+    lines: FileLineCache,
 }
 
 pub(crate) fn classify_surface_overrides_with_generated_paths(
     families: &mut [nose_detect::RefactorFamily],
     caller_generated_paths: &GeneratedPathAssertions,
     ambient: &AmbientPaths,
+    known: &mut SourceFacts,
 ) -> SurfaceOverrides {
     let generated = if families.is_empty() {
         GeneratedSourceIndexes::default()
     } else {
-        generated_source_indexes(families, caller_generated_paths, ambient)
+        generated_source_indexes(
+            families,
+            caller_generated_paths,
+            ambient,
+            &mut known.generated,
+        )
     };
     for f in families.iter_mut() {
         for l in &mut f.locations {
@@ -57,7 +74,7 @@ pub(crate) fn classify_surface_overrides_with_generated_paths(
         generated_sources: generated.sources,
         additional_generated_surface_sources: generated.additional_surface_sources,
         caller_generated_surface_sources: generated.caller_surface_sources,
-        declaration_run_families: declaration_run_families(families),
+        declaration_run_families: declaration_run_families(families, known),
         declaration_only_type_contract_families: declaration_only_type_contract_families(families),
         ranked_surfaces: families
             .iter()

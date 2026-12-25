@@ -3,7 +3,8 @@
 //! gets a name of its own if the outer one is still needed. Alpha-renaming turns that name into a
 //! variable that keeps the shape of the outer one.
 
-use super::outer_names::{names_assigned_in, visit_named, with_names, KindMemo, NameAt, NameUse};
+use super::flat_tree::FlatTree;
+use super::outer_names::{names_assigned_in, with_names, NameAt, NameUse};
 use super::*;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
@@ -70,23 +71,39 @@ impl Declaration {
     }
 }
 
+/// How a language finds the names of [`with_scoped_names`].
+pub(crate) struct NameRules<U, S> {
+    /// Tells for the kind of a node whether `name_use` can find a use for its children, names and
+    /// patterns alike. Without it, `name_use` is asked for every name and nothing else.
+    pub may_bind: Option<fn(&str) -> bool>,
+    pub name_use: U,
+    /// Gets the nodes around a declared name, from the outside inwards, and the name; `None`
+    /// stands for the whole function.
+    pub scope_of: S,
+}
+
 /// [`with_outer_names`] for a language with block scopes. In `lower`, [`Lowering::scoped_name`] also
-/// tells an inner variable from the outer one that it hides. `scope_of` gets the nodes around a
-/// declared name, from the outside inwards, and the name; `None` stands for the whole function.
-/// `may_pass_on` tells for the kind of a node whether `name_use` has to see its children that are
-/// not names, as they are patterns with names inside.
-pub(crate) fn with_scoped_names<'t, T>(
+/// tells an inner variable from the outer one that it hides.
+pub(crate) fn with_scoped_names<U, S, T>(
     lo: &mut Lowering,
-    function: TsNode<'t>,
-    may_pass_on: impl Fn(&str) -> bool,
-    name_use: impl Fn(TsNode, TsNode, Option<&str>) -> NameUse,
-    scope_of: impl Fn(&[TsNode<'t>], TsNode<'t>) -> Option<Scope>,
+    function: TsNode,
+    rules: &NameRules<U, S>,
     lower: impl FnOnce(&mut Lowering) -> T,
-) -> T {
+) -> T
+where
+    U: Fn(TsNode, TsNode, Option<&str>) -> NameUse,
+    S: Fn(&[TsNode], TsNode) -> Option<Scope>,
+{
     // One scan serves the nested functions too, however deep they are.
     let outermost = lo.global_decls.is_empty();
     if outermost {
-        scan_names(lo, function, may_pass_on, name_use, scope_of);
+        let whole = lo
+            .tree
+            .and_then(|tree| Some((tree, tree.position(function)?)));
+        match whole {
+            Some((tree, root)) => scan_names(lo, tree, root, rules),
+            None => scan_names(lo, &FlatTree::new(function), 0, rules),
+        }
     }
     let outer = names_assigned_in(&lo.name_uses, function);
     let lowered = with_names(lo, outer, lower);
@@ -96,45 +113,75 @@ pub(crate) fn with_scoped_names<'t, T>(
     lowered
 }
 
-fn scan_names<'t>(
-    lo: &mut Lowering,
-    function: TsNode<'t>,
-    may_pass_on: impl Fn(&str) -> bool,
-    name_use: impl Fn(TsNode, TsNode, Option<&str>) -> NameUse,
-    scope_of: impl Fn(&[TsNode<'t>], TsNode<'t>) -> Option<Scope>,
-) {
+/// Scan the function at `root` in `tree`.
+fn scan_names<U, S>(lo: &mut Lowering, tree: &FlatTree, root: usize, rules: &NameRules<U, S>)
+where
+    U: Fn(TsNode, TsNode, Option<&str>) -> NameUse,
+    S: Fn(&[TsNode], TsNode) -> Option<Scope>,
+{
+    let grammar = tree.nodes[root].language();
     let mut uses = Vec::new();
     let mut seen = Vec::new();
-    let (mut names, mut parents) = (KindMemo::default(), KindMemo::default());
-    visit_named(function, |around, node, cursor| {
-        let parent = around.last().copied().unwrap_or(function);
-        let is_name = names.of(node, |kind| kind.contains("identifier"));
-        if !is_name && !parents.of(parent, &may_pass_on) {
-            return;
+    let mut kinds = std::mem::take(&mut lo.name_kinds);
+    let mut around = Vec::new();
+    let mut at = root + 1;
+    while at < tree.items[root].end as usize {
+        let item = tree.items[at];
+        if !item.is_named() {
+            at = item.end as usize;
+            continue;
         }
-        let field = cursor.field_name();
-        let found = name_use(parent, node, field);
+        at += 1;
+        let (above, node) = (item.parent as usize, tree.nodes[at - 1]);
+        let parent = tree.nodes[above];
+        let is_name = kinds.of(item.kind, node).is_name;
+        let asks = match rules.may_bind {
+            Some(may_bind) => kinds.may_bind(tree.items[above].kind, parent, may_bind),
+            None => is_name,
+        };
+        let field = || grammar.field_name_for_id(item.field);
+        let found = match asks {
+            true => (rules.name_use)(parent, node, field()),
+            false => NameUse::Other,
+        };
         let role = match found {
             NameUse::Assigned => NameRole::Assigned,
             NameUse::Declared | NameUse::DeclaredIn { .. } => {
-                let names_function = field == Some("name")
+                nodes_around(tree, root, above, &mut around);
+                let names_function = field() == Some("name")
                     && (parent.kind().ends_with("function_declaration")
                         || parent.kind().ends_with("class_declaration"));
-                let scope = (!names_function).then(|| scope_of(around, node)).flatten();
-                match Declaration::new(around, names_function, scope) {
+                let scope = (!names_function)
+                    .then(|| (rules.scope_of)(&around, node))
+                    .flatten();
+                match Declaration::new(&around, names_function, scope) {
                     Some(declaration) => NameRole::Declared(declaration),
-                    None => return,
+                    None => continue,
                 }
             }
-            NameUse::Other if reads_variable(around, node, field) => NameRole::Read,
-            NameUse::Other => return,
+            NameUse::Other => {
+                let reads = is_name && kinds.of(item.kind, node).is_variable && {
+                    let outer =
+                        (above != root).then(|| tree.nodes[tree.items[above].parent as usize]);
+                    match kinds.of(tree.items[above].kind, parent).reads {
+                        Reads::Always => true,
+                        Reads::Never => false,
+                        Reads::Sometimes => reads_variable(outer, parent, node),
+                    }
+                };
+                if !(reads && field() != Some("external_name")) {
+                    continue;
+                }
+                NameRole::Read
+            }
         };
         if !matches!(found, NameUse::Other) {
             uses.push((node, !matches!(found, NameUse::Assigned)));
         }
-        let (name, at) = (lo.text(node), node.start_byte());
+        let (name, at) = (lo.text(node), item.start_byte as usize);
         seen.push(NameSeen { name, at, role });
-    });
+    }
+    lo.name_kinds = kinds;
     lo.hiding_scopes = hiding_scopes(seen);
     lo.name_uses = uses
         .into_iter()
@@ -147,36 +194,88 @@ fn scan_names<'t>(
         .collect();
 }
 
-/// Whether `node` stands for the value of a variable.
-fn reads_variable(around: &[TsNode], node: TsNode, field: Option<&str>) -> bool {
-    let is_name = matches!(
-        node.kind(),
-        "identifier"
-            | "simple_identifier"
-            | "shorthand_field_identifier"
-            | "shorthand_property_identifier"
-    );
-    let [.., parent] = around else {
-        return false;
-    };
-    is_name
-        && field != Some("external_name")
-        && match parent.kind() {
-            "navigation_suffix" | "value_argument_label" => false,
-            "scoped_identifier" | "macro_invocation" | "label" => false,
-            // What a Swift pattern does not declare is the name of a case or a label.
-            "pattern" => false,
-            // The Swift `.v` is a member of a type.
-            "prefix_expression" => parent
-                .child_by_field_name("operation")
-                .is_none_or(|operation| operation.kind() != "."),
-            "function_item" | "function_declaration" => false,
-            // The `v` of a Go `S{v: 1}` can name a field.
-            "literal_element" => around.get(around.len().wrapping_sub(2)).is_none_or(|pair| {
-                pair.kind() != "keyed_element" || pair.start_byte() != node.start_byte()
-            }),
-            _ => true,
+/// The nodes from `root` to `last` in the order of the source.
+fn nodes_around<'t>(tree: &FlatTree<'t>, root: usize, last: usize, out: &mut Vec<TsNode<'t>>) {
+    out.clear();
+    let mut at = last;
+    out.push(tree.nodes[at]);
+    while at != root {
+        at = tree.items[at].parent as usize;
+        out.push(tree.nodes[at]);
+    }
+    out.reverse();
+}
+
+/// Whether the names in a node stand for the value of a variable.
+#[derive(Clone, Copy)]
+enum Reads {
+    Always,
+    Never,
+    /// [`reads_variable`] has to look at the nodes.
+    Sometimes,
+}
+
+/// What the scan asks about the kind of a node. To spell the kind of each node is what the scan
+/// would spend its time on, so the number of the kind indexes the answers.
+#[derive(Clone, Copy)]
+pub(crate) struct KindFacts {
+    is_name: bool,
+    /// A name that can stand for a variable.
+    is_variable: bool,
+    /// For the names in a node of this kind.
+    reads: Reads,
+    may_bind: Option<bool>,
+}
+
+#[derive(Default)]
+pub(crate) struct Kinds(Vec<Option<KindFacts>>);
+
+impl Kinds {
+    fn of(&mut self, id: u16, node: TsNode) -> &mut KindFacts {
+        let id = usize::from(id);
+        if self.0.len() <= id {
+            self.0.resize(id + 1, None);
         }
+        self.0[id].get_or_insert_with(|| KindFacts {
+            is_name: node.kind().contains("identifier"),
+            is_variable: matches!(
+                node.kind(),
+                "identifier"
+                    | "simple_identifier"
+                    | "shorthand_field_identifier"
+                    | "shorthand_property_identifier"
+            ),
+            reads: match node.kind() {
+                "navigation_suffix" | "value_argument_label" => Reads::Never,
+                "scoped_identifier" | "macro_invocation" | "label" => Reads::Never,
+                // What a Swift pattern does not declare is the name of a case or a label.
+                "pattern" => Reads::Never,
+                "function_item" | "function_declaration" => Reads::Never,
+                "prefix_expression" | "literal_element" => Reads::Sometimes,
+                _ => Reads::Always,
+            },
+            may_bind: None,
+        })
+    }
+
+    fn may_bind(&mut self, id: u16, node: TsNode, may_bind: fn(&str) -> bool) -> bool {
+        let facts = self.of(id, node);
+        *facts.may_bind.get_or_insert_with(|| may_bind(node.kind()))
+    }
+}
+
+/// Whether the name `node` stands for the value of a variable in `parent`, which is in `outer`.
+fn reads_variable(outer: Option<TsNode>, parent: TsNode, node: TsNode) -> bool {
+    match parent.kind() {
+        // The Swift `.v` is a member of a type.
+        "prefix_expression" => parent
+            .child_by_field_name("operation")
+            .is_none_or(|operation| operation.kind() != "."),
+        // The `v` of a Go `S{v: 1}` can name a field.
+        _ => outer.is_none_or(|pair| {
+            pair.kind() != "keyed_element" || pair.start_byte() != node.start_byte()
+        }),
+    }
 }
 
 /// One variable: the declarations of a name in one scope.

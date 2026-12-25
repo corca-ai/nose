@@ -4,6 +4,7 @@
 //! outlives the function. As a plain variable it would be renamed together with the locals, and
 //! then dropped as unused.
 
+use super::flat_tree::FlatTree;
 use super::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::Range;
@@ -189,28 +190,49 @@ pub(crate) fn declared_names(
         .collect()
 }
 
-/// The names that `root` assigns and declares, in the order of the source.
+/// The names that `function` assigns and declares, in the order of the source.
 fn name_uses(
     lo: &Lowering,
-    root: TsNode,
+    function: TsNode,
     may_bind: impl Fn(&str) -> bool,
     name_use: impl Fn(TsNode, TsNode, Option<&str>) -> NameUse,
 ) -> Vec<NameAt> {
-    let mut uses = Vec::new();
-    let mut parents = KindMemo::default();
-    visit_named(root, |around, child, cursor| {
-        let parent = around.last().copied().unwrap_or(root);
-        if !parents.of(parent, &may_bind) {
-            return;
+    let own;
+    let whole = lo.tree;
+    let whole = whole.and_then(|tree| Some((tree, tree.position(function)?)));
+    let (tree, root) = match whole {
+        Some(whole) => whole,
+        None => {
+            own = FlatTree::new(function);
+            (&own, 0)
         }
-        let start = child.start_byte();
-        let declared = match name_use(parent, child, cursor.field_name()) {
-            NameUse::Other => return,
+    };
+    let grammar = function.language();
+    // By the number of a kind. To spell the kind of each node is what the scan would spend its
+    // time on.
+    let mut may_bind_in: Vec<Option<bool>> = Vec::new();
+    let mut uses = Vec::new();
+    for at in tree.named_in(root) {
+        let (item, child) = (tree.items[at], tree.nodes[at]);
+        let above = item.parent as usize;
+        let (kind, parent) = (tree.items[above].kind as usize, tree.nodes[above]);
+        if may_bind_in.len() <= kind {
+            may_bind_in.resize(kind + 1, None);
+        }
+        if !*may_bind_in[kind].get_or_insert_with(|| may_bind(parent.kind())) {
+            continue;
+        }
+        let start = item.start_byte as usize;
+        let declared = match name_use(parent, child, grammar.field_name_for_id(item.field)) {
+            NameUse::Other => continue,
             NameUse::Assigned => None,
             NameUse::Declared => Some(0..usize::MAX),
             NameUse::DeclaredIn { scopes, from_start } => {
-                let scope = around.iter().rfind(|it| scopes.contains(&it.kind()));
-                let scope = scope.unwrap_or(&root).byte_range();
+                let mut around = above;
+                while around != root && !scopes.contains(&tree.nodes[around].kind()) {
+                    around = tree.items[around].parent as usize;
+                }
+                let scope = tree.nodes[around].byte_range();
                 Some(if from_start { scope } else { start..scope.end })
             }
         };
@@ -219,50 +241,8 @@ fn name_uses(
             name: lo.sym(lo.text(child)),
             declared,
         });
-    });
+    }
     uses
-}
-
-/// Remembers the answer to a question about the kind of a node by the number of the kind. To spell
-/// the kind of each node is what a scan would spend its time on.
-#[derive(Default)]
-pub(super) struct KindMemo(Vec<Option<bool>>);
-
-impl KindMemo {
-    pub(super) fn of(&mut self, node: TsNode, answer: impl FnOnce(&'static str) -> bool) -> bool {
-        let id = usize::from(node.kind_id());
-        if self.0.len() <= id {
-            self.0.resize(id + 1, None);
-        }
-        *self.0[id].get_or_insert_with(|| answer(node.kind()))
-    }
-}
-
-/// Visit the named nodes in `root` in the order of the source, each with the nodes around it. One
-/// cursor for the whole walk, as each new one allocates.
-pub(crate) fn visit_named<'t>(
-    root: TsNode<'t>,
-    mut visit: impl FnMut(&[TsNode<'t>], TsNode<'t>, &tree_sitter::TreeCursor<'t>),
-) {
-    let mut cursor = root.walk();
-    let mut around = Vec::new();
-    let mut node = root;
-    loop {
-        if node.is_named() && cursor.goto_first_child() {
-            around.push(node);
-        } else {
-            while !cursor.goto_next_sibling() {
-                if !cursor.goto_parent() {
-                    return;
-                }
-                around.pop();
-            }
-        }
-        node = cursor.node();
-        if node.is_named() {
-            visit(&around, node, &cursor);
-        }
-    }
 }
 
 /// `name` where it is read or assigned. It is a place outside the function when the current frame

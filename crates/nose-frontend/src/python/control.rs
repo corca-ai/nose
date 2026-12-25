@@ -255,18 +255,25 @@ fn caught_types(lo: &mut Lowering, clause: TsNode) -> (Option<String>, Option<No
 /// other name is a builtin, an import or a class, which its spelling identifies.
 fn reads_file_variable(lo: &Lowering, expression: TsNode) -> bool {
     let variables = lo.python_variables.get_or_init(|| {
-        let mut root = expression;
-        while let Some(parent) = root.parent() {
-            root = parent;
-        }
-        let mut names = rustc_hash::FxHashSet::default();
-        crate::lower::visit_named(root, |around, node, cursor| {
-            let parent = around.last().map_or("", |parent| parent.kind());
-            if node.kind() == "identifier" && binds_name(parent, cursor.field_name()) {
-                names.insert(lo.sym(lo.text(node)));
+        let own;
+        let tree = match lo.tree {
+            Some(tree) => tree,
+            None => {
+                let mut root = expression;
+                while let Some(parent) = root.parent() {
+                    root = parent;
+                }
+                own = crate::lower::flat_tree::FlatTree::new(root);
+                &own
             }
+        };
+        let grammar = expression.language();
+        let names = tree.of_kind("identifier").filter(|&at| {
+            let item = tree.items[at];
+            let parent = tree.nodes[item.parent as usize];
+            binds_name(parent.kind(), grammar.field_name_for_id(item.field))
         });
-        names
+        names.map(|at| lo.sym(lo.text(tree.nodes[at]))).collect()
     });
     let mut pending = vec![expression];
     while let Some(node) = pending.pop() {
