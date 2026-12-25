@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
-const PORTABLE_IL_SCHEMA: u32 = 7;
+const PORTABLE_IL_SCHEMA: u32 = 8;
 const MAX_PORTABLE_IL_BYTES: usize = 512 * 1024 * 1024;
 // Portable IL is written on the foreground query path. Level 1 retains most of
 // the space saving for syntax trees while avoiding a large cold-cache CPU tax.
@@ -82,6 +82,7 @@ pub(super) fn semantic_digest(il: &Il, interner: &Interner) -> ContentDigest {
     }
     il.unread.hash(&mut hasher);
     il.global_names.hash(&mut hasher);
+    il.name_scopes.hash(&mut hasher);
     hasher.finish_digest()
 }
 

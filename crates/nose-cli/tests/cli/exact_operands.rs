@@ -387,9 +387,9 @@ fn builtin_decorators_are_compared() {
         (false, "", "@classmethod", "", "pass"),
         (
             false,
-            "",
+            "from p import x\n",
             "@classmethod\n    @x",
-            "",
+            "from q import x\n",
             "@classmethod\n    @x",
         ),
         (

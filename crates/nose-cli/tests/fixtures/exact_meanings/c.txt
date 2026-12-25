@@ -1,0 +1,758 @@
+=== same: same helper
+static int help(int x) { return x * 2; }
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+static int help(int x) { return x * 2; }
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== same: same helper, in two directories
+static int help(int x) { return x * 2; }
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+static int help(int x) { return x * 2; }
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: other helper
+static int help(int x) { return x * 2; }
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+static int help(int x) { return x * 3; }
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: other helper, in two directories
+static int help(int x) { return x * 2; }
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+static int help(int x) { return x * 3; }
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: helpers by condition
+#ifdef A
+static int help(int x) { return x * 2; }
+#else
+static int help(int x) { return x; }
+#endif
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#ifdef B
+static int help(int x) { return x * 2; }
+#else
+static int help(int x) { return x + 1; }
+#endif
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: helpers by condition, in two directories
+#ifdef A
+static int help(int x) { return x * 2; }
+#else
+static int help(int x) { return x; }
+#endif
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#ifdef B
+static int help(int x) { return x * 2; }
+#else
+static int help(int x) { return x + 1; }
+#endif
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: macros
+#define help(x) ((x) * 2)
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#define help(x) ((x) * 3)
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: macros, in two directories
+#define help(x) ((x) * 2)
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#define help(x) ((x) * 3)
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== same: same macros
+#define help(x) ((x) * 2)
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#define help(x) ((x) * 2)
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== same: same macros, in two directories
+#define help(x) ((x) * 2)
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#define help(x) ((x) * 2)
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: macros of macros
+#define K 2
+#define help(x) ((x) * K)
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#define K 3
+#define help(x) ((x) * K)
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: macros of macros, in two directories
+#define K 2
+#define help(x) ((x) * K)
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#define K 3
+#define help(x) ((x) * K)
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: file variables
+static int help = 3;
+int aa(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+static int help = 4;
+int bb(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: file variables, in two directories
+static int help = 3;
+int aa(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+static int help = 4;
+int bb(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: enum constants
+enum e { A, help };
+int aa(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+enum e { help, A };
+int bb(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: enum constants, in two directories
+enum e { A, help };
+int aa(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+enum e { help, A };
+int bb(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: other includes
+#include "a.h"
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#include "b.h"
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: other includes, in two directories
+#include "a.h"
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#include "b.h"
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== same: library
+#include <stdlib.h>
+int aa(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== same: library, in two directories
+#include <stdlib.h>
+int aa(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: own abs
+static int abs(int x) { return x; }
+int aa(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: own abs, in two directories
+static int abs(int x) { return x; }
+int aa(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: abs defined anew
+#define abs(x) other(x)
+int aa(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#define abs(x) more(x)
+int bb(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: abs defined anew, in two directories
+#define abs(x) other(x)
+int aa(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#define abs(x) more(x)
+int bb(int by) {
+  int next = abs(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== same: function of the package
+#include "a.h"
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#include "a.h"
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: function of the package, in two directories
+#include "a.h"
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#include "a.h"
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: values of an enum
+#include "a.h"
+enum e { A = K, help };
+int aa(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#include "b.h"
+enum e { A = K, help };
+int bb(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: values of an enum, in two directories
+#include "a.h"
+enum e { A = K, help };
+int aa(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#include "b.h"
+enum e { A = K, help };
+int bb(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== same: same enum
+enum e { A = 3, B, help = B + 4 };
+int aa(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+enum e { A = 3, B, help = B + 4 };
+int bb(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== same: same enum, in two directories
+enum e { A = 3, B, help = B + 4 };
+int aa(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+enum e { A = 3, B, help = B + 4 };
+int bb(int by) {
+  int next = help * by + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== same: constant table
+int aa(int by) {
+  static const int t[] = {3, 1, 4, 1};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  static const int t[] = {3, 1, 4, 1};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== same: constant table, in two directories
+int aa(int by) {
+  static const int t[] = {3, 1, 4, 1};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  static const int t[] = {3, 1, 4, 1};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: constant tables
+int aa(int by) {
+  static const int t[] = {3, 1, 4, 1};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  static const int t[] = {3, 1, 4, 2};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: constant tables, in two directories
+int aa(int by) {
+  static const int t[] = {3, 1, 4, 1};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  static const int t[] = {3, 1, 4, 2};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: own table
+int aa(int by) {
+  static int t[] = {3, 1, 4, 1}; t[1]++;
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  static int t[] = {3, 1, 4, 1}; t[1]++;
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: own table, in two directories
+int aa(int by) {
+  static int t[] = {3, 1, 4, 1}; t[1]++;
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  static int t[] = {3, 1, 4, 1}; t[1]++;
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: pointer to a table
+extern const int K[];
+int aa(int by) {
+  static const int *t = K;
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+extern const int K[];
+int bb(int by) {
+  static const int *t = K;
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: pointer to a table, in two directories
+extern const int K[];
+int aa(int by) {
+  static const int *t = K;
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+extern const int K[];
+int bb(int by) {
+  static const int *t = K;
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: table of a macro
+#define K 2
+int aa(int by) {
+  static const int t[] = {K, 1, 4, 1};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#define K 3
+int bb(int by) {
+  static const int t[] = {K, 1, 4, 1};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: table of a macro, in two directories
+#define K 2
+int aa(int by) {
+  static const int t[] = {K, 1, 4, 1};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#define K 3
+int bb(int by) {
+  static const int t[] = {K, 1, 4, 1};
+  int next = t[by & 3] + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: other system includes
+#include "u.h"
+#include <a.h>
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#include "u.h"
+#include <b.h>
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: other system includes, in two directories
+#include "u.h"
+#include <a.h>
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#include "u.h"
+#include <b.h>
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== same: standard include, function of the directory
+#include "u.h"
+#include <stdio.h>
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#include "u.h"
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: standard include, function of the directory, in two directories
+#include "u.h"
+#include <stdio.h>
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+#include "u.h"
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: no includes
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: no includes, in two directories
+int aa(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+---
+int bb(int by) {
+  int next = help(by) + 3;
+  if (next > 10) { return next - by; }
+  return next;
+}
+=== other: declared, then included
+static int enable(int a, int b);
+#include "one.inc"
+int aa(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}
+---
+static int enable(int a, int b);
+#include "two.inc"
+int bb(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}
+=== other: declared, then included, in two directories
+static int enable(int a, int b);
+#include "one.inc"
+int aa(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}
+---
+static int enable(int a, int b);
+#include "two.inc"
+int bb(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}
+=== other: declared, other includes
+int enable(int a, int b);
+#include "a.h"
+int aa(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}
+---
+int enable(int a, int b);
+#include "b.h"
+int bb(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}
+=== other: declared, other includes, in two directories
+int enable(int a, int b);
+#include "a.h"
+int aa(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}
+---
+int enable(int a, int b);
+#include "b.h"
+int bb(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}
+=== same: declared function of the directory
+#include "a.h"
+int enable(int a, int b);
+int aa(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}
+---
+#include "a.h"
+int enable(int a, int b);
+int bb(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}
+=== other: declared function of the directory, in two directories
+#include "a.h"
+int enable(int a, int b);
+int aa(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}
+---
+#include "a.h"
+int enable(int a, int b);
+int bb(int a, int b) {
+    int c = enable(a, b);
+    return c + a + 1;
+}

@@ -65,7 +65,7 @@ pub(crate) struct Unread {
     pub digest: UnreadDigest,
     /// Where its relative imports start from.
     pub places: u64,
-    /// Outer names and the file they are used in.
+    /// Outer names and the place that gives them their meaning.
     pub outer: Option<(OuterNames, u64)>,
 }
 
@@ -81,10 +81,7 @@ impl Unread {
             places: unit.unread.imports.places(&unit.path),
             outer: unit
                 .outer
-                .map(|outer| match outer.mean_the_same_in_every_file() {
-                    true => (outer, 0),
-                    false => (outer, stable_symbol_hash(&unit.path)),
-                }),
+                .map(|outer| (outer, stable_symbol_hash(outer.place(&unit.path)))),
         }
     }
 

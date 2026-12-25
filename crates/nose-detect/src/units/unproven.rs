@@ -18,7 +18,7 @@ impl UnitFeat {
         if let Some(outer) = self.outer {
             let (start, scope) = outer.scope;
             let scope = u64::from(start) << 32 | u64::from(scope);
-            let path = stable_symbol_hash(&self.path);
+            let path = stable_symbol_hash(outer.place(&self.path));
             return combine(combine(path, outer.names), scope);
         }
         let start = self

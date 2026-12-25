@@ -174,9 +174,36 @@ fn decorators_mean_the_same_in_one_scope() {
         let found = claimed(&format!("scoped_decorators_{index}"), &[("a.py", &file)]);
         assert_eq!(found, exact, "{file}");
     }
-    let files = [format!("@d\n{aa}"), format!("@d\n{bb}")];
-    let files = [("a.py", files[0].as_str()), ("b.py", files[1].as_str())];
-    assert!(!claimed("decorators_in_files", &files));
+    let decorated = |from: &str, function: &str| format!("from {from} import d\n@d\n{function}");
+    let aa = decorated("q", &aa);
+    for (index, (exact, from)) in [(true, "q"), (false, "p")].into_iter().enumerate() {
+        let bb = decorated(from, &bb);
+        let files = [("a.py", aa.as_str()), ("b.py", bb.as_str())];
+        let found = claimed(&format!("decorators_in_files_{index}"), &files);
+        assert_eq!(found, exact, "{aa}{bb}");
+    }
+}
+
+#[test]
+fn super_is_the_same_for_the_same_parents() {
+    let class = |name: &str, parents: &str, method: &str| {
+        format!(
+            "class {name}{parents}:\n    def {method}(self, x, y):\n        super().go(x, y=y)\n        self.a = x * 2\n        return y + 1\n\n"
+        )
+    };
+    let first = format!("from q import X\n\n{}", class("A", "(X)", "aa"));
+    let cases = [
+        (true, "", "(X)"),
+        (false, "", "(Y)"),
+        (false, "", "(X, Y)"),
+        (false, "", ""),
+        (false, "X = 3\n", "(X)"),
+    ];
+    for (index, (exact, between, parents)) in cases.into_iter().enumerate() {
+        let file = format!("{first}Z = 1\n{between}{}", class("B", parents, "bb"));
+        let found = claimed(&format!("super_{index}"), &[("a.py", &file)]);
+        assert_eq!(found, exact, "{file}");
+    }
 }
 
 #[test]

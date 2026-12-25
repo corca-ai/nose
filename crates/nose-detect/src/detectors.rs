@@ -140,6 +140,7 @@ impl Detector for ExactBehaviorDetector {
 /// translation-consensus alignment over the linearized IL. A cheap Jaccard
 /// prefilter skips alignment for obviously-dissimilar pairs.
 pub struct StructuralDetector {
+    name: &'static str,
     scoring: crate::ScoreConfig,
     pub jaccard_weight: f64,
     /// Accept exact value-fingerprint matches before fuzzy structural scoring. The
@@ -165,6 +166,7 @@ impl StructuralDetector {
     /// Behavioral-clone detector: gates on (high precision, ~78% behavioral).
     pub fn strict(jaccard_weight: f64) -> Self {
         Self {
+            name: "structural",
             scoring: crate::ScoreConfig::default(),
             jaccard_weight,
             exact_behavior: true,
@@ -175,12 +177,18 @@ impl StructuralDetector {
     /// Near-candidate detector: gates off (recall-oriented, ~99% triage-worthy).
     pub fn candidates(jaccard_weight: f64) -> Self {
         Self {
+            name: "structural-candidates",
             scoring: crate::ScoreConfig::default(),
             jaccard_weight,
             exact_behavior: true,
             candidate_mode: true,
             accept_threshold: 0.0,
         }
+    }
+    /// The name in the report.
+    pub fn with_name(mut self, name: &'static str) -> Self {
+        self.name = name;
+        self
     }
     pub fn with_scoring(mut self, scoring: crate::ScoreConfig) -> Self {
         self.scoring = scoring;
@@ -202,11 +210,7 @@ impl StructuralDetector {
 
 impl Detector for StructuralDetector {
     fn name(&self) -> &str {
-        if self.candidate_mode {
-            "structural-candidates"
-        } else {
-            "structural"
-        }
+        self.name
     }
 
     fn score(&self, a: &UnitFeat, b: &UnitFeat) -> f64 {
@@ -217,8 +221,13 @@ impl Detector for StructuralDetector {
     fn score_classes(&self, units: &[UnitFeat]) -> Option<Vec<usize>> {
         Some(inputs::classes(units.iter().map(|unit| {
             let mut inputs = ScoreInputs::from(unit);
-            if !self.exact_behavior {
+            if !self.asks_for_exact(&inputs) {
                 inputs.unread = Unread::default();
+                inputs.exact_safe = false;
+            }
+            if self.candidate_mode {
+                // Only the gates of the strict mode read these.
+                (inputs.lits, inputs.returns) = (&[], &[]);
             }
             inputs
         })))
@@ -233,12 +242,45 @@ impl Detector for StructuralDetector {
 }
 
 impl StructuralDetector {
+    /// Whether the score can depend on an exact match of this unit. In the candidate mode equal
+    /// values that are long enough for an exact match have the highest score anyway, and only a
+    /// protocol can lower it.
+    fn asks_for_exact(&self, unit: &ScoreInputs<'_>) -> bool {
+        let is_implied = self.candidate_mode
+            && self.scoring.candidate_value_accept <= 1.0
+            && unit.semantic_pack_near_protocols.is_empty();
+        self.exact_behavior && !is_implied
+    }
+
+    /// Oracle-certified fast path (§AJ): an identical value-graph fingerprint means
+    /// behaviorally-equal — `nose verify` proved fingerprint-equality ⟹ behavior
+    /// -equality across the corpus (0 false merges). So accept an exact match
+    /// outright, *regardless of syntactic divergence* — this is what lets a true
+    /// Type-4 clone (loop ≡ reduce ≡ comprehension) be detected even though its
+    /// shapes differ. Guarded by a minimum fingerprint size so trivial units don't
+    /// collapse. The size gate (min_tokens) already excludes tiny units upstream.
+    fn is_exact(
+        &self,
+        a: &ScoreInputs<'_>,
+        b: &ScoreInputs<'_>,
+        overlap: Option<prepared::Overlap<'_>>,
+    ) -> bool {
+        self.exact_behavior
+            && exact_claim_eligible_parts(a.exact_safe, a.value.len())
+            && exact_claim_eligible_parts(b.exact_safe, b.value.len())
+            && a.unread.agrees(b.unread)
+            && overlap.map_or_else(|| a.value == b.value, |x| x.equal_value)
+    }
+
     fn score_inputs(
         &self,
         a: &ScoreInputs<'_>,
         b: &ScoreInputs<'_>,
         overlap: Option<prepared::Overlap<'_>>,
     ) -> f64 {
+        if self.is_exact(a, b, overlap) {
+            return 1.0;
+        }
         let protocol_match = self.candidate_mode && external_near_protocol_match(a, b);
         let score = self.base_score(a, b, protocol_match, overlap);
         if protocol_match && score >= 0.60 {
@@ -351,21 +393,6 @@ impl StructuralDetector {
         protocol_match: bool,
         overlap: Option<prepared::Overlap<'_>>,
     ) -> f64 {
-        // Oracle-certified fast path (§AJ): an identical value-graph fingerprint means
-        // behaviorally-equal — `nose verify` proved fingerprint-equality ⟹ behavior
-        // -equality across the corpus (0 false merges). So accept an exact match
-        // outright, *regardless of syntactic divergence* — this is what lets a true
-        // Type-4 clone (loop ≡ reduce ≡ comprehension) be detected even though its
-        // shapes differ. Guarded by a minimum fingerprint size so trivial units don't
-        // collapse. The size gate (min_tokens) already excludes tiny units upstream.
-        if self.exact_behavior
-            && exact_claim_eligible_parts(a.exact_safe, a.value.len())
-            && exact_claim_eligible_parts(b.exact_safe, b.value.len())
-            && a.unread.agrees(b.unread)
-            && overlap.map_or_else(|| a.value == b.value, |x| x.equal_value)
-        {
-            return 1.0;
-        }
         // Score = wv·vj + ws·sj + wr·ransac (defaults reproduce the prior
         // 0.5·(0.6vj+0.4sj)+0.5·ransac = 0.3vj+0.2sj+0.5ransac). vj is the semantic
         // signal (value-graph, string/literal-aware), sj the syntactic, ransac the

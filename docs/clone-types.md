@@ -66,24 +66,39 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   may use it in `exact` functions. An import relative to the file counts with its place:
   `from .a import go`, `import "./a"` and `use super::a` name the same only in files of the same
   directory (for `..`, of the same parent directory), and `use crate::a` only in one crate.
+- **Known names** count by what they stand for, so functions of different files and types can be
+  `exact`. nose looks a name up as the language does, from the function outwards. In Java, Rust,
+  Swift, Go, C, Python and JavaScript it knows imports, constants with a written-out value and
+  functions of the same file; such a function stands for its source and what the names in it stand
+  for. It also knows Java types by their package, macros of C, and the fields and methods that
+  `self` or `this` offers, by their types. In Go and C a name that the file does not define
+  belongs to the package or to the included files, and means the same only in one directory. The same holds for a function that the file only declares,
+  such as `int f(int);`. A Java `native` method is not known. Where
+  a name could be hidden, such as by `use a::*` of a relative path, nose does not know it, and the
+  function is `exact` only to others in its scope.
+  This rests on two assumptions: the same qualified name or absolute import path is the same thing
+  in the whole analyzed tree, also if it holds two versions of a library; and types and annotations
+  that are spelled the same are the same. A Java method that a parent class of
+  another file defines can hide a static import; nose does not see that.
 - **`await`, `yield` and `try`** count with the place where they stand, like a call: they can
   suspend or leave the function. Whether a function is `async`, a generator or `throws` counts too.
   `near` still matches an async function with its sync twin. `async for`, `async with` and `defer`
   are not modeled and rule out the claim.
 - **Names of the language**, such as Python's `isinstance` and `ValueError` or JavaScript's `JSON`,
   mean the same in every file that does nothing but read them. A file that defines or imports the
-  name anywhere, or has a `from a import *`, is left out. So is what depends on its place: `super`,
+  name anywhere, or has a `from a import *`, is left out. So is what depends on its place:
   `locals`, `eval`, `__name__`, `require`. Other names from outside mean the same in one scope. In
   Python and JavaScript a class is no such scope, so methods of two classes in one file can be equal
-  unless they use `super` or a private name (`self.__a`, `this.#a`).
+  unless they use `super` or a private name (`self.__a`, `this.#a`). Python's `super` is the same in
+  the classes of one file that list the same parents.
 - **Python decorators** must be the same on both sides. `@classmethod`, `@staticmethod` and
   `@property` are known everywhere. Any other one can do anything with the function, so it only
-  counts as the same in the same scope, spelled the same, with names that have one value in the
-  file.
+  counts as the same if it is spelled the same and its names stand for the same, as above.
 - **The same source** in the same scope of one file does the same, even if nose does not model
-  every construct in it. Two such functions that differ only in their name, and in the comments
+  every construct in it. In other scopes it does if every name in it is known and stands for the
+  same. Two such functions that differ only in their name, and in the comments
   above them, are `exact`. Excluded are functions that stand inside another function, that keep
-  state of their own (a C `static` variable, a Python default such as `seen=[]`), or whose meaning
+  state of their own (a C `static` variable that is not `const`, a Python default such as `seen=[]`), or whose meaning
   depends on their place, as above.
 - **Literal values** are handled deliberately on two axes. The *behavioral* fingerprint
   RETAINS behavior-defining literals (`0` ≠ `1`, `true` ≠ `false`, distinct strings/floats) —

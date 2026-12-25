@@ -1,4 +1,4 @@
-use nose_il::{Il, Interner, NodeId, NodeKind, Payload, Symbol};
+use nose_il::{Il, Interner, Lang, NodeId, NodeKind, Payload, Symbol, UnitKind};
 use nose_semantics::semantics;
 use nose_semantics::{
     binding_write_target, opaque_argument_escape_args, receiver_mutation_call_receiver,
@@ -114,10 +114,24 @@ pub fn module_binding_mutated_in_file(
     })
 }
 
+/// The statements that define names for the functions of the file. In Python and JavaScript the
+/// body of a class does not: a method finds `limit` of its class only as `self.limit`.
 pub fn top_level_statements_for(il: &Il) -> Vec<NodeId> {
+    let hides_members = matches!(
+        il.meta.lang,
+        Lang::Python | Lang::JavaScript | Lang::TypeScript
+    );
+    let units = il.units.iter().filter(|_| hides_members);
+    let classes: FxHashSet<NodeId> = units
+        .filter(|unit| unit.kind == UnitKind::Class)
+        .map(|unit| unit.root)
+        .collect();
     let mut out = Vec::new();
     for &stmt in il.children(il.root) {
         if il.kind(stmt) == NodeKind::Block {
+            if classes.contains(&stmt) {
+                continue;
+            }
             out.extend(il.children(stmt).iter().copied());
         } else {
             out.push(stmt);

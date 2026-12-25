@@ -24,10 +24,22 @@ const COUNT: usize = 30;
 const SCORE: usize = 35;
 const TABLED: usize = 8;
 
-/// The highest [`Row::jaccard`] of two multisets with so many features.
-#[inline]
-pub(super) fn highest(left: u32, right: u32) -> f64 {
-    ratio(left.min(right), left + right)
+/// The size of a multiset, and a bit for each of its features. Several features have the same bit,
+/// but the most common ones have one of their own.
+#[derive(Clone, Copy)]
+pub(super) struct Sketch {
+    features: u64,
+    pub len: u32,
+}
+
+impl Sketch {
+    /// Not below [`Row::jaccard`] of the two multisets, for a fraction of its cost.
+    #[inline]
+    pub(super) fn highest(self, other: Self) -> f64 {
+        let only = |a: Self, b: Self| (a.features & !b.features).count_ones();
+        let shared = (self.len - only(self, other)).min(other.len - only(other, self));
+        ratio(shared, self.len + other.len)
+    }
 }
 
 /// The share of `shared` in what two multisets of `total` features hold together.
@@ -200,6 +212,16 @@ impl Multisets {
             repeated: Lists::sorted_into(uses.len(), repeated),
             rare,
             repeats,
+        }
+    }
+
+    pub(super) fn sketch(&self, input: usize) -> Sketch {
+        let class = self.classes[input];
+        let common = self.common[class].iter().fold(0, |all, word| all | word);
+        let rare = self.rare.of(class).iter();
+        Sketch {
+            features: rare.fold(common, |all, feature| all | 1 << (feature % 64)),
+            len: self.lens[class],
         }
     }
 

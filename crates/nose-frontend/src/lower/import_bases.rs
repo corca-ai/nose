@@ -29,10 +29,13 @@ pub(super) fn record_import_bases(il: &mut Il, tree: &FlatTree, src: &[u8]) {
         Lang::Rust => imports.rust(),
         _ => return,
     }
-    if imports.names.is_empty() {
+    let mut uses = imports.uses();
+    if il.meta.lang == Lang::Python {
+        imports.defaults(&il.global_names, &mut uses);
+    }
+    if uses.is_empty() {
         return;
     }
-    let mut uses = imports.uses();
     let unread = &mut il.edit().unread;
     unread.append(&mut uses);
     unread.sort_by_key(|piece| piece.start_byte);
@@ -70,6 +73,74 @@ impl<'a> Imports<'a, '_> {
                 self.add(self.text(name), base, None);
             }
         }
+    }
+
+    /// The IL drops the defaults of parameters. A name in one, such as `def f(a, limit=LIMIT)`,
+    /// belongs to the file, unless the language or an absolute import gives it its meaning.
+    fn defaults(&self, global: &[u64], uses: &mut Vec<UnreadSource>) {
+        let mut names = Vec::new();
+        for at in self
+            .tree
+            .of_kinds(["default_parameter", "typed_default_parameter"])
+        {
+            let value = self.tree.nodes[at].child_by_field_name("value");
+            let mut stack: Vec<TsNode> = value.into_iter().collect();
+            while let Some(node) = stack.pop() {
+                match node.kind() {
+                    "identifier" => names.push(node),
+                    // `a.b`, `f(b=1)`
+                    "attribute" => stack.extend(node.child_by_field_name("object")),
+                    "keyword_argument" => stack.extend(node.child_by_field_name("value")),
+                    _ => stack.extend(Lowering::named_children(node)),
+                }
+            }
+        }
+        if names.is_empty() {
+            return;
+        }
+        let absolute = self.absolute_imports();
+        for node in names {
+            let name = self.text(node);
+            let is_global = global.binary_search(&stable_symbol_hash(name)).is_ok();
+            if is_global || self.names.contains_key(name) {
+                continue;
+            }
+            let (kind, text) = match absolute.get(name) {
+                Some(&path) => (UnreadKind::Meaning, path),
+                None => (UnreadKind::Place, ImportBase::FILE.code()),
+            };
+            let start_byte = node.start_byte() as u32;
+            uses.push(UnreadSource {
+                start_byte,
+                kind,
+                text,
+            });
+        }
+    }
+
+    /// The names from `import a.b` and `from a import b` in Python, with the path of each.
+    fn absolute_imports(&self) -> FxHashMap<&'a str, u64> {
+        let mut found = FxHashMap::default();
+        for at in self
+            .tree
+            .of_kinds(["import_statement", "import_from_statement"])
+        {
+            let node = self.tree.nodes[at];
+            let module = node.child_by_field_name("module_name");
+            let module = module.map_or("", |module| self.text(module));
+            let mut cursor = node.walk();
+            for part in node.children_by_field_name("name", &mut cursor) {
+                let alias = part.child_by_field_name("alias");
+                let path = part.child_by_field_name("name").unwrap_or(part);
+                let path = stable_symbol_hash(&format!("{module}:{}", self.text(path)));
+                let name = alias.map_or_else(
+                    || self.text(part).split('.').next().unwrap_or_default(),
+                    |alias| self.text(alias),
+                );
+                found.insert(name, path);
+            }
+        }
+        found
     }
 
     fn js(&mut self) {
@@ -176,6 +247,9 @@ impl<'a> Imports<'a, '_> {
 
     fn uses(&self) -> Vec<UnreadSource> {
         let mut uses = Vec::new();
+        if self.names.is_empty() {
+            return uses;
+        }
         for at in self.tree.of_kinds(["identifier", "type_identifier"]) {
             let node = self.tree.nodes[at];
             let Some(import) = self.names.get(self.text(node)) else {

@@ -5,9 +5,17 @@
 //! names in the same way and are equal otherwise, they do the same. This module records the names
 //! for that comparison and refuses the cases in which the place of a function matters.
 use super::*;
+use every_name::every_name;
 use nose_il::UnitKind;
+use parameters::parameter_forms;
+use parents::parents;
 use std::cell::{Cell, OnceCell, RefCell};
 
+mod decorators;
+mod every_name;
+mod meaning;
+mod parameters;
+mod parents;
 mod same_source;
 
 /// The outer names of a function and the scope that gives them their meaning.
@@ -15,16 +23,24 @@ mod same_source;
 pub struct OuterNames {
     /// Hash of the names and their uses.
     pub names: u64,
-    /// The first byte and the node of the scope in its file, or [`Self::LANGUAGE`].
+    /// The first byte and the node of the scope in its file, or [`Self::EVERYWHERE`], or
+    /// [`Self::DIRECTORY`].
     pub scope: (u32, u32),
 }
 
 impl OuterNames {
-    /// The scope of names that the language defines. It is the same in every file.
-    const LANGUAGE: (u32, u32) = (u32::MAX, u32::MAX);
+    /// The scope of names whose meaning is known and part of the hash.
+    const EVERYWHERE: (u32, u32) = (u32::MAX, u32::MAX);
+    /// The same for names that mean the same in one directory.
+    const DIRECTORY: (u32, u32) = (u32::MAX, 0);
 
-    pub(crate) fn mean_the_same_in_every_file(self) -> bool {
-        self.scope == Self::LANGUAGE
+    /// The part of `path` that gives the names their meaning.
+    pub(crate) fn place(self, path: &str) -> &str {
+        match self.scope {
+            Self::EVERYWHERE => "",
+            Self::DIRECTORY => path.rfind(['/', '\\']).map_or("", |end| &path[..end]),
+            _ => path,
+        }
     }
 }
 
@@ -44,9 +60,12 @@ pub(crate) struct OuterRecorder {
     names: RefCell<Option<FxHashSet<(Symbol, Use)>>>,
     /// The function in question, if it has decorators that mean the same to its neighbours.
     decorated: Cell<Option<Span>>,
+    /// The function in question, whose parameters are compared as they are written.
+    root: Cell<Option<NodeId>>,
     parents: OnceCell<Vec<Option<NodeId>>>,
     classes: OnceCell<FxHashSet<NodeId>>,
     redefined: OnceCell<FxHashSet<String>>,
+    functions: meaning::Functions,
 }
 
 impl OuterRecorder {
@@ -59,6 +78,12 @@ impl OuterRecorder {
 
     pub(super) fn compares_decorators_of(&self, span: Span) -> bool {
         self.decorated.get() == Some(span)
+    }
+
+    /// Whether `param` belongs to the function in question.
+    pub(super) fn compares_parameters_of(&self, il: &Il, param: NodeId) -> bool {
+        let root = self.root.get();
+        root.is_some_and(|root| il.children(root).contains(&param))
     }
 
     pub(super) fn called(&self, name: Symbol) -> bool {
@@ -143,7 +168,8 @@ const OWN_NAMES: &[&str] = &[
 ];
 
 /// What an equal function in the same scope must share to do the same as `root`: the outer names
-/// and their uses, or else the source. The flag says that it is the source.
+/// and their uses, or else the source. The flag says that it is the source. With `few` values only
+/// the source says enough.
 pub(crate) fn outer_names(
     il: &Il,
     interner: &Interner,
@@ -151,6 +177,7 @@ pub(crate) fn outer_names(
     root: NodeId,
     kind: UnitKind,
     name: Option<&str>,
+    few: bool,
 ) -> Option<(OuterNames, bool)> {
     if !matches!(kind, UnitKind::Function | UnitKind::Method) {
         return None;
@@ -165,7 +192,7 @@ pub(crate) fn outer_names(
     let span = il.node(root).span;
     let decorated = facts.has_scoped_decorators(span).then_some(span);
     facts.outer.decorated.set(decorated);
-    let names = names_and_place(il, interner, facts, root, kind, name);
+    let names = names_and_place(il, interner, facts, root, kind, name, few);
     facts.outer.decorated.set(None);
     names
 }
@@ -177,11 +204,27 @@ fn names_and_place(
     root: NodeId,
     kind: UnitKind,
     name: Option<&str>,
+    few: bool,
 ) -> Option<(OuterNames, bool)> {
-    let by_names = names_and_uses(il, interner, facts, root, kind);
-    if let Some((names, reach)) = by_names.filter(|(_, reach)| *reach != Reach::Class) {
+    let source = || {
+        let undefined = |word: &str| facts.outer.redefines(il, word);
+        let shared = facts.outer.shares_variables(il, root);
+        let plain = !facts.is_more_than_its_body(il.node(root).span);
+        (shared && plain).then(|| same_source::digest(il, root, name, undefined))?
+    };
+    let by_names = names_and_uses(il, interner, facts, root, kind, few);
+    let by_source = few || by_names.is_none_or(|it| it.is_unordered);
+    let known = by_names.filter(|it| it.reach != Reach::Class);
+    if let Some(Names {
+        mut names, reach, ..
+    }) = known
+    {
+        if by_source {
+            names = nose_il::unread_hash(names, source()?);
+        }
         let scope = match reach {
-            Reach::Language => Some(OuterNames::LANGUAGE),
+            Reach::Everywhere => Some(OuterNames::EVERYWHERE),
+            Reach::Directory => Some(OuterNames::DIRECTORY),
             _ => facts
                 .outer
                 .scope_outside_class(il, root)
@@ -192,16 +235,13 @@ fn names_and_place(
                 names,
                 scope: scope?,
             },
-            false,
+            by_source,
         ));
     }
+    // The same scope gives all names their meaning, so the source alone says enough.
+    let by_names = by_names.filter(|it| !it.is_unordered);
     let by_source = by_names.is_none();
-    let names = by_names.map(|(names, _)| names).or_else(|| {
-        let undefined = |word: &str| facts.outer.redefines(il, word);
-        let shared = facts.outer.shares_variables(il, root);
-        let plain = !facts.is_more_than_its_body(il.node(root).span);
-        (shared && plain).then(|| same_source::digest(il, root, name, undefined))?
-    })?;
+    let names = by_names.map(|it| it.names).or_else(source)?;
     let scope = facts.outer.scope_of(il, root)?;
     let scope = place(il, scope);
     Some((OuterNames { names, scope }, by_source))
@@ -218,8 +258,10 @@ enum Reach {
     Class,
     /// In the function or file around the class too.
     File,
-    /// Wherever the language is spoken.
-    Language,
+    /// In the files of one directory.
+    Directory,
+    /// In every file.
+    Everywhere,
 }
 
 impl Reach {
@@ -245,7 +287,7 @@ impl Reach {
             return Self::Class;
         }
         match names.iter().all(|(name, _)| is_global(il, name)) {
-            true => Self::Language,
+            true => Self::Everywhere,
             false => Self::File,
         }
     }
@@ -271,29 +313,68 @@ fn is_global(il: &Il, name: &str) -> bool {
                 .is_ok()
 }
 
-/// A hash of the outer names of `root` and their uses, if nothing else keeps it from a proof.
+/// The outer names of `root` and their uses, if nothing else keeps it from a proof.
+fn names_of(
+    il: &Il,
+    interner: &Interner,
+    facts: &StrictFacts,
+    root: NodeId,
+) -> Option<Vec<(String, Use)>> {
+    *facts.outer.names.borrow_mut() = Some(FxHashSet::default());
+    let has_forms = parameter_forms(il, interner, root).is_some_and(|forms| forms != 0);
+    facts.outer.root.set(has_forms.then_some(root));
+    let safe = strict_exact_safe_tree(il, interner, facts, root);
+    facts.outer.root.set(None);
+    let names = facts.outer.names.borrow_mut().take()?;
+    let text = |(name, how): &(Symbol, Use)| (interner.resolve(*name).to_string(), *how);
+    let mut names: Vec<(String, Use)> = names.iter().map(text).collect();
+    names.sort_unstable();
+    safe.then_some(names)
+}
+
+/// What the outer names of a function are.
+#[derive(Clone, Copy)]
+struct Names {
+    /// A hash of the names, their uses and their meanings.
+    names: u64,
+    reach: Reach,
+    /// The function reads a variable between calls or writes, and the hash does not say when.
+    is_unordered: bool,
+}
+
+/// The outer names of `root` with their uses, and where they mean the same.
 fn names_and_uses(
     il: &Il,
     interner: &Interner,
     facts: &StrictFacts,
     root: NodeId,
     kind: UnitKind,
-) -> Option<(u64, Reach)> {
+    few: bool,
+) -> Option<Names> {
     let source = il.source.as_deref()?;
-    *facts.outer.names.borrow_mut() = Some(FxHashSet::default());
-    let safe = strict_exact_safe_tree(il, interner, facts, root);
-    let names = facts.outer.names.borrow_mut().take()?;
-    if !safe || names.is_empty() && facts.outer.decorated.get().is_none() {
+    let read = names_of(il, interner, facts, root);
+    let by_source = read.is_none();
+    let names = match read {
+        Some(names) => names,
+        None => every_name(il, interner, root)?,
+    };
+    let forms = parameter_forms(il, interner, root).unwrap_or(0);
+    let is_plain = names.is_empty() && forms == 0 && facts.outer.decorated.get().is_none();
+    if is_plain && !by_source && !few {
         return None;
     }
-    let text = |(name, how): &(Symbol, Use)| (interner.resolve(*name).to_string(), *how);
-    let mut names: Vec<(String, Use)> = names.iter().map(text).collect();
+    let lookup = meaning::Lookup {
+        il,
+        interner,
+        facts,
+    };
+    let meanings = lookup.meanings(root, &names);
     // The value of a global name does not change.
-    let varies = |(name, how): &(String, Use)| *how == Use::Read && !is_global(il, name);
-    if names.iter().any(varies) && changes_state(il, root) {
-        return None;
-    }
-    names.sort_unstable();
+    let varies = |(at, (name, how)): (usize, &(String, Use))| {
+        let meaning = meanings.get(at).copied().flatten();
+        *how == Use::Read && !is_global(il, name) && !meaning.is_some_and(|it| it.is_constant)
+    };
+    let is_unordered = by_source || names.iter().enumerate().any(varies) && changes_state(il, root);
     let js = matches!(il.meta.lang, Lang::JavaScript | Lang::TypeScript);
     let own = |name: &str| {
         OWN_NAMES.contains(&name)
@@ -308,8 +389,26 @@ fn names_and_uses(
     let function = source.bytes().get(span.start_byte as usize..)?;
     let of_type = belongs_to_type(il.meta.lang, function)
         && (!js || names.iter().any(|(name, _)| name == "this"));
-    let reach = Reach::of(il, facts, root, &names);
-    let mut hash = u64::from(of_type);
+    let known: Option<Vec<_>> = meanings.into_iter().collect();
+    // A decorator says as much as the body does.
+    let known = known.and_then(|mut known| {
+        if facts.outer.decorated.get().is_some() {
+            let names = decorators::names(source.bytes(), span.start_byte as usize)?;
+            let meanings = lookup.meanings(root, &names).into_iter();
+            known.extend(meanings.collect::<Option<Vec<_>>>()?);
+        }
+        Some(known)
+    });
+    if by_source && known.is_none() {
+        return None;
+    }
+    let reach = match &known {
+        Some(known) if known.iter().any(|it| it.in_file) => Reach::File,
+        Some(known) if known.iter().any(|it| it.in_directory) => Reach::Directory,
+        Some(_) => Reach::Everywhere,
+        None => Reach::of(il, facts, root, &names),
+    };
+    let mut hash = u64::from(of_type) | forms << 1;
     for step in steps_in_order(il, interner, root) {
         hash = nose_il::unread_hash(hash, step);
     }
@@ -317,7 +416,14 @@ fn names_and_uses(
         hash = nose_il::unread_hash(hash, stable_symbol_hash(&name));
         hash = nose_il::unread_hash(hash, how as u64);
     }
-    Some((hash, reach))
+    for meaning in known.into_iter().flatten() {
+        hash = nose_il::unread_hash(hash, meaning.hash);
+    }
+    Some(Names {
+        names: hash,
+        reach,
+        is_unordered,
+    })
 }
 
 /// Whether the call only computes a value from its operands.
@@ -346,6 +452,17 @@ fn is_plain_builtin(payload: Payload) -> bool {
     )
 }
 
+/// `root` and all nodes below it.
+fn nodes_of(il: &Il, root: NodeId) -> Vec<NodeId> {
+    let mut nodes = vec![root];
+    let mut at = 0;
+    while let Some(&node) = nodes.get(at) {
+        nodes.extend(il.children(node));
+        at += 1;
+    }
+    nodes
+}
+
 /// The calls, the reads of fields and elements, and the ends of the loops of the function in source
 /// order. The fingerprint says nothing about the order of two calls whose results are both held,
 /// and little about a held read that a call or a loop stands behind.
@@ -353,9 +470,7 @@ fn steps_in_order(il: &Il, interner: &Interner, root: NodeId) -> Vec<u64> {
     const LOOP_START: u64 = 1;
     const LOOP_END: u64 = 2;
     let mut steps = Vec::new();
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        stack.extend(il.children(node));
+    for node in nodes_of(il, root) {
         let span = il.node(node).span;
         let mut step = |at, code| steps.push((at, std::cmp::Reverse(span.start_byte), code));
         match il.kind(node) {

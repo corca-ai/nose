@@ -643,6 +643,7 @@ name = "nose-detect"
 version = "0.22.1"
 dependencies = [
  "criterion",
+ "memchr",
  "nose-frontend",
  "nose-il",
  "nose-normalize",

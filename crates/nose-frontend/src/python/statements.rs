@@ -146,29 +146,33 @@ pub(super) fn lower_static_import(lo: &mut Lowering, node: TsNode) -> Option<Nod
     let text = lo.text(node).trim();
     let mut assigns = Vec::new();
 
+    let mut cursor = node.walk();
+    let parts: Vec<TsNode> = node.children_by_field_name("name", &mut cursor).collect();
     if let Some(rest) = text.strip_prefix("from ") {
         let (module, names) = rest.split_once(" import ")?;
+        let module = module.trim();
         if names.trim() == "*" {
             lo.record_evidence(
                 EvidenceAnchor::source_span(span),
                 EvidenceKind::Import(ImportEvidenceKind::Wildcard {
-                    module_hash: stable_symbol_hash(module.trim()),
+                    module_hash: stable_symbol_hash(module),
                 }),
                 "python_wildcard_import",
             );
             return Some(lo.raw("python_wildcard_import", span, &[]));
         }
-        for part in names.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-            let (exported, local) = py_import_specifier(part);
+        // Each name has a place of its own, so that its evidence says which name it is about.
+        for part in parts {
+            let (exported, local) = py_import_specifier(lo.text(part));
             let (assign, import_evidence) = crate::lower::import_binding_with_symbol_evidence(
                 lo,
-                span,
+                lo.span(part),
                 local,
-                module.trim(),
+                module,
                 exported,
             );
             if let Some(contract) =
-                nose_semantics::python_stdlib_type_domain_contract(module.trim(), exported)
+                nose_semantics::python_stdlib_type_domain_contract(module, exported)
             {
                 lo.record_type_domain_alias_with_pack_evidence(
                     local,
@@ -186,16 +190,12 @@ pub(super) fn lower_static_import(lo: &mut Lowering, node: TsNode) -> Option<Nod
             }
             assigns.push(assign);
         }
-    } else if let Some(rest) = text.strip_prefix("import ") {
-        for part in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-            let (module, local) = py_import_specifier(part);
+    } else if text.starts_with("import ") {
+        for part in parts {
+            let (module, local) = py_import_specifier(lo.text(part));
             lo.clear_type_domain_alias(local);
-            assigns.push(crate::lower::import_namespace(
-                lo,
-                span,
-                local,
-                module.trim(),
-            ));
+            let span = lo.span(part);
+            assigns.push(crate::lower::import_namespace(lo, span, local, module));
         }
     }
 

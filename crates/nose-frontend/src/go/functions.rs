@@ -1,6 +1,11 @@
 use super::*;
 
 pub(super) fn lower_func(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
+    if node.child_by_field_name("body").is_none() {
+        // Its code is in another language, so the package gives the name its meaning.
+        let span = lo.span(node);
+        return lo.raw("function_without_body", span, &[]);
+    }
     with_outer_names(lo, node, |lo| {
         crate::lower::function_unit(lo, node, method, lower_params, lower_block)
     })

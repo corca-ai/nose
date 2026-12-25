@@ -50,10 +50,12 @@ pub(super) fn record_global_names(il: &mut Il, tree: &FlatTree, src: &[u8]) {
     }
     let known: FxHashSet<&[u8]> = list.split_whitespace().map(str::as_bytes).collect();
     let mut only_read: FxHashMap<&[u8], bool> = FxHashMap::default();
+    let (mut of_classes, mut defaults) = (FxHashSet::default(), FxHashSet::default());
     let kinds = [
         "identifier",
         "type_identifier",
         "shorthand_property_identifier_pattern",
+        "undefined",
     ];
     for at in tree.of_kinds(kinds) {
         let item = tree.items[at];
@@ -65,18 +67,58 @@ pub(super) fn record_global_names(il: &mut Il, tree: &FlatTree, src: &[u8]) {
         let grammar = tree.nodes[at].language();
         let field = grammar.field_name_for_id(item.field).unwrap_or("");
         let read = match tree.nodes[at].kind() {
-            "identifier" => reads(above, field),
+            // The body of a class is where the default of a parameter is read.
+            "identifier" if is_of_class(tree, at) => {
+                of_classes.insert(name);
+                true
+            }
+            "identifier" => {
+                if above.ends_with("default_parameter") && field == "value" {
+                    defaults.insert(name);
+                }
+                reads(above, field)
+            }
             // A type has another meaning than a value, except for a class.
-            "type_identifier" => field != "name",
+            "type_identifier" => {
+                field != "name" || matches!(above, "generic_type" | "nested_type_identifier")
+            }
+            "undefined" => reads(above, field) || above.ends_with("_type"),
             _ => false,
         };
         *only_read.entry(name).or_insert(true) &= read;
     }
-    let names = only_read.iter().filter(|(_, only_read)| **only_read);
+    let is_of_both = |name: &[u8]| of_classes.contains(name) && defaults.contains(name);
+    let names = only_read
+        .iter()
+        .filter(|(name, only_read)| **only_read && !is_of_both(name));
     let names = names.filter_map(|(name, _)| std::str::from_utf8(name).ok());
     let mut names: Vec<u64> = names.map(stable_symbol_hash).collect();
     names.sort_unstable();
     il.edit().global_names = names;
+}
+
+/// Whether the name is defined in the body of a Python class, which its methods do not see.
+fn is_of_class(tree: &FlatTree, at: usize) -> bool {
+    let mut child = at;
+    loop {
+        let parent = tree.items[child].parent as usize;
+        if parent == child {
+            return false;
+        }
+        match tree.nodes[parent].kind() {
+            // The name of a function belongs to what is around it.
+            "function_definition" if child == at => {}
+            "class_definition" => return child != at,
+            "block"
+            | "expression_statement"
+            | "assignment"
+            | "decorated_definition"
+            | "pattern_list"
+            | "typed_assignment" => {}
+            _ => return false,
+        }
+        child = parent;
+    }
 }
 
 /// Whether a child of a node of the kind `above`, in its `field`, is read there.
@@ -89,6 +131,7 @@ fn reads_in_python(above: &str, field: &str) -> bool {
         "keyword_argument"
         | "attribute"
         | "argument_list"
+        | "as_pattern"
         | "assert_statement"
         | "await"
         | "binary_operator"
@@ -134,8 +177,12 @@ fn reads_in_javascript(above: &str, field: &str) -> bool {
             field == "value"
         }
         "arrow_function" => field == "body",
+        "object_assignment_pattern" => field == "right",
+        "optional_parameter" | "required_parameter" => field == "value",
         "arguments"
         | "array"
+        | "instantiation_expression"
+        | "jsx_expression"
         | "as_expression"
         | "await_expression"
         | "binary_expression"

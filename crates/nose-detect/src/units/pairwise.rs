@@ -20,7 +20,18 @@ pub(super) fn conditions(
     let needs_more = open && unit.fragment_kind.is_none();
     let name = unit.name.map(|name| ctx.interner.resolve(name));
     let outer = needs_more
-        .then(|| outer_names(ctx.il, ctx.interner, ctx.facts, unit.root, unit.kind, name))
+        .then(|| {
+            let few = !rich;
+            outer_names(
+                ctx.il,
+                ctx.interner,
+                ctx.facts,
+                unit.root,
+                unit.kind,
+                name,
+                few,
+            )
+        })
         .flatten();
     let outer = outer.and_then(|(outer, by_source)| {
         if !rich && by_source {

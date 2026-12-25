@@ -36,12 +36,15 @@ pub(crate) fn classify_surface_overrides(
     )
 }
 
+/// What was read of each file, up to which line.
+type DeclarationsByFile = FxHashMap<String, (u32, Option<nose_frontend::DeclarationFacts>)>;
+
 /// What the source files say about surfaces. A run classifies its families twice, and to read and
 /// parse the files is most of that work.
 #[derive(Default)]
 pub(crate) struct SourceFacts {
     generated: FxHashMap<String, Option<GeneratedSourceKind>>,
-    declarations: FxHashMap<String, Option<nose_frontend::DeclarationFacts>>,
+    declarations: DeclarationsByFile,
     lines: FileLineCache,
 }
 

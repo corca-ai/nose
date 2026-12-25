@@ -1,5 +1,5 @@
 //! Exact multiset intersections shared across a row of structural comparisons.
-use super::multisets::{highest, Multisets};
+use super::multisets::{Multisets, Sketch};
 use super::{ScoreInputs, StructuralDetector, UnitFeat};
 use crate::exact_policy::{exact_claim_eligible_parts, exact_value_rich, Unread};
 use rustc_hash::FxHashMap;
@@ -88,8 +88,8 @@ pub(super) struct StructuralScores<'a> {
 
 #[derive(Clone, Copy)]
 struct Size {
-    values: u32,
-    shapes: u32,
+    values: Sketch,
+    shapes: Sketch,
     /// Whether the value fingerprint is long enough to be trusted alone.
     is_rich: bool,
 }
@@ -233,10 +233,10 @@ impl<'a> StructuralScores<'a> {
             })
             .collect();
         let linear_count = linear_ids.len();
-        let sizes = inputs.iter().map(|input| Size {
-            values: input.value.len() as u32,
-            shapes: input.shapes.len() as u32,
-            is_rich: exact_value_rich(input.value.len()),
+        let sizes = (0..inputs.len()).map(|input| Size {
+            values: values.sketch(input),
+            shapes: shapes.sketch(input),
+            is_rich: exact_value_rich(inputs[input].value.len()),
         });
         let sizes = sizes.collect();
         let anchors = detector
@@ -259,7 +259,7 @@ impl StructuralScores<'_> {
     /// Whether the overlap decides alone: without protocols and exact claims on the left side.
     fn is_by_overlap(&self, left: usize) -> bool {
         let input = &self.inputs[left];
-        let exact = self.detector.exact_behavior
+        let exact = self.detector.asks_for_exact(input)
             && exact_claim_eligible_parts(input.exact_safe, input.value.len());
         self.detector.candidate_mode && !exact && input.semantic_pack_near_protocols.is_empty()
     }
@@ -277,9 +277,9 @@ impl StructuralScores<'_> {
         let mut near = Vec::with_capacity(right.len());
         for (at, &id) in right.iter().enumerate() {
             let other = self.sizes[id];
-            let shape = highest(size.shapes, other.shapes);
+            let shape = size.shapes.highest(other.shapes);
             let least = detector.least_value(floor(at), size.is_rich && other.is_rich, shape);
-            if highest(size.values, other.values) >= least {
+            if size.values.highest(other.values) >= least {
                 near.push((at, id, least));
             } else if shared_anchor(id) > 0 {
                 near.push((at, id, DROPPED));
@@ -494,6 +494,21 @@ mod tests {
                     exact.score(&units[left], &units[right]).to_bits()
                 );
             }
+        }
+        // One detector for both is as good as the better of the two.
+        let near = || StructuralDetector::candidates(0.75).with_threshold(0.8);
+        let (both, near) = (near(), near().without_exact_behavior());
+        let classes = both.score_classes(&units).unwrap();
+        for (left, right) in
+            (0..units.len()).flat_map(|left| rights.iter().map(move |&r| (left, r)))
+        {
+            let score = |left: usize| {
+                let (left, right) = (&units[left], &units[right]);
+                let best = exact.score(left, right).max(near.score(left, right));
+                assert_eq!(both.score(left, right).to_bits(), best.to_bits());
+                best
+            };
+            assert_eq!(score(left).to_bits(), score(classes[left]).to_bits());
         }
         let mut given_up = 0;
         for candidate in [false, true] {

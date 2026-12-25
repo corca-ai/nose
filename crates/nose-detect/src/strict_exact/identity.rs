@@ -38,7 +38,7 @@ pub(super) fn strict_exact_callee_identity(
             CallTargetEvidenceStatus::Admitted(
                 CallTargetEvidenceKind::DirectMethod { .. }
                 | CallTargetEvidenceKind::DynamicDispatch { .. },
-            ) => false,
+            ) => outer_callee(il, facts, callee),
             CallTargetEvidenceStatus::Missing => {
                 known_var(il, facts, callee)
                     || facts.direct_function_target_at_call(il, interner, call)

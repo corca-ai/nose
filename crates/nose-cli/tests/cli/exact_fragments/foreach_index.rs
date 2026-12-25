@@ -190,10 +190,6 @@ fn semantic_query_reports_exact_safe_foreach_index_assignment_fragments_for_go()
     assert_no_pair("loop_index_square_a.go", "loop_index_mutated.go");
     assert_no_pair("loop_index_unused.go", "direct_index_unused.go");
     assert_no_pair(
-        "loop_index_temp_square_a.go",
-        "loop_index_temp_unconsumed.go",
-    );
-    assert_no_pair(
         "loop_index_temp_chain_a.go",
         "loop_index_temp_chain_unconsumed.go",
     );

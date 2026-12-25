@@ -1,44 +1,45 @@
-use crate::lower::Lowering;
+use crate::lower::{import_binding, import_namespace, Lowering};
 use nose_il::{NodeId, NodeKind, Payload};
 use tree_sitter::Node as TsNode;
 
+/// Each imported name has a place of its own, so that its evidence says which name it is about.
 pub(super) fn lower_static_import(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
     let span = lo.span(node);
-    let text = lo.text(node).trim().trim_end_matches(';').trim();
-    if text.starts_with("import type ") {
+    if has_word(node, "type") {
         return None;
     }
-    let module = quoted_after_from(text)?;
+    let source = node.child_by_field_name("source")?;
+    let module = lo.text(source).trim_matches(['"', '\'']);
+    let clause = named_child(node, "import_clause")?;
     let mut assigns = Vec::new();
-
-    if let Some(ns) = text
-        .strip_prefix("import * as ")
-        .and_then(|rest| rest.split(" from ").next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        assigns.push(crate::lower::import_namespace(lo, span, ns, module));
-    } else if let Some((start, end)) = brace_range(text) {
-        let inner = &text[start + 1..end];
-        for part in inner.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-            if part.starts_with("type ") {
-                continue;
+    for part in Lowering::named_children(clause) {
+        let part_span = lo.span(part);
+        match part.kind() {
+            "identifier" => {
+                let local = lo.text(part);
+                let binding = import_binding(lo, part_span, local, module, "default");
+                assigns.push(binding);
             }
-            let (exported, local) = js_import_specifier(part)?;
-            assigns.push(crate::lower::import_binding(
-                lo, span, local, module, exported,
-            ));
+            "namespace_import" => {
+                let local = lo.text(named_child(part, "identifier")?);
+                assigns.push(import_namespace(lo, part_span, local, module));
+            }
+            "named_imports" => {
+                for specifier in Lowering::named_children(part) {
+                    let Some(name) = specifier.child_by_field_name("name") else {
+                        continue;
+                    };
+                    if has_word(specifier, "type") {
+                        continue;
+                    }
+                    let alias = specifier.child_by_field_name("alias").unwrap_or(name);
+                    let (local, exported) = (lo.text(alias), lo.text(name));
+                    let span = lo.span(specifier);
+                    assigns.push(import_binding(lo, span, local, module, exported));
+                }
+            }
+            _ => {}
         }
-    } else if let Some(default_part) = text
-        .strip_prefix("import ")
-        .and_then(|rest| rest.split(" from ").next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.starts_with(['{', '*']))
-    {
-        let local = default_part.split(',').next()?.trim();
-        assigns.push(crate::lower::import_binding(
-            lo, span, local, module, "default",
-        ));
     }
 
     match assigns.len() {
@@ -48,29 +49,15 @@ pub(super) fn lower_static_import(lo: &mut Lowering, node: TsNode) -> Option<Nod
     }
 }
 
-fn quoted_after_from(text: &str) -> Option<&str> {
-    let rest = text.split(" from ").nth(1)?.trim();
-    let quote = rest.chars().next()?;
-    if quote != '"' && quote != '\'' {
-        return None;
-    }
-    let end = rest[1..].find(quote)? + 1;
-    Some(&rest[1..end])
+fn named_child<'t>(node: TsNode<'t>, kind: &str) -> Option<TsNode<'t>> {
+    let mut children = Lowering::named_children(node).into_iter();
+    children.find(|child| child.kind() == kind)
 }
 
-fn brace_range(text: &str) -> Option<(usize, usize)> {
-    let start = text.find('{')?;
-    let end = text[start + 1..].find('}')? + start + 1;
-    Some((start, end))
-}
-
-fn js_import_specifier(part: &str) -> Option<(&str, &str)> {
-    let part = part.strip_prefix("type ").unwrap_or(part).trim();
-    if let Some((exported, local)) = part.split_once(" as ") {
-        Some((exported.trim(), local.trim()))
-    } else {
-        Some((part, part))
-    }
+/// Whether the keyword `word` stands in `node` itself, as in `import type { A } from "a"`.
+fn has_word(node: TsNode, word: &str) -> bool {
+    let mut children = (0..node.child_count() as u32).filter_map(|at| node.child(at));
+    children.any(|child| child.kind() == word)
 }
 
 pub(super) fn is_exportable_decl(k: &str) -> bool {

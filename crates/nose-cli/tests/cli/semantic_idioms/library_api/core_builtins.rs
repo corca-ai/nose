@@ -33,19 +33,22 @@ fn query_mode_semantic_proves_regex_literal_predicate_matches() {
 
     let semantic = query_min_json(&dir, "semantic");
     let semantic_json = query_json(&semantic);
-    let semantic_families = query_families(&semantic_json);
+    // The strings are no patterns, but the same source does the same.
+    let pairs = [
+        ["dot-only.ts", "dot-only-copy.ts"],
+        ["string-test-a.ts", "string-test-b.ts"],
+    ];
     assert_eq!(
-        semantic_families.len(),
-        1,
-        "semantic mode should report only the matching regex-literal predicate: {semantic}"
+        query_families(&semantic_json).len(),
+        pairs.len(),
+        "semantic mode should report only the matching predicates: {semantic}"
     );
     let semantic_text = semantic_json.to_string();
     assert!(
-        semantic_text.contains("dot-only.ts")
-            && semantic_text.contains("dot-only-copy.ts")
-            && !semantic_text.contains("markdown-link.ts")
-            && !semantic_text.contains("string-test-a.ts")
-            && !semantic_text.contains("string-test-b.ts"),
+        pairs
+            .iter()
+            .all(|pair| family_contains_all(&semantic_json, pair))
+            && !semantic_text.contains("markdown-link.ts"),
         "semantic mode must consume regex literal provenance without merging different patterns: {semantic}"
     );
 

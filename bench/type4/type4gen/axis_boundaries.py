@@ -360,7 +360,8 @@ def axis_unsafe_boundary_variant(surface: Surface, right: bool) -> Variant:
         return Variant("axis", src, py_name)
     if surface.key == "go":
         go_name = "BuildCase" if right else "AxisCase"
-        src = f"""package p
+        # One package gives both files the same names, so the files need two.
+        src = f"""package {"q" if right else "p"}
 
 func {go_name}(value int) int {{
     return value + AmbientLimit
@@ -529,9 +530,10 @@ class AxisCase {{
             return Variant("axis", src, java_entry)
         if surface.key == "go":
             go_entry = "BuildCase" if right else "AxisCase"
+            # The same imports in one package would give both files the same `Helper`.
             src = f"""package p
 
-import . "shared/math"
+import . "{"other" if right else "shared"}/math"
 
 func {go_entry}(value int) int {{
     return Helper(value + 1)
@@ -540,7 +542,8 @@ func {go_entry}(value int) int {{
             return Variant("axis", src, go_entry)
         if surface.key == "c":
             c_entry = "build_case" if right else "axis_case"
-            src = f"""#include "shared_math.h"
+            # Two files of one directory with the same include would share `helper`.
+            src = f"""#include "{"other" if right else "shared"}_math.h"
 
 int {c_entry}(int value) {{
     return helper(value + 1);

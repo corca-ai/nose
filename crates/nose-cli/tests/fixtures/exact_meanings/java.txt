@@ -1,0 +1,711 @@
+=== other: another field type
+package p;
+class A {
+int size; int step;
+ int aa(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+---
+package q;
+class B {
+int step; long size;
+ int bb(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+=== other: static and instance
+package p;
+class A {
+static int size; int step;
+ int aa(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+---
+package q;
+class B {
+static int step; int size;
+ int bb(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+=== same: equal helpers
+package p;
+class A {
+int helper(int x) { return x * 2 + 1; }
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+class B {
+int helper(int x) { return x * 2 + 1; }
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: other helpers
+package p;
+class A {
+int helper(int x) { return x * 2 + 1; }
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+class B {
+int helper(int x) { return x * 2 + 2; }
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: other helpers of helpers
+package p;
+class A {
+int helper(int x) { return low(x) + 1; }
+ int low(int x) { return x - 1; }
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+class B {
+int helper(int x) { return low(x) + 1; }
+ int low(int x) { return x - 2; }
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: other overload
+package p;
+class A {
+int helper(int x) { return x * 2 + 1; } int helper(long x) { return 7; }
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+class B {
+int helper(int x) { return x * 2 + 1; } int helper(long x) { return 8; }
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: inherited from S of two packages
+package p;
+class A extends S {
+
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+qackage q;
+class B extends S {
+
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== same: inherited from the same S
+package p;
+import x.S;
+class A extends S {
+
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+import x.S;
+class B extends S {
+
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: inherited from another S
+package p;
+import x.S;
+class A extends S {
+
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+import y.S;
+class B extends S {
+
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: other parent
+package p;
+import x.S;
+class A extends S {
+
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+import x.S; import x.T;
+class B extends T {
+
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: one more interface
+package p;
+import x.S;
+class A extends S {
+
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+import x.S;
+import x.I;
+class B extends S implements I {
+
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: static imports
+package p;
+import static x.U.helper;
+class A {
+
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+import static y.U.helper;
+class B {
+
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== same: same static import
+package p;
+import static x.U.helper;
+class A {
+
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+import static x.U.helper;
+class B {
+
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: static imports of all
+package p;
+import static x.U.*;
+class A {
+
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package p;
+import static y.U.*;
+class B {
+
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: field of the outer class
+package p;
+class O { int size; int step; class A {
+
+ int aa(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+}
+---
+package q;
+class O { int step; long size; class B {
+
+ int bb(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+}
+=== same: same field of the outer class
+package p;
+class O { int size; int step; class A {
+
+ int aa(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+}
+---
+package q;
+class R { int size; int step; class B {
+
+ int bb(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+}
+=== other: field of the outer and of the inner
+package p;
+class O { int size; int step; class A {
+
+ int aa(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+}
+---
+package q;
+class R { int step; class B {
+int size;
+ int bb(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+}
+=== other: a parameter around hides the field
+package p;
+class O { int size; int step; Object m(int size) { return new X() {
+ int aa(int by) { int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;}
+ }; } }
+---
+package q;
+class R { int size; int step; Object m(int other) { return new X() {
+ int bb(int by) { int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;}
+ }; } }
+=== other: own and inherited
+package p;
+class A {
+int size; int step;
+ int aa(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+---
+package q;
+class B extends A {
+
+ int bb(int by) {
+ int next = size + by * step;
+ if (next > 10) { return next - step; }
+ return next;
+ }
+}
+=== other: bounds of a type parameter
+package p;
+class A<T extends C> {
+T size; int step;
+ int aa(int by) {
+ size.go(by, step);
+ if (by > 10) { return by - step; }
+ return by;
+ }
+}
+---
+package q;
+class B<T extends D> {
+T size; int step;
+ int bb(int by) {
+ size.go(by, step);
+ if (by > 10) { return by - step; }
+ return by;
+ }
+}
+=== other: passes this on
+package p;
+class A {
+
+ int aa(int by) {
+ return reg.put(this, by) + 4 * by;
+ }
+}
+---
+package q;
+class B {
+
+ int bb(int by) {
+ return reg.put(this, by) + 4 * by;
+ }
+}
+=== other: another Util
+package p;
+import x.Util;
+class A {
+
+ int aa(int by) {
+ return Util.go(by, 3) + 4 * by;
+ }
+}
+---
+package q;
+import y.Util;
+class B {
+
+ int bb(int by) {
+ return Util.go(by, 3) + 4 * by;
+ }
+}
+=== same: same Util
+package p;
+import x.Util;
+class A {
+
+ int aa(int by) {
+ return Util.go(by, 3) + 4 * by;
+ }
+}
+---
+package q;
+import x.Util;
+class B {
+
+ int bb(int by) {
+ return Util.go(by, 3) + 4 * by;
+ }
+}
+=== other: Util of the package
+package p;
+class A {
+
+ int aa(int by) {
+ return Util.go(by, 3) + 4 * by;
+ }
+}
+---
+package q;
+class B {
+
+ int bb(int by) {
+ return Util.go(by, 3) + 4 * by;
+ }
+}
+=== other: Util of an import of all
+package p;
+import x.*;
+class A {
+
+ int aa(int by) {
+ return Util.go(by, 3) + 4 * by;
+ }
+}
+---
+package p;
+import y.*;
+class B {
+
+ int bb(int by) {
+ return Util.go(by, 3) + 4 * by;
+ }
+}
+=== other: no package
+class A {
+
+ int aa(int by) {
+ return Util.go(by, 3) + 4 * by;
+ }
+}
+---
+class B {
+
+ int bb(int by) {
+ return Util.go(by, 3) + 4 * by;
+ }
+}
+=== other: own Math
+package p;
+class A {
+static class Math { static int max(int a, int b) { return a; } }
+ int aa(int by) {
+ return Math.max(by, 3) + 4 * by;
+ }
+}
+---
+package q;
+class B {
+
+ int bb(int by) {
+ return Math.max(by, 3) + 4 * by;
+ }
+}
+=== same: Math
+package p;
+class A {
+
+ int aa(int by) {
+ return Math.max(by, 3) + 4 * by;
+ }
+}
+---
+package q;
+class B {
+
+ int bb(int by) {
+ return Math.max(by, 3) + 4 * by;
+ }
+}
+=== other: array and list
+package p;
+class A {
+int[] size; int step;
+ int aa(int by) {
+ return size.length + step * by;
+ }
+}
+---
+package q;
+class B {
+java.util.List size; int step;
+ int bb(int by) {
+ return size.length + step * by;
+ }
+}
+=== other: dimensions
+package p;
+class A {
+int size[]; int step;
+ int aa(int by) {
+ return go(size) + step * by;
+ }
+}
+---
+package q;
+class B {
+int size; int step;
+ int bb(int by) {
+ return go(size) + step * by;
+ }
+}
+=== other: constants of two enums
+package p;
+enum E { X, Y;  {
+
+ int aa(int by) {
+ return X.hashCode() + 4 * by;
+ }
+}
+---
+package q;
+enum E { X, Y;  {
+
+ int bb(int by) {
+ return X.hashCode() + 4 * by;
+ }
+}
+=== other: super
+package p;
+class A extends S {
+
+ int aa(int by) {
+ return super.go(by, 3) + 4 * by;
+ }
+}
+---
+package p;
+class B extends T {
+
+ int bb(int by) {
+ return super.go(by, 3) + 4 * by;
+ }
+}
+=== other: own toString
+package p;
+class A {
+
+ int aa(int by) {
+ return toString().length() + 4 * by;
+ }
+}
+---
+package q;
+class B {
+public String toString() { return "b"; }
+ int bb(int by) {
+ return toString().length() + 4 * by;
+ }
+}
+=== other: synchronized helper
+package p;
+class A {
+synchronized int helper(int x) { return x * 2 + 1; }
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+class B {
+int helper(int x) { return x * 2 + 1; }
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: mutual recursion
+package p;
+class A {
+int helper(int x) { return x > 0 ? low(x - 1) : 1; }
+ int low(int x) { return x > 0 ? helper(x - 1) : 2; }
+ int aa(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+---
+package q;
+class B {
+int helper(int x) { return x > 0 ? low(x - 1) : 1; }
+ int low(int x) { return x > 0 ? helper(x - 1) : 3; }
+ int bb(int by) {
+ int next = helper(by) + 3;
+ if (next > 10) { return next - by; }
+ return next;
+ }
+}
+=== other: native methods
+package p;
+class A {
+  long addr;
+  void aa(boolean flag) {
+    enable(addr, flag);
+    addr = addr + 1;
+  }
+  private native void enable(long a, boolean f);
+}
+---
+package p;
+class B {
+  long addr;
+  void bb(boolean flag) {
+    enable(addr, flag);
+    addr = addr + 1;
+  }
+  private native void enable(long a, boolean f);
+}
+=== other: static native methods
+package p;
+class A {
+  long addr;
+  void aa(boolean flag) {
+    enable(addr, flag);
+    addr = addr + 1;
+  }
+  static native void enable(long a, boolean f);
+}
+---
+package p;
+class B {
+  long addr;
+  void bb(boolean flag) {
+    enable(addr, flag);
+    addr = addr + 1;
+  }
+  static native void enable(long a, boolean f);
+}

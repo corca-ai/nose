@@ -129,7 +129,7 @@ impl<'a> StrictFacts<'a> {
     }
 
     fn collect_immutable_bindings(&mut self, il: &Il, interner: &Interner) {
-        let top_level = top_level_statements(il);
+        let top_level = nose_normalize::module_facts::top_level_statements_for(il);
         let mut is_top_level = vec![false; il.nodes.len()];
         for &stmt in &top_level {
             if let Some(slot) = is_top_level.get_mut(stmt.0 as usize) {
@@ -166,7 +166,8 @@ impl<'a> StrictFacts<'a> {
             if mutated_bindings.contains(&name) {
                 continue;
             }
-            let safe_literal = immutable_binding_safe(il, &env, &self.immutable_names, kids[1]);
+            let safe_literal = !is_c_prototype(il, interner, kids[1])
+                && immutable_binding_safe(il, &env, &self.immutable_names, kids[1]);
             if safe_literal {
                 self.immutable_names.insert(name);
                 if let Payload::Cid(cid) = il.node(kids[0]).payload {
@@ -189,16 +190,10 @@ impl<'a> StrictFacts<'a> {
     }
 }
 
-fn top_level_statements(il: &Il) -> Vec<NodeId> {
-    let mut out = Vec::new();
-    for &stmt in il.children(il.root) {
-        if il.kind(stmt) == NodeKind::Block {
-            out.extend(il.children(stmt).iter().copied());
-        } else {
-            out.push(stmt);
-        }
-    }
-    out
+/// `int f(int);`, which says nothing about what the function does
+fn is_c_prototype(il: &Il, interner: &Interner, node: NodeId) -> bool {
+    il.meta.lang == Lang::C
+        && matches!(il.node(node).payload, Payload::Name(name) if interner.resolve(name).starts_with("\\c_function "))
 }
 
 fn assignment_name(il: &Il, stmt: NodeId) -> Option<Symbol> {

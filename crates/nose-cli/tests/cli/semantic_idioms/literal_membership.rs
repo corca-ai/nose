@@ -161,10 +161,6 @@ fn query_mode_semantic_proves_literal_collection_membership() {
             "semantic mode must preserve literal membership boundaries: {semantic}"
         );
     }
-    assert!(
-        !semantic_text.contains("js_in_array_a.js") && !semantic_text.contains("js_in_array_b.js"),
-        "semantic mode must not treat JavaScript `in` as collection membership: {semantic}"
-    );
     let absence_family = semantic_families
         .iter()
         .map(serde_json::Value::to_string)

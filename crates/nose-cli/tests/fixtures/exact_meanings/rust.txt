@@ -1,0 +1,286 @@
+=== same: same fields
+struct T { size: i32, step: i32 }
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+---
+struct T { step: i32, size: i32, more: u8 }
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+=== other: another field type
+struct T { size: i32, step: i32 }
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+---
+struct T { step: i32, size: W, more: u8 }
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+=== other: unknown struct
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+---
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+=== other: bounds
+struct T<U> { size: U, step: i32 }
+impl<U: X> T<U> {
+ fn aa(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+---
+struct T<U> { size: U, step: i32 }
+impl<U: Y> T<U> {
+ fn bb(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+=== other: other method
+struct T { size: i32 }
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+ fn go(&self, a: i32) -> i32 { a + 1 }
+}
+---
+struct T { size: i32 }
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+ fn go(&self, a: i32) -> i32 { a + 2 }
+}
+=== same: same method
+struct T { size: i32 }
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+ fn go(&self, a: i32) -> i32 { a + 1 }
+}
+---
+struct T { size: i32 }
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+ fn go(&self, a: i32) -> i32 { a + 1 }
+}
+=== other: method of an unknown trait
+struct T { size: i32 }
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+}
+---
+struct T { size: i32 }
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+}
+=== other: other helper
+fn helper(x: i32) -> i32 { x + 1 }
+fn aa(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+---
+fn helper(x: i32) -> i32 { x + 2 }
+fn bb(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+=== same: same helper
+fn helper(x: i32) -> i32 { x + 1 }
+fn aa(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+---
+fn helper(x: i32) -> i32 { x + 1 }
+fn bb(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+=== other: globs
+use crate::a::*;
+fn aa(by: i32) -> i32 {
+ let v = Some(by * 3);
+ wrap(v, by)
+}
+---
+use crate::b::*;
+fn bb(by: i32) -> i32 {
+ let v = Some(by * 3);
+ wrap(v, by)
+}
+=== other: helper of another module
+mod m {
+ fn helper(x: i32) -> i32 { x + 1 }
+fn aa(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+}
+fn helper(x: i32) -> i32 { x + 9 }
+---
+mod m {
+ use super::*;
+fn bb(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+}
+fn helper(x: i32) -> i32 { x + 9 }
+=== other: constants
+const M: i32 = 4;
+fn aa(by: i32) -> i32 {
+ go(M, by) + M * by
+}
+---
+const M: i32 = 5;
+fn bb(by: i32) -> i32 {
+ go(M, by) + M * by
+}
+=== other: enums
+enum E { Big(i32) }
+fn aa(by: i32) -> i32 {
+ let v = E::Big(by * 3);
+ Some(v).map_or(1, |x| 4)
+}
+---
+enum E { Big(i64) }
+fn bb(by: i32) -> i32 {
+ let v = E::Big(by * 3);
+ Some(v).map_or(1, |x| 4)
+}
+=== other: associated functions
+struct E; impl E { fn make(a: i32) -> i32 { a } }
+fn aa(by: i32) -> i32 {
+ E::make(by * 3) + 4 * by
+}
+---
+struct E; impl E { fn make(a: i32) -> i32 { a + 1 } }
+fn bb(by: i32) -> i32 {
+ E::make(by * 3) + 4 * by
+}
+=== other: associated function from elsewhere
+struct E;
+fn aa(by: i32) -> i32 {
+ E::make(by * 3) + 4 * by
+}
+---
+struct E;
+fn bb(by: i32) -> i32 {
+ E::make(by * 3) + 4 * by
+}
+=== other: own vec!
+macro_rules! vec { () => { 1 } }
+fn aa(by: i32) -> i32 {
+ let v = Some(by * 3);
+ vec!(v, by)
+}
+---
+fn bb(by: i32) -> i32 {
+ let v = Some(by * 3);
+ vec!(v, by)
+}
+=== other: own Some
+fn Some(a: i32) -> i32 { a }
+fn aa(by: i32) -> i32 {
+ let v = Some(by * 3);
+ Ok(v).unwrap()
+}
+---
+fn bb(by: i32) -> i32 {
+ let v = Some(by * 3);
+ Ok(v).unwrap()
+}
+=== other: static mut
+static mut N: i32 = 3;
+fn aa(by: i32) -> i32 {
+ unsafe { go(N) }; by * 3 + 4
+}
+---
+static mut N: i32 = 3;
+fn bb(by: i32) -> i32 {
+ unsafe { go(N) }; by * 3 + 4
+}
+=== same: tuple field
+struct T(i32, u8);
+impl T {
+fn aa(&self, by: i32) -> i32 {
+ let n = self.0 + by * 3;
+ if n > 10 { return n - self.0; }
+ n
+}
+}
+---
+struct T(i32, u16);
+impl T {
+fn bb(&self, by: i32) -> i32 {
+ let n = self.0 + by * 3;
+ if n > 10 { return n - self.0; }
+ n
+}
+}
+=== other: another tuple field
+struct T(i32, u8);
+impl T {
+fn aa(&self, by: i32) -> i32 {
+ let n = self.0 + by * 3;
+ if n > 10 { return n - self.0; }
+ n
+}
+}
+---
+struct T(W, u8);
+impl T {
+fn bb(&self, by: i32) -> i32 {
+ let n = self.0 + by * 3;
+ if n > 10 { return n - self.0; }
+ n
+}
+}

@@ -73,6 +73,17 @@ break.
   functions.
 - Fix `exact` claims for Rust code that differs in `&` or `*` before an argument or the object of
   a method, such as `(*a).clone()` and `a.clone()`.
+- Report more equal functions as `exact` across files and types. nose now looks up what an outer name
+  stands for: an import, a constant, a function or macro of the file, a field of the type, or a name
+  of the language or package. Functions that nose cannot model in full, and very small ones, are
+  `exact` if their source is the same and each name in it stands for the same. In 12 projects,
+  3,700 `exact` groups become 4,900.
+- Fix `exact` claims for C and Go functions that call a function which each file only declares, such
+  as `void handle(FILE *);`. Its body can be another one in each program.
+- Fix `exact` claims for Python functions whose default values name something else in each file
+  (`def f(a, k=LIMIT)`).
+- Read `import { f } from "a"` and `import { f, g } from "a"` alike, and the same in Python. A name
+  was only resolved if its statement imported nothing else.
 - Tell the names of an unpacking loop apart: `for x, y in a` gave both the same value, so uses of
   `x` and `y` looked alike in `near` as well.
 - Read hexadecimal, octal and binary literals beyond a digit as their value in more languages, so
@@ -230,8 +241,9 @@ break.
 - Projects with large generated pages, such as API documentation in HTML, take less time to rank and
   score. The results are the same.
 - Analyze projects with less work, above all large Java projects: `near` gives up a pair as soon as
-  it cannot reach the threshold, each file is walked once for most checks, and surfaces are
-  classified once. The results are the same.
+  it cannot reach the threshold, each file is walked once for most checks, surfaces are
+  classified once, and to find runs of JS and TS imports only the start of a file is parsed again.
+  The results are the same.
 
 ## [0.22.1] - 2026-11-22
 

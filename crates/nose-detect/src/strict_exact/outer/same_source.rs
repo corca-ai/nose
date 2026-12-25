@@ -16,9 +16,16 @@ fn is_own(lang: Lang, word: &str, before: &str, after: &str) -> bool {
         "callee" => before.ends_with("arguments."),
         "super" => lang == Lang::Ruby,
         // Not the lifetime.
-        "static" => !before.ends_with('\''),
+        // Not the lifetime, and not a table that nobody changes.
+        "static" => !(before.ends_with('\'') || lang == Lang::C && is_constant(after)),
         _ => false,
     }
+}
+
+/// Whether `static` stands before something constant; `const char *a` can point elsewhere later.
+fn is_constant(after: &str) -> bool {
+    let declared = after.split(['=', ';']).next().unwrap_or("");
+    declared.trim_start().starts_with("const ") && !declared.contains(['*', '('])
 }
 
 /// A hash of the source of `root` without its `name`, or `None` if a copy could do something else.
@@ -57,15 +64,24 @@ pub(super) fn digest(
     let (head, tail) = own.map_or((text, ""), |(at, word)| {
         (&text[..at], &text[at + word.len()..])
     });
-    let before = attributes(lang, &source[..span.start_byte as usize]);
+    let source_before = &source[..span.start_byte as usize];
+    let before = attributes(lang, source_before);
+    let indent = indentation(source_before, text);
     for part in before.into_iter().chain([head, tail]) {
-        hash = nose_il::unread_hash(hash, stable_symbol_hash(part));
+        for (at, line) in part.split('\n').enumerate() {
+            let line = match at {
+                0 => line,
+                _ => line.strip_prefix(indent).unwrap_or(line),
+            };
+            hash = nose_il::unread_hash(hash, stable_symbol_hash(line));
+        }
+        hash = nose_il::unread_hash(hash, part.len().min(1) as u64);
     }
     Some(hash)
 }
 
 /// The words of `text` and where they start.
-fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+pub(super) fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
     let words = words.filter(|word| !word.is_empty());
     words.map(|word| (word.as_ptr() as usize - text.as_ptr() as usize, word))
@@ -93,4 +109,27 @@ fn attributes(lang: Lang, before: &[u8]) -> Vec<&str> {
     std::iter::once(same_line)
         .chain(above.iter().copied())
         .collect()
+}
+
+/// The indentation of a function, if each of its lines has it and none is inside a string.
+fn indentation<'a>(before: &'a [u8], text: &str) -> &'a str {
+    let start = before.iter().rposition(|&byte| byte == b'\n');
+    let line = &before[start.map_or(0, |at| at + 1)..];
+    let blanks = line.iter().take_while(|byte| matches!(byte, b' ' | b'\t'));
+    let indent = std::str::from_utf8(&line[..blanks.count()]).unwrap_or("");
+    if indent.is_empty() {
+        return indent;
+    }
+    let has_open_string = |line: &str| line.matches('"').count() % 2 != 0;
+    let may_have_text = text.contains(['`', '\\'])
+        || text.contains("\"\"\"")
+        || text.contains("'''")
+        || text.contains("r#")
+        || text.lines().any(has_open_string);
+    let mut lines = text.lines().skip(1);
+    let is_shared = lines.all(|line| line.trim().is_empty() || line.starts_with(indent));
+    match is_shared && !may_have_text {
+        true => indent,
+        false => "",
+    }
 }

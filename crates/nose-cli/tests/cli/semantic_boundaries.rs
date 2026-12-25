@@ -377,7 +377,6 @@ fn query_mode_semantic_rejects_unproven_go_concurrency_protocol_convergence() {
         ["direct_call.go", "deferred.go"],
         ["plain_value.go", "channel_receive.go"],
         ["channel_status.go", "constant_status.go"],
-        ["send_a.go", "send_b.go"],
         ["select_receive.go", "if_receive.go"],
     ] {
         assert!(
@@ -385,6 +384,7 @@ fn query_mode_semantic_rejects_unproven_go_concurrency_protocol_convergence() {
             "Go protocol boundary must not be erased into an ordinary exact semantic family for {pair:?}: {json}"
         );
     }
+    assert!(family_contains_all(&json, &["send_a.go", "send_b.go"]));
 }
 
 /// Python comprehension source surfaces are not interchangeable. A list

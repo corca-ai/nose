@@ -1,0 +1,244 @@
+=== same: same types
+struct A {
+ var size = 1; var step: Int = 2
+ func aa(by: Int) -> Int {
+  let next = size + by * step
+  if next > 10 { return next - step }
+  return next
+ }
+}
+---
+class B {
+ var step: Int = 3; var size = 9
+ func bb(by: Int) -> Int {
+  let next = size + by * step
+  if next > 10 { return next - step }
+  return next
+ }
+}
+=== other: other types
+struct A {
+ var size = 1; var step: Int = 2
+ func aa(by: Int) -> Int {
+  let next = size + by * step
+  if next > 10 { return next - step }
+  return next
+ }
+}
+---
+class B {
+ let step: Int = 3; let size = 9.5
+ func bb(by: Int) -> Int {
+  let next = size + by * step
+  if next > 10 { return next - step }
+  return next
+ }
+}
+=== other: computed
+struct A {
+ var size: Int { return go() }; var step: Int = 2
+ func aa(by: Int) -> Int {
+  let next = size + by * step
+  if next > 10 { return next - step }
+  return next
+ }
+}
+---
+class B {
+ let step: Int = 3; let size: Int = 9
+ func bb(by: Int) -> Int {
+  let next = size + by * step
+  if next > 10 { return next - step }
+  return next
+ }
+}
+=== other: static
+struct A {
+ static var size = 1; var step: Int = 2
+ func aa(by: Int) -> Int {
+  let next = size + by * step
+  if next > 10 { return next - step }
+  return next
+ }
+}
+---
+class B {
+ let step: Int = 3; var size = 1
+ func bb(by: Int) -> Int {
+  let next = size + by * step
+  if next > 10 { return next - step }
+  return next
+ }
+}
+=== other: unknown member
+struct A {
+ var step: Int = 2
+ func aa(by: Int) -> Int {
+  let next = size + by * step
+  if next > 10 { return next - step }
+  return next
+ }
+}
+---
+class B {
+ var step: Int = 3
+ func bb(by: Int) -> Int {
+  let next = size + by * step
+  if next > 10 { return next - step }
+  return next
+ }
+}
+=== other: other method
+struct A {
+ func go(_ a: Int) -> Int { return a + 1 }
+ func aa(by: Int) -> Int {
+  return go(by) + 3 * by - go(3)
+ }
+}
+---
+struct B {
+ func go(_ a: Int) -> Int { return a + 2 }
+ func bb(by: Int) -> Int {
+  return go(by) + 3 * by - go(3)
+ }
+}
+=== same: same method
+struct A {
+ func go(_ a: Int) -> Int { return a + 1 }
+ func aa(by: Int) -> Int {
+  return go(by) + 3 * by - go(3)
+ }
+}
+---
+struct B {
+ func go(_ a: Int) -> Int { return a + 1 }
+ func bb(by: Int) -> Int {
+  return go(by) + 3 * by - go(3)
+ }
+}
+=== other: methods of extensions
+struct A {
+
+ func aa(by: Int) -> Int {
+  return go(by) + 3 * by - go(3)
+ }
+}
+extension A { func go(_ a: Int) -> Int { return a + 1 } }
+---
+struct B {
+
+ func bb(by: Int) -> Int {
+  return go(by) + 3 * by - go(3)
+ }
+}
+extension B { func go(_ a: Int) -> Int { return a + 2 } }
+=== other: own max
+struct A {
+
+ func aa(by: Int) -> Int {
+  return max(by, 3) + 3 * by
+ }
+}
+---
+struct B {
+ func max(_ a: Int, _ b: Int) -> Int { return a }
+ func bb(by: Int) -> Int {
+  return max(by, 3) + 3 * by
+ }
+}
+=== other: passes self on
+struct A {
+
+ func aa(by: Int) -> Int {
+  return run(self) + 3 * by - 7
+ }
+}
+---
+struct B {
+
+ func bb(by: Int) -> Int {
+  return run(self) + 3 * by - 7
+ }
+}
+=== other: unknown function
+struct A {
+ var size = 1
+ func aa(by: Int) -> Int {
+  size += by; note(.open, by); return size * 3
+ }
+}
+---
+struct B {
+ var size = 1
+ func bb(by: Int) -> Int {
+  size += by; note(.open, by); return size * 3
+ }
+}
+=== same: unread code
+func aa(by: Int, s: String?) -> String {
+  let t = s! + "a"
+  return "\(t) and \(by)"
+}
+---
+func bb(by: Int, s: String?) -> String {
+  let t = s! + "a"
+  return "\(t) and \(by)"
+}
+=== other: unread code with an unknown function
+func aa(by: Int, s: String?) -> String {
+  let t = go(s!) + "a"
+  return "\(t) and \(by)"
+}
+---
+func bb(by: Int, s: String?) -> String {
+  let t = go(s!) + "a"
+  return "\(t) and \(by)"
+}
+=== other: unread code with another function
+func go(_ a: String) -> String { return a + "x" }
+func aa(by: Int, s: String?) -> String {
+  let t = go(s!) + "a"
+  return "\(t) and \(by)"
+}
+---
+func go(_ a: String) -> String { return a + "y" }
+func bb(by: Int, s: String?) -> String {
+  let t = go(s!) + "a"
+  return "\(t) and \(by)"
+}
+=== same: unread code with an equal function
+func go(_ a: String) -> String { return a + "x" }
+func aa(by: Int, s: String?) -> String {
+  let t = go(s!) + "a"
+  return "\(t) and \(by)"
+}
+---
+func go(_ a: String) -> String { return a + "x" }
+func bb(by: Int, s: String?) -> String {
+  let t = go(s!) + "a"
+  return "\(t) and \(by)"
+}
+=== other: unread code with a constant
+let L = "a"
+func aa(by: Int, s: String?) -> String {
+  let t = s! + L
+  return "\(t) and \(by)"
+}
+---
+let L = "b"
+func bb(by: Int, s: String?) -> String {
+  let t = s! + L
+  return "\(t) and \(by)"
+}
+=== other: constant in a string
+func aa(by: Int, s: String?) -> String {
+  let t = s! + "\(L)"
+  return "\(t) and \(by)"
+}
+let L = "a"
+---
+func bb(by: Int, s: String?) -> String {
+  let t = s! + "\(L)"
+  return "\(t) and \(by)"
+}
+let L = "b"

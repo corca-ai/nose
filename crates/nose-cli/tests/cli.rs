@@ -16,6 +16,8 @@ mod commands;
 mod declaration_surfaces;
 #[path = "cli/exact_fragments.rs"]
 mod exact_fragments;
+#[path = "cli/exact_meanings.rs"]
+mod exact_meanings;
 #[path = "cli/exact_names.rs"]
 mod exact_names;
 #[path = "cli/exact_operands.rs"]

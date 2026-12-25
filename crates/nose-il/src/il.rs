@@ -97,6 +97,9 @@ pub struct IlContents {
     /// Hashes of the names that the language gives a meaning and the file nowhere another one.
     #[serde(default)]
     pub global_names: Vec<u64>,
+    /// What the names of the file stand for, in source order; the first scope is the file.
+    #[serde(default)]
+    pub name_scopes: Vec<crate::NameScope>,
 }
 
 impl std::ops::Deref for Il {
@@ -157,6 +160,7 @@ impl Il {
                 evidence: Vec::new(),
                 unread: Vec::new(),
                 global_names: Vec::new(),
+                name_scopes: Vec::new(),
             },
             scope_index: std::sync::OnceLock::new(),
             scope_parent_index: std::sync::OnceLock::new(),
@@ -275,14 +279,37 @@ impl Il {
     }
 
     pub fn span_inside_local_scope(&self, span: Span) -> bool {
-        self.nodes.iter().any(|node| {
-            matches!(
-                node.kind,
-                NodeKind::Block | NodeKind::Func | NodeKind::Lambda
-            ) && node.span.file == span.file
+        let whole = self.statement_of_many(span);
+        self.nodes.iter().enumerate().any(|(at, node)| {
+            Some(NodeId(at as u32)) != whole
+                && matches!(
+                    node.kind,
+                    NodeKind::Block | NodeKind::Func | NodeKind::Lambda
+                )
+                && node.span.file == span.file
                 && node.span.start_byte <= span.start_byte
                 && span.end_byte <= node.span.end_byte
                 && (node.span.start_byte < span.start_byte || span.end_byte < node.span.end_byte)
+        })
+    }
+
+    /// The block at the top of the file that stands for one statement with several assignments
+    /// around `span`, such as `from a import b, c`.
+    fn statement_of_many(&self, span: Span) -> Option<NodeId> {
+        // Rust lowers it to a sequence, so a block there is one of its own.
+        if self.meta.lang == crate::Lang::Rust {
+            return None;
+        }
+        let mut statements = self.children(self.root).iter().copied();
+        statements.find(|&block| {
+            let around = self.node(block).span;
+            let assigns = |&kid: &NodeId| self.kind(kid) == NodeKind::Assign;
+            self.kind(block) == NodeKind::Block
+                && around.file == span.file
+                && around.start_byte <= span.start_byte
+                && span.end_byte <= around.end_byte
+                && self.children(block).iter().all(assigns)
+                && !self.units.iter().any(|unit| unit.root == block)
         })
     }
 

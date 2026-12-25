@@ -109,7 +109,8 @@ pub(super) fn declaration_run_families(
         ..
     } = known;
     let mut candidates: Vec<&nose_detect::RefactorFamily> = Vec::new();
-    let mut wanted: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    // The files with the last line that a family needs.
+    let mut wanted: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
     for family in families {
         if !declaration_run_candidate(family) {
             continue;
@@ -119,28 +120,26 @@ pub(super) fn declaration_run_families(
         });
         if pass {
             candidates.push(family);
-            wanted.extend(
-                family
-                    .locations
-                    .iter()
-                    .map(|location| location.file.clone()),
-            );
+            for location in &family.locations {
+                let last = wanted.entry(location.file.clone()).or_default();
+                *last = location.end_line.max(*last);
+            }
         }
     }
-    wanted.retain(|file| !facts.contains_key(file));
+    wanted.retain(|file, last| facts.get(file).is_none_or(|(read, _)| *read < *last));
     let read = wanted
         .into_iter()
         .collect::<Vec<_>>()
         .into_par_iter()
-        .map(|file| {
+        .map(|(file, last)| {
             let parsed = std::path::Path::new(&file)
                 .extension()
                 .and_then(|extension| extension.to_str())
                 .and_then(|extension| {
                     let source = std::fs::read_to_string(&file).ok()?;
-                    nose_frontend::declaration_facts(extension, &source)
+                    nose_frontend::declaration_facts_up_to(extension, &source, last)
                 });
-            (file, parsed)
+            (file, (last, parsed))
         })
         .collect::<Vec<_>>();
     facts.extend(read);
@@ -180,12 +179,12 @@ const DECLARATION_SPAN_CAP: u32 = 80;
 fn declaration_run_span(
     location: &nose_detect::Loc,
     lines: &mut FileLineCache,
-    facts: &FxHashMap<String, Option<nose_frontend::DeclarationFacts>>,
+    facts: &DeclarationsByFile,
 ) -> bool {
     if location.end_line.saturating_sub(location.start_line) > DECLARATION_SPAN_CAP {
         return false;
     }
-    let Some(Some(facts)) = facts.get(&location.file) else {
+    let Some((_, Some(facts))) = facts.get(&location.file) else {
         return false;
     };
     location_lines(location, lines)
@@ -217,6 +216,16 @@ fn declaration_prescreen(lines: &[String]) -> bool {
         "extern ",
         "mod ",
     ];
+    // Of the declarations, only `require` has a call. A path or a comment can have a parenthesis.
+    let is_code = |line: &String| {
+        line.contains('(')
+            && !line.contains("require")
+            && !line.contains(['"', '\'', '`', '*'])
+            && !line.contains("//")
+    };
+    if lines.iter().any(is_code) {
+        return false;
+    }
     for line in lines {
         // The AST classifier strips one leading UTF-8 BOM, so the prescreen
         // must do the same.

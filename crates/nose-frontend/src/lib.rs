@@ -37,7 +37,7 @@ pub use corpus::{
     try_lower_source_regions, try_lower_source_regions_with_policy, PreparedCorpusResolution,
 };
 pub use coverage::{coverage, raw_node_surface, CoverageReport, RawSurface};
-pub use declaration_facts::{declaration_facts, DeclarationFacts};
+pub use declaration_facts::{declaration_facts, declaration_facts_up_to, DeclarationFacts};
 pub use discover::{
     discover_paths, discover_source_inventory, discover_unique_paths, SourceInventory,
 };

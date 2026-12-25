@@ -24,6 +24,7 @@ pub struct DeclarationFacts {
     /// Lines where any OTHER named code starts or continues — one poisoned
     /// line disqualifies a span no matter what else covers it.
     code: Vec<(u32, u32)>,
+    has_error: bool,
 }
 
 impl DeclarationFacts {
@@ -54,6 +55,29 @@ impl DeclarationFacts {
     pub fn is_code_line(&self, line: u32) -> bool {
         Self::covers(&self.code, line)
     }
+}
+
+/// [`declaration_facts`] that are right up to `line`, without reading all of a long file.
+pub fn declaration_facts_up_to(ext: &str, src: &str, line: u32) -> Option<DeclarationFacts> {
+    let mut lines = src.split_inclusive('\n');
+    let mut end: usize = lines.by_ref().take(line as usize).map(str::len).sum();
+    // The next line of code can continue the statement: `require('a')`, then `.b()`.
+    for next in lines {
+        end += next.len();
+        let text = next.trim_start();
+        if !text.is_empty() && !text.starts_with("//") && !text.starts_with("/*") {
+            break;
+        }
+    }
+    let head = &src[..end];
+    if head.len() < src.len() {
+        // The end can cut a statement in two, and then only the whole file tells what it is.
+        let facts = declaration_facts(ext, head)?;
+        if !facts.has_error {
+            return Some(facts);
+        }
+    }
+    declaration_facts(ext, src)
 }
 
 /// Compute declaration facts for one file, selected by extension (the same
@@ -102,6 +126,7 @@ pub fn declaration_facts(ext: &str, src: &str) -> Option<DeclarationFacts> {
         declaration: Vec::new(),
         comment: Vec::new(),
         code: Vec::new(),
+        has_error: tree.root_node().has_error(),
     };
     walk(tree.root_node(), key, src.as_bytes(), &mut facts);
     Some(facts)

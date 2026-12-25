@@ -86,7 +86,7 @@ impl<'a> Builder<'a> {
         self.calls.sites.insert(site, (call, value));
         self.push_call(call, value);
         // What a variable read before may be out of date now.
-        if !self.makes_collection(call) {
+        if !self.reads.call_made && !self.makes_collection(call) {
             self.reads.call_made = true;
         }
         value

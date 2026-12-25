@@ -145,3 +145,32 @@ fn declaration_spans_inert_destructure_still_classifies() {
     ));
     assert!(ast_classifies("py", "\u{feff}import os")); // BOM-tolerant
 }
+
+#[test]
+fn a_part_of_a_file_tells_the_same_as_the_whole() {
+    let rest = "\nexport function f(a) {\n  return a + 1;\n}\n";
+    let heads = [
+        "import { a } from './a';\nimport { b } from './b';",
+        "import {\n  a,\n  b,\n} from './ab';",
+        "const a = require('a')\n  .b();",
+        "const a = require('a')\n\n  // why\n  .b();",
+        "const a = require('a');\nrun(a);",
+    ];
+    for head in heads {
+        let source = format!("{head}{rest}");
+        let whole = nose_frontend::declaration_facts("ts", &source).unwrap();
+        for last in 1..=head.lines().count() as u32 {
+            let part = nose_frontend::declaration_facts_up_to("ts", &source, last).unwrap();
+            for line in 1..=last {
+                let facts = |of: &nose_frontend::DeclarationFacts| {
+                    (of.is_declaration_line(line), of.is_code_line(line))
+                };
+                assert_eq!(
+                    facts(&part),
+                    facts(&whole),
+                    "line {line} of {last} in {head}"
+                );
+            }
+        }
+    }
+}

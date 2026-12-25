@@ -1,0 +1,100 @@
+=== other: unknown helper
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+---
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+=== other: constant
+LIM = 3
+def helper(x) = x + 1
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+---
+LIM = 4
+def helper(x) = x + 1
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+=== other: helper
+LIM = 3
+def helper(x) = x + 1
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+---
+LIM = 3
+def helper(x) = x + 2
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+=== other: splat
+def aa(by, a)
+  n = helper(by) + rescue_it(*by)
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+---
+def bb(by, a)
+  n = helper(by) + rescue_it(*by)
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+=== other: method of a literal
+class String
+  def test(value)
+    true
+  end
+end
+
+def aa(value, by)
+  n = "rule".test(value)
+  if by > 10
+    return n
+  end
+  by
+end
+---
+class String
+  def test(value)
+    false
+  end
+end
+
+def bb(value, by)
+  n = "rule".test(value)
+  if by > 10
+    return n
+  end
+  by
+end

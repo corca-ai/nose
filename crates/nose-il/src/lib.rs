@@ -13,6 +13,8 @@ mod corpus;
 pub mod ident;
 mod il;
 pub mod intern;
+mod language_names;
+mod name_scopes;
 pub mod node;
 mod sexpr;
 pub mod span;
@@ -55,6 +57,8 @@ pub use unit_facets::{
 };
 
 mod source;
+pub use language_names::is_language_name;
+pub use name_scopes::{scopes_around, Beyond, Definition, DefinitionKind, NameScope};
 pub use source::{ContentDigest, SourceDocument, SourceRegion};
 pub use unread::{
     builtin_decoration, is_builtin_decoration, is_scoped_decoration, scoped_decoration,

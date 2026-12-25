@@ -189,6 +189,7 @@ pub(crate) fn finalize_rebuild(
     (*out.evidence_mut()) = old.evidence.clone();
     out.edit().unread = old.unread.clone();
     out.edit().global_names = old.global_names.clone();
+    out.edit().name_scopes = old.name_scopes.clone();
     out
 }
 

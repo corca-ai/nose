@@ -1,0 +1,342 @@
+=== same: types
+export function aa(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+---
+type A = Promise<string> | undefined; let b: Array<Map<string, undefined>>;
+export function bb(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+=== other: own class
+export function aa(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+---
+class Map<T> { }
+export function bb(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+=== other: import
+export function aa(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+---
+import { setTimeout } from "timers/promises"
+export function bb(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+=== other: own constant
+export function aa(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+---
+const Math = other;
+export function bb(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+=== other: undefined as parameter
+export function aa(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+---
+function f(undefined, a) {}
+export function bb(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+=== other: pattern
+export function aa(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+---
+const { Promise } = lib;
+export function bb(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+=== other: pattern of a pair
+export function aa(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+---
+const { a: Promise } = lib;
+export function bb(by: number) {
+  const next = Math.max(by, 3) + 1;
+  if (next > 10) { return new Map([[next, undefined]]); }
+  return new Promise((r) => setTimeout(r, next));
+}
+=== same: same default
+export function aa(a: number, k = 3) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+---
+export function bb(a: number, k = 3) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+=== other: other default
+export function aa(a: number, k = 3) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+---
+export function bb(a: number, k = 4) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+=== other: default of the file
+const L = 3; export function aa(a: number, k = L) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+---
+const L = 4; export function bb(a: number, k = L) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+=== other: default of the file, called
+const L = f(); export function aa(a: number, k = L) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+---
+const L = f(); export function bb(a: number, k = L) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+=== other: default and none
+export function aa(a: number, k = 3) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+---
+export function bb(a: number, k: number) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+=== same: same rest
+export function aa(...k: any[]) {
+ const b = k.length + 1;
+ if (b > 10) { return b - k.go(b); }
+ return b;
+}
+---
+export function bb(...k: any[]) {
+ const b = k.length + 1;
+ if (b > 10) { return b - k.go(b); }
+ return b;
+}
+=== other: rest and none
+export function aa(...k: any[]) {
+ const b = k.length + 1;
+ if (b > 10) { return b - k.go(b); }
+ return b;
+}
+---
+export function bb(k: any[]) {
+ const b = k.length + 1;
+ if (b > 10) { return b - k.go(b); }
+ return b;
+}
+=== same: optional
+export function aa(a: number, k?: number) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+---
+export function bb(a: number, k?: number) {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+=== other: patterns
+export const aa = (a: number, [k]: any) => {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+---
+export const bb = (a: number, [, k]: any) => {
+ const b = a * k + 1;
+ if (b > 10) { return b - k; }
+ return b;
+}
+=== other: field
+class C { Math = 3; aa(a: number) {
+ const b = Math.max(a, 3) + 1;
+ if (b > 10) { return b - a; }
+ return b;
+ } }
+---
+class C { Math = 4; bb(a: number) {
+ const b = other.max(a, 3) + 1;
+ if (b > 10) { return b - a; }
+ return b;
+ } }
+=== same: spread
+export function aa(a: any, by: number) {
+  const b = {...a, k: by * 2};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+---
+export function bb(a: any, by: number) {
+  const b = {...a, k: by * 2};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+=== other: spread and constant
+const L = 3;
+export function aa(a: any, by: number) {
+  const b = {...a, k: by * L};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+---
+const L = 4;
+export function bb(a: any, by: number) {
+  const b = {...a, k: by * L};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+=== other: spread and function
+function f(x: number) { return x + 1; }
+export function aa(a: any, by: number) {
+  const b = {...a, k: f(by)};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+---
+function f(x: number) { return x + 2; }
+export function bb(a: any, by: number) {
+  const b = {...a, k: f(by)};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+=== other: function assigned later
+function f(x: number) { return x + 1; }
+export function aa(a: any, by: number) {
+  const b = {...a, k: f(by)};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+---
+function f(x: number) { return x + 1; }
+f = g;
+export function bb(a: any, by: number) {
+  const b = {...a, k: f(by)};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+=== other: spread and imports
+import {f} from "a"
+export function aa(a: any, by: number) {
+  const b = {...a, k: f(by)};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+---
+import {f} from "b"
+export function bb(a: any, by: number) {
+  const b = {...a, k: f(by)};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+=== other: spread and other import
+import {f} from "a"
+export function aa(a: any, by: number) {
+  const b = {...a, k: f(by)};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+---
+import {g as f} from "a"
+export function bb(a: any, by: number) {
+  const b = {...a, k: f(by)};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+=== same: spread and same import
+import {f} from "a"
+export function aa(a: any, by: number) {
+  const b = {...a, k: f(by)};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+---
+import {z, f} from "a"
+export function bb(a: any, by: number) {
+  const b = {...a, k: f(by)};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+=== other: variable of the module
+let L = 3; export function set(a: number) { L = a; }
+export function aa(a: any, by: number) {
+  const b = {...a, k: by * L};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+---
+let L = 3; export function set(a: number) { L = a; }
+export function bb(a: any, by: number) {
+  const b = {...a, k: by * L};
+  if (by > 10) { return [b, ...a.list]; }
+  return [b];
+}
+=== other: imports of a decorator
+import {d} from "a"
+export class aax {
+ @d()
+ aa(x, by) {
+  const n = x.a * by + x.b;
+  if (n > 10) { return n - by; }
+  return n;
+ }
+}
+---
+import {d} from "b"
+export class bbx {
+ @d()
+ bb(x, by) {
+  const n = x.a * by + x.b;
+  if (n > 10) { return n - by; }
+  return n;
+ }
+}

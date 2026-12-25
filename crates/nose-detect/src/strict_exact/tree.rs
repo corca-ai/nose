@@ -58,6 +58,11 @@ pub(crate) fn strict_exact_safe_tree(
             safe(&kids[..1]) && safe(il.children(kids[1]))
         }
         NodeKind::Seq if source_range_at_node(il, node).is_some() => safe(kids),
+        NodeKind::Param if !kids.is_empty() && facts.outer.compares_parameters_of(il, node) => {
+            let mut markers = kids.iter();
+            note_names(il, facts, node);
+            markers.all(|&marker| safe(il.children(marker)))
+        }
         NodeKind::Raw => {
             strict_exact_known_raw(il, interner, node)
                 && il
@@ -118,5 +123,16 @@ pub(crate) fn strict_exact_safe_tree(
             .children(node)
             .iter()
             .all(|&c| strict_exact_safe_tree(il, interner, facts, c)),
+    }
+}
+
+/// Note every name in the default of a parameter. The values do not show the default, so the name
+/// of a constant does not say enough either.
+fn note_names(il: &Il, facts: &StrictFacts, node: NodeId) {
+    if let (NodeKind::Var, Payload::Name(name)) = (il.kind(node), il.node(node).payload) {
+        facts.outer.read(name);
+    }
+    for &kid in il.children(node) {
+        note_names(il, facts, kid);
     }
 }

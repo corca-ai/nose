@@ -2548,3 +2548,11 @@ there before:
 
 None is a new copy. The budget moves from forty-three to forty-four to match the reviewed set. New,
 missing and over-budget relations still fail.
+
+## Names by their meaning in exact claims (2026-12-26)
+
+nose now looks up what an outer name stands for before it claims `exact`. In the repository's own
+code one reviewed relation gets another content fingerprint: the two registries of Java factories
+now first ask whether a node can be a library call at all. Its members and its shared part stay the
+same. A new copy of a tree walk in the exact check was removed. The budget stays at forty-four. New,
+missing and over-budget relations still fail.

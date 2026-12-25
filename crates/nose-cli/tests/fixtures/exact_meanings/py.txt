@@ -1,0 +1,392 @@
+=== other: own function
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+def format(x): return 3
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== other: own variable
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+format = 3
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== other: own function by condition
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+if A:
+    def format(x): return 3
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== other: global
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+def g():
+    global format
+    format = 4
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== other: exception variable
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+try:
+    pass
+except E as format:
+    pass
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== same: exception type
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+try:
+    pass
+except int as e:
+    pass
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== same: attribute of the class
+class C:
+    def aa(self, by):
+        nxt = isinstance(by, int) + 3
+        if by > 10:
+            return format(by) - nxt
+        return nxt
+---
+class C:
+    format = 3
+    def bb(self, by):
+        nxt = isinstance(by, int) + 3
+        if by > 10:
+            return format(by) - nxt
+        return nxt
+=== other: default of the file
+K = 3
+def aa(by, k=K):
+    a = by * k + 3
+    return a - by * k
+---
+K = 4
+def bb(by, k=K):
+    a = by * k + 3
+    return a - by * k
+=== other: imported default
+from a import K
+def aa(by, k=K):
+    a = by * k + 3
+    return a - by * k
+---
+from b import K
+def bb(by, k=K):
+    a = by * k + 3
+    return a - by * k
+=== same: same imported default
+from a import K
+def aa(by, k=K.x, z=int):
+    a = by * k + z(3)
+    return a - by * k
+---
+from a import K
+def bb(by, k=K.x, z=int):
+    a = by * k + z(3)
+    return a - by * k
+=== other: default from the class
+class C:
+    def aa(self, by, f=format):
+        nxt = isinstance(by, int) + 3
+        return f(by) - nxt * by
+---
+class C:
+    format = 3
+    def bb(self, by, f=format):
+        nxt = isinstance(by, int) + 3
+        return f(by) - nxt * by
+=== same: assert
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = by * 2
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = by * 2
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: assert and constant
+L = 3
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = by * L
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+L = 4
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = by * L
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: constant in a string
+L = 3
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f"{L}"
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+L = 4
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f"{L}"
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: assert and function
+def f(x):
+    return x + 1
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+def f(x):
+    return x + 2
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== same: assert and equal function
+def f(x):
+    return x + 1
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+def f(x):
+    return x + 1
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: decorated function
+def f(x):
+    return x + 1
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+@cache
+def f(x):
+    return x + 1
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: function defined again
+def f(x):
+    return x + 1
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+def f(x):
+    return x + 1
+if A:
+    f = 3
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: assert and imports
+from a import f
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+from b import f
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: imports of a decorator
+from a import d
+@d
+def aa(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+---
+from b import d
+@d
+def bb(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+=== other: imports of a decorator and assert
+from a import d
+@d
+def aa(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+---
+from b import d
+@d
+def bb(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+=== other: constant of a decorator
+D = 3
+@d.e(D)
+def aa(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+---
+D = 4
+@d.e(D)
+def bb(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+=== other: constant of a decorator and assert
+D = 3
+@d.e(D)
+def aa(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+---
+D = 4
+@d.e(D)
+def bb(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+=== other: function as a decorator
+def d(f): return 3
+@d
+def aa(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+---
+def d(f): return 4
+@d
+def bb(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+=== other: function as a decorator and assert
+def d(f): return 3
+@d
+def aa(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+---
+def d(f): return 4
+@d
+def bb(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+=== same: same decorator
+from a import d
+@d
+def aa(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+---
+from a import d
+@d
+def bb(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n

@@ -283,7 +283,8 @@ fn plain_parameter_identifier(param: TsNode) -> bool {
     if matches!(param.kind(), "identifier" | "undefined") {
         return true;
     }
-    param.kind() == "required_parameter"
+    // `x?` is `undefined` if it is left out, like any other parameter.
+    matches!(param.kind(), "required_parameter" | "optional_parameter")
         && param.child_by_field_name("value").is_none()
         && param
             .child_by_field_name("pattern")
@@ -309,6 +310,11 @@ fn param_name<'a>(lo: &Lowering<'a>, p: TsNode<'a>) -> Option<Cow<'a, str>> {
             .child_by_field_name("pattern")
             .or_else(|| first_named_non_comment(p)),
         _ => first_named_non_comment(p),
+    };
+    // The marker of the parameter says that `...rest` takes the rest.
+    let name = match name {
+        Some(rest) if rest.kind() == "rest_pattern" => first_named_non_comment(rest),
+        name => name,
     };
     name.map(|name| lo.scoped_name(name))
 }
