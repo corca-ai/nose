@@ -12,6 +12,7 @@ use nose_il::{Il, Interner, NodeId};
 use std::collections::HashMap;
 
 mod inputs;
+mod multisets;
 mod prepared;
 use inputs::ScoreInputs;
 pub use prepared::PreparedScores;

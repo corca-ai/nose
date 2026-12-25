@@ -114,16 +114,14 @@ impl CorpusModel {
         let mut shared = 0usize;
         let (mut ai, mut bi) = (0, 0);
         while ai < a.shingles.len() && bi < b.shingles.len() {
-            match a.shingles[ai].cmp(&b.shingles[bi]) {
-                std::cmp::Ordering::Less => ai += 1,
-                std::cmp::Ordering::Greater => bi += 1,
-                std::cmp::Ordering::Equal => {
-                    dot += wa.weights[ai] * wb.weights[bi];
-                    shared += 1;
-                    ai += 1;
-                    bi += 1;
-                }
+            let (x, y) = (a.shingles[ai], b.shingles[bi]);
+            if x == y {
+                dot += wa.weights[ai] * wb.weights[bi];
+                shared += 1;
             }
+            // Which side is behind is a coin toss for hashes, so do not branch on it.
+            ai += usize::from(x <= y);
+            bi += usize::from(y <= x);
         }
         let cosine = if wa.norm == 0.0 || wb.norm == 0.0 {
             0.0

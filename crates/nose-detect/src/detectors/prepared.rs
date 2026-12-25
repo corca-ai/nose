@@ -1,5 +1,5 @@
 //! Exact multiset intersections shared across a row of structural comparisons.
-use super::{ScoreInputs, StructuralDetector, UnitFeat};
+use super::{multisets::Multisets, ScoreInputs, StructuralDetector, UnitFeat};
 use crate::exact_policy::Unread;
 use rustc_hash::FxHashMap;
 use std::cell::OnceCell;
@@ -51,130 +51,11 @@ impl PreparedScores for ExactScores {
     }
 }
 
-struct Multisets<'a> {
-    classes: Vec<usize>,
-    values: Vec<&'a [u64]>,
-    postings: FxHashMap<u64, Postings>,
-}
-
-#[derive(Default)]
-struct Postings {
-    // Common features start at one everywhere and record only missing classes.
-    complement: bool,
-    members: Vec<usize>,
-    repeated: Vec<(usize, usize)>,
-}
-
-impl<'a> Multisets<'a> {
-    fn new(inputs: impl Iterator<Item = &'a [u64]>) -> Self {
-        let mut ids = FxHashMap::default();
-        let mut values = Vec::new();
-        let classes = inputs
-            .map(|input| {
-                let next = values.len();
-                let id = *ids.entry(input).or_insert(next);
-                if id == next {
-                    values.push(input);
-                }
-                id
-            })
-            .collect();
-        let mut postings: FxHashMap<u64, Postings> = FxHashMap::default();
-        for (id, values) in values.iter().enumerate() {
-            for run in values.chunk_by(|a, b| a == b) {
-                let posting = postings.entry(run[0]).or_default();
-                posting.members.push(id);
-                if run.len() > 1 {
-                    posting.repeated.push((id, run.len() - 1));
-                }
-            }
-        }
-        for posting in postings.values_mut() {
-            if posting.members.len() > values.len() / 2 {
-                let mut present = posting.members.iter().copied().peekable();
-                posting.members = (0..values.len())
-                    .filter(|id| {
-                        if present.peek() == Some(id) {
-                            present.next();
-                            false
-                        } else {
-                            true
-                        }
-                    })
-                    .collect();
-                posting.complement = true;
-            }
-        }
-        Self {
-            classes,
-            values,
-            postings,
-        }
-    }
-
-    fn estimated_row_work(&self, left: usize) -> usize {
-        let values = self.values[self.classes[left]];
-        values.chunk_by(|a, b| a == b).fold(
-            values
-                .len()
-                .saturating_mul(2)
-                .saturating_add(self.values.len()),
-            |work, run| {
-                let posting = &self.postings[&run[0]];
-                work.saturating_add(posting.members.len())
-                    .saturating_add(if run.len() > 1 {
-                        posting.repeated.len()
-                    } else {
-                        0
-                    })
-            },
-        )
-    }
-
-    fn row(&self, left: usize) -> Vec<f64> {
-        let values = self.values[self.classes[left]];
-        let baseline = values
-            .chunk_by(|a, b| a == b)
-            .filter(|run| self.postings[&run[0]].complement)
-            .count();
-        let mut intersections = vec![baseline; self.values.len()];
-        for run in values.chunk_by(|a, b| a == b) {
-            let posting = &self.postings[&run[0]];
-            if posting.complement {
-                for &id in &posting.members {
-                    intersections[id] -= 1;
-                }
-            } else {
-                for &id in &posting.members {
-                    intersections[id] += 1;
-                }
-            }
-            if run.len() > 1 {
-                for &(id, extra) in &posting.repeated {
-                    intersections[id] += extra.min(run.len() - 1);
-                }
-            }
-        }
-        intersections
-            .into_iter()
-            .zip(&self.values)
-            .map(|(intersection, other)| {
-                let union = values.len() + other.len() - intersection;
-                if union == 0 {
-                    1.0
-                } else {
-                    intersection as f64 / union as f64
-                }
-            })
-            .collect()
-    }
-}
-
 pub(super) struct StructuralScores<'a> {
     detector: &'a StructuralDetector,
     inputs: Vec<ScoreInputs<'a>>,
-    values: Multisets<'a>,
-    shapes: Multisets<'a>,
+    values: Multisets,
+    shapes: Multisets,
     linear: Vec<usize>,
     linear_count: usize,
     anchors: Option<Anchors<'a>>,
@@ -255,52 +136,52 @@ impl<'a> StructuralScores<'a> {
 
 impl PreparedScores for StructuralScores<'_> {
     fn row(&self, left: usize, right: &[usize]) -> Vec<f64> {
-        // A small fraction of representatives can still contain very long
-        // fingerprints. Compare feature work before choosing repeated merges.
+        // A small fraction of representatives can still contain very long fingerprints.
+        // Compare feature work before choosing lookups for each pair.
         let direct = right.len() < 8
             || (right.len() < self.inputs.len() / 8 && {
-                let a = &self.inputs[left];
-                // A sorted merge can traverse both inputs, even if one is short.
-                let merges = right.iter().fold(0usize, |work, &right| {
-                    let b = &self.inputs[right];
-                    work.saturating_add(a.value.len())
-                        .saturating_add(b.value.len())
-                        .saturating_add(a.shapes.len())
-                        .saturating_add(b.shapes.len())
+                let lookups = right.iter().fold(0usize, |work, &right| {
+                    work.saturating_add(self.values.lookups(right))
+                        .saturating_add(self.shapes.lookups(right))
                 });
                 let indexed = self
                     .values
                     .estimated_row_work(left)
                     .saturating_add(self.shapes.estimated_row_work(left));
-                merges < indexed
+                lookups < indexed
             });
+        let alignment = vec![OnceCell::new(); if direct { 0 } else { self.linear_count }];
+        let anchors = self.anchors.as_ref().map(|a| a.row(left));
+        let score = |right: usize, value: f64, shape: f64, alignment: &OnceCell<f64>| {
+            self.detector.score_inputs(
+                &self.inputs[left],
+                &self.inputs[right],
+                Some(Overlap {
+                    value,
+                    equal_value: self.values.classes[left] == self.values.classes[right],
+                    shape,
+                    shared_anchor: anchors.as_ref().map_or(0, |a| a[right]),
+                    alignment,
+                }),
+            )
+        };
         if direct {
+            let (values, shapes) = (self.values.counts(left), self.shapes.counts(left));
             return right
                 .iter()
                 .map(|&right| {
-                    self.detector
-                        .score_inputs(&self.inputs[left], &self.inputs[right], None)
+                    let (value, shape) = (values.jaccard(right), shapes.jaccard(right));
+                    score(right, value, shape, &OnceCell::new())
                 })
                 .collect();
         }
-        let values = self.values.row(left);
-        let shapes = self.shapes.row(left);
-        let alignment = vec![OnceCell::new(); self.linear_count];
-        let anchors = self.anchors.as_ref().map(|a| a.row(left));
+        let (values, shapes) = (self.values.row(left), self.shapes.row(left));
         right
             .iter()
             .map(|&right| {
-                self.detector.score_inputs(
-                    &self.inputs[left],
-                    &self.inputs[right],
-                    Some(Overlap {
-                        value: values[self.values.classes[right]],
-                        equal_value: self.values.classes[left] == self.values.classes[right],
-                        shape: shapes[self.shapes.classes[right]],
-                        shared_anchor: anchors.as_ref().map_or(0, |a| a[right]),
-                        alignment: &alignment[self.linear[right]],
-                    }),
-                )
+                let value = values[self.values.classes[right]];
+                let shape = shapes[self.shapes.classes[right]];
+                score(right, value, shape, &alignment[self.linear[right]])
             })
             .collect()
     }
@@ -333,28 +214,6 @@ mod tests {
             let row = index.row(left);
             for (right, b) in data.iter().enumerate() {
                 assert_eq!(row[right], crate::candidates::shared_anchor_weight(a, b));
-            }
-        }
-    }
-
-    #[test]
-    fn indexed_multisets_preserve_multiplicity_and_empty_identity() {
-        let data = [
-            vec![],
-            vec![1],
-            vec![1, 1, 2],
-            vec![1, 2, 2, 2],
-            vec![7, 8],
-            vec![1, 1, 2],
-        ];
-        let index = Multisets::new(data.iter().map(Vec::as_slice));
-        for (left, a) in data.iter().enumerate() {
-            let row = index.row(left);
-            for (right, b) in data.iter().enumerate() {
-                assert_eq!(
-                    row[index.classes[right]].to_bits(),
-                    crate::align::multiset_jaccard(a, b).to_bits()
-                );
             }
         }
     }

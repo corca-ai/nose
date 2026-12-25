@@ -108,6 +108,18 @@ impl Fingerprint {
     }
 }
 
+/// `x % MERSENNE` for `x` below `2^122`, without a 128-bit division: `2^61` leaves 1, so the
+/// bits above 61 count as they are.
+fn mod_mersenne(x: u128) -> u64 {
+    let sum = (x & MERSENNE) as u64 + (x >> 61) as u64;
+    let modulus = MERSENNE as u64;
+    if sum >= modulus {
+        sum - modulus
+    } else {
+        sum
+    }
+}
+
 fn minhash_sig(shingles: &[u64]) -> Vec<u64> {
     if shingles.is_empty() {
         return vec![0; NUM_PERM];
@@ -120,7 +132,7 @@ fn minhash_sig(shingles: &[u64]) -> Vec<u64> {
                     .iter()
                     .map(|&h| {
                         let h32 = (h & 0xffff_ffff) as u128;
-                        ((a.wrapping_mul(h32) + b) % MERSENNE) as u64
+                        mod_mersenne(a * h32 + b)
                     })
                     .min()
                     .unwrap_or(0)
@@ -331,6 +343,21 @@ mod tests {
     fn fp(text: &str) -> Fingerprint {
         let u = split_units("t.md", text);
         Fingerprint::of(&u[0])
+    }
+
+    #[test]
+    fn the_folded_remainder_is_the_divided_one() {
+        let m = MERSENNE;
+        let largest = (m - 1) * u128::from(u32::MAX) + m - 1;
+        for x in [0, 1, m - 1, m, m + 1, 2 * m - 1, 2 * m, 2 * m + 1, largest] {
+            assert_eq!(u128::from(mod_mersenne(x)), x % m, "{x}");
+        }
+        for (a, b) in minhash_coeffs() {
+            for h in [0, 1, 0x8000_0000, u32::MAX] {
+                let x = a * u128::from(h) + b;
+                assert_eq!(u128::from(mod_mersenne(x)), x % m, "{x}");
+            }
+        }
     }
 
     #[test]
