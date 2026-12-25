@@ -62,6 +62,11 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   variable and also calls or changes something stays `similar`, since the call may change the
   variable. So does one whose names depend on its place, such as `__func__`, Ruby's `super` or a
   macro that is redefined in between.
+- **The same source** in the same scope of one file does the same, even if nose does not model
+  every construct in it. Two such functions that differ only in their name, and in the comments
+  above them, are `exact`. Excluded are functions that stand inside another function, that have a
+  decorator, that keep state of their own (a C `static` variable, a Python default such as
+  `seen=[]`), or whose meaning depends on their place, as above.
 - **Literal values** are handled deliberately on two axes. The *behavioral* fingerprint
   RETAINS behavior-defining literals (`0` ≠ `1`, `true` ≠ `false`, distinct strings/floats) —
   different literals are different behavior. The *structural* fingerprint abstracts them to

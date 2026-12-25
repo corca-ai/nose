@@ -27,6 +27,15 @@ break.
 - Report more equal functions as `exact`: two functions in the same scope of one file that use
   the same names from outside, such as an imported function nose does not know. Before, one such
   name ruled out the claim. In 45 projects this adds about 230 groups to 5,500.
+- Report functions and methods with the same source in the same scope of one file as `exact`, also
+  when they use constructs nose does not model, such as macros or closures with effects. Functions
+  that keep state of their own, use their own name or line, or have a decorator are left out.
+- Fix `exact` claims for functions that make the same calls in another order and keep the results
+  in variables first (`a = g(x); b = h(x)` and `b = h(x); a = g(x)`), for Go's `len` of a string,
+  which counts bytes, against lengths in characters, and for Python functions with a default value
+  that they keep, such as `seen=[]`.
+- Report JavaScript and Ruby functions as `exact` when they differ in the names of parameters
+  without types and use names from outside, and Python's `return a, b` and `return (a, b)`.
 - Fix `exact` claims for C and Go code that differs only in `&` or `*` before a field or an
   element (`return &e->d` and `return e->d`), for JavaScript and TypeScript code that differs
   only in `new` before an imported name, for text that a grammar does not accept, such as the type

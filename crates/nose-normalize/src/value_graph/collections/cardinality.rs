@@ -6,6 +6,13 @@ impl<'a> Builder<'a> {
         arg: NodeId,
         env: &FxHashMap<u32, ValueId>,
     ) -> Option<ValueId> {
+        let is_string = self.domain_evidence_of_expr(arg);
+        if self.il.meta.lang == Lang::Go && is_string.is_some_and(DomainEvidence::is_string) {
+            // Go counts bytes, and Python characters.
+            let string = self.eval(arg, env);
+            let bytes = self.sentinel_const(sentinel::BYTES);
+            return Some(self.mk(ValOp::Call(builtin_tag(Builtin::Len)), vec![string, bytes]));
+        }
         if !self.len_arg_admitted(arg) {
             return None;
         }

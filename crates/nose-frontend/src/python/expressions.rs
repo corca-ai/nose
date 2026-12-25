@@ -56,15 +56,19 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "subscript" => lower_subscript(lo, node),
         "lambda" => lower_lambda(lo, node),
         "slice" => lower_slice(lo, node),
-        "list" | "tuple" | "set" => {
+        // `return a, b` returns a tuple as `return (a, b)` does.
+        "list" | "tuple" | "set" | "expression_list" => {
             let kids: Vec<NodeId> = semantic_named_children(node)
                 .into_iter()
                 .map(|c| lower_expr(lo, c))
                 .collect();
-            let tag = lo.sym(node.kind());
+            let tag = match node.kind() {
+                "expression_list" => lo.sym("tuple"),
+                kind => lo.sym(kind),
+            };
             lo.add(NodeKind::Seq, Payload::Name(tag), span, &kids)
         }
-        "pattern_list" | "expression_list" | "list_pattern" | "tuple_pattern" => {
+        "pattern_list" | "list_pattern" | "tuple_pattern" => {
             let kids: Vec<NodeId> = semantic_named_children(node)
                 .into_iter()
                 .map(|c| lower_expr(lo, c))

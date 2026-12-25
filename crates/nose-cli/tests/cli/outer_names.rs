@@ -2,7 +2,7 @@
 use super::*;
 
 /// Whether `aa` and `bb` are reported as exact copies of each other.
-fn claimed(tag: &str, files: &[(&str, &str)]) -> bool {
+pub(super) fn claimed(tag: &str, files: &[(&str, &str)]) -> bool {
     let project = TempProject::new(tag);
     for (name, source) in files {
         project.write(name, source);

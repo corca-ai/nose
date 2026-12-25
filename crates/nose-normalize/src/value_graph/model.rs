@@ -27,6 +27,8 @@ pub(super) mod sentinel {
     pub(crate) const LOOP_UPDATE: u64 = 0x1009_0DA7;
     /// A held call result that ran before the next observable step.
     pub(crate) const CALL_ORDER: u64 = 0xCA11_0D32;
+    /// The unit in which a length counts.
+    pub(crate) const BYTES: u64 = 0xB17E_5000;
     /// The second and later runs of one call.
     pub(crate) const CALL_AGAIN: u64 = 0xCA11_A6A1;
     /// What a variable holds of a place since before some effect.

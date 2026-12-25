@@ -1,5 +1,7 @@
 use super::*;
 
+mod defaults;
+
 pub(crate) struct StrictFacts<'a> {
     immutable_names: FxHashSet<Symbol>,
     function_roots: FxHashSet<NodeId>,
@@ -20,6 +22,8 @@ impl<'a> StrictFacts<'a> {
             outer: OuterRecorder::default(),
         };
         facts.collect_decorated_definition_spans(il);
+        let kept = defaults::kept_by_function(il);
+        facts.decorated_definition_spans.extend(kept);
         facts.collect_immutable_bindings(il, interner);
         facts.collect_function_bindings(il, interner);
         facts
@@ -58,6 +62,7 @@ impl<'a> StrictFacts<'a> {
             .receiver_satisfies_domain(receiver, requirement)
     }
 
+    /// Whether a definition is more than its body: it has a decorator or keeps a default value.
     pub(super) fn decorated_definition_span(&self, span: Span) -> bool {
         self.decorated_definition_spans.contains(&span)
     }

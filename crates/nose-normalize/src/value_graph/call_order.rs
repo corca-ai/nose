@@ -22,6 +22,8 @@ pub(super) struct CallHistory {
     sites: FxHashMap<(u32, u32, u32), (ValueId, ValueId)>,
     /// The calls on the current path in order, as `(without history, value)`.
     made: Vec<(ValueId, ValueId)>,
+    /// How many of the calls before each one in `made` can have an effect, as far as asked.
+    orders: Vec<u32>,
     counts: FxHashMap<ValueId, u32>,
     /// Calls whose result some variable holds.
     bound: FxHashSet<ValueId>,
@@ -40,6 +42,8 @@ struct WaitingCall {
     value: ValueId,
     /// The effects before it, and the condition it runs under.
     position: u32,
+    /// The calls before it that can have an effect.
+    order: u32,
     guard: Option<ValueId>,
     conditions: Vec<ValueId>,
     loop_depth: u32,
@@ -115,6 +119,7 @@ impl<'a> Builder<'a> {
 
     fn rewind_calls(&mut self, made: usize) -> Vec<(ValueId, ValueId)> {
         let undone = self.calls.made.split_off(made);
+        self.calls.orders.truncate(made);
         for (call, _) in &undone {
             if let Some(count) = self.calls.counts.get_mut(call) {
                 *count -= 1;
@@ -156,6 +161,21 @@ impl<'a> Builder<'a> {
         self.calls.waiting.extend(other.waiting);
     }
 
+    /// The place of `made[at]` among the calls that can have an effect.
+    fn call_order(&mut self, at: usize) -> u32 {
+        while self.calls.orders.len() <= at {
+            let next = match self.calls.orders.last() {
+                None => 0,
+                Some(&last) => {
+                    let (call, _) = self.calls.made[self.calls.orders.len() - 1];
+                    last + u32::from(!self.makes_collection(call))
+                }
+            };
+            self.calls.orders.push(next);
+        }
+        self.calls.orders[at]
+    }
+
     /// The calls made since `from` are now held in a variable or a field.
     pub(super) fn hold_calls(&mut self, from: CallPoint) {
         if from.made == self.calls.made.len() {
@@ -165,12 +185,14 @@ impl<'a> Builder<'a> {
         let conditions = self.conjuncts(&self.path);
         for at in from.made..self.calls.made.len() {
             let (call, value) = self.calls.made[at];
+            let order = self.call_order(at);
             self.calls.bound.insert(call);
             self.calls.held += 1;
             self.calls.waiting.push(WaitingCall {
                 number: self.calls.held,
                 value,
                 position: self.effect_slot,
+                order,
                 guard,
                 conditions: conditions.clone(),
                 loop_depth: self.loop_depth,
@@ -251,6 +273,11 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let marker = self.call_marker(sentinel::CALL_ORDER, last.value, last.position);
+            let marker = if last.order == 0 {
+                marker
+            } else {
+                self.call_marker(sentinel::CALL_ORDER, marker, last.order)
+            };
             let marker = self.guarded_by(last.guard, marker);
             self.calls.markers.push(marker);
             if waiting.is_empty() {
@@ -260,6 +287,21 @@ impl<'a> Builder<'a> {
             let placed = self.calls_in_place(last.value, conditions, last.loop_depth, &waiting);
             waiting = keep_unplaced(waiting, &placed);
         }
+    }
+
+    /// The calls that ran after the first of `waiting`, by value, with their places.
+    fn orders_since(&mut self, waiting: &[WaitingCall]) -> FxHashMap<ValueId, u32> {
+        let mut orders = FxHashMap::default();
+        let first = waiting.iter().map(|call| call.order).min().unwrap_or(0);
+        for at in (0..self.calls.made.len()).rev() {
+            let order = self.call_order(at);
+            if order < first {
+                break;
+            }
+            orders.insert(self.calls.made[at].1, order);
+        }
+        orders.extend(waiting.iter().map(|call| (call.value, call.order)));
+        orders
     }
 
     /// Which of `waiting` run exactly when `value` is evaluated under `conditions`.
@@ -274,6 +316,9 @@ impl<'a> Builder<'a> {
         let Some(floor) = waiting.iter().map(|call| call.value).min() else {
             return placed;
         };
+        let orders = self.orders_since(waiting);
+        // The calls in `value`, the last one to be evaluated first.
+        let mut evaluated: Vec<(ValueId, u32)> = Vec::new();
         let mut by_value: Vec<(ValueId, usize)> = waiting
             .iter()
             .enumerate()
@@ -297,6 +342,7 @@ impl<'a> Builder<'a> {
                 break;
             }
             if !repeated {
+                evaluated.extend(orders.get(&v).map(|&order| (v, order)));
                 let first = by_value.partition_point(|&(value, _)| value < v);
                 let held = by_value[first..].iter().take_while(|it| it.0 == v);
                 for &(_, index) in held {
@@ -345,6 +391,16 @@ impl<'a> Builder<'a> {
                 }
                 (_, args) => stack.extend(args.iter().map(|&arg| (arg, at, repeated))),
             }
+        }
+        // `b = h(x); a = g(x); return f(a, b)` is not `f(g(x), h(x))`.
+        let mut latest = 0;
+        for (value, order) in evaluated.into_iter().rev() {
+            if order < latest {
+                let first = by_value.partition_point(|&(other, _)| other < value);
+                let held = by_value[first..].iter().take_while(|it| it.0 == value);
+                held.for_each(|&(_, index)| placed[index] = false);
+            }
+            latest = latest.max(order);
         }
         placed
     }

@@ -1,0 +1,80 @@
+//! Functions with the same source in the same scope do the same, whatever the source means.
+use super::*;
+
+/// Words that stand for the function itself, its place, or a variable that it keeps to itself.
+fn is_own(lang: Lang, word: &str, before: &str, after: &str) -> bool {
+    match word {
+        "__LINE__"
+        | "__COUNTER__"
+        | "__func__"
+        | "__FUNCTION__"
+        | "__PRETTY_FUNCTION__"
+        | "__method__"
+        | "__callee__" => true,
+        "line" | "column" | "function" => before.ends_with('#') || after.starts_with('!'),
+        "arguments" => matches!(lang, Lang::JavaScript | Lang::TypeScript),
+        "super" => lang == Lang::Ruby,
+        // Not the lifetime.
+        "static" => !before.ends_with('\''),
+        _ => false,
+    }
+}
+
+/// A hash of the source of `root` without its `name`, or `None` if a copy could do something else.
+pub(super) fn digest(
+    il: &Il,
+    root: NodeId,
+    name: Option<&str>,
+    is_redefined: impl Fn(&str) -> bool,
+) -> Option<u64> {
+    let lang = il.meta.lang;
+    let source = std::str::from_utf8(il.source.as_deref()?.bytes()).ok()?;
+    let span = il.node(root).span;
+    let text = source.get(span.start_byte as usize..span.end_byte as usize)?;
+    let named = |(at, word): &(usize, &str)| Some(*word) == name && !text[..*at].ends_with('.');
+    let own = words(text).find(named);
+    // `static` before the name is about access or the type, and equal in both.
+    let inside = own.map_or(0, |(at, word)| at + word.len());
+    let refused = words(text).any(|(at, word)| {
+        is_redefined(word)
+            || (word != "static" || at > inside)
+                && is_own(lang, word, &text[..at], &text[at + word.len()..])
+    });
+    if refused {
+        return None;
+    }
+    const SAME_SOURCE: u64 = 0x5A3E_50CE;
+    let mut hash = SAME_SOURCE;
+    let (head, tail) = own.map_or((text, ""), |(at, word)| {
+        (&text[..at], &text[at + word.len()..])
+    });
+    let before = attributes(&source[..span.start_byte as usize]);
+    for part in before.into_iter().chain([head, tail]) {
+        hash = nose_il::unread_hash(hash, stable_symbol_hash(part));
+    }
+    Some(hash)
+}
+
+/// The words of `text` and where they start.
+fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+    let words = words.filter(|word| !word.is_empty());
+    words.map(|word| (word.as_ptr() as usize - text.as_ptr() as usize, word))
+}
+
+/// The lines right before a function that belong to it, such as `#[test]` or `@cached`.
+fn attributes(before: &str) -> Vec<&str> {
+    let mut lines = before.rsplit('\n');
+    let same_line = lines.next().unwrap_or("").trim();
+    let above = lines
+        .map(str::trim)
+        .take_while(|line| !line.is_empty() && !line.ends_with(['}', ';', '{', ':']));
+    let is_comment = |line: &&str| {
+        let is_rust_attribute = line.starts_with("#[");
+        !line.starts_with(['#', '*']) && !line.starts_with("//") && !line.starts_with("/*")
+            || is_rust_attribute
+    };
+    std::iter::once(same_line)
+        .chain(above.filter(is_comment))
+        .collect()
+}

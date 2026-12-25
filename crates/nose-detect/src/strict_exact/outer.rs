@@ -8,6 +8,8 @@ use super::*;
 use nose_il::UnitKind;
 use std::cell::{OnceCell, RefCell};
 
+mod same_source;
+
 /// The outer names of a function and the scope that gives them their meaning.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OuterNames {
@@ -59,6 +61,26 @@ impl OuterRecorder {
         }
         Some(scope)
     }
+
+    /// Whether no function stands around `function`, whose variables could change in between.
+    fn is_in_type_or_file(&self, il: &Il, function: NodeId) -> bool {
+        let build = || crate::units::build_parent_index(il);
+        let parents = self.parents.get_or_init(build);
+        let around = |node: &NodeId| parents[node.0 as usize];
+        !std::iter::successors(around(&function), around)
+            .any(|node| matches!(il.kind(node), NodeKind::Func | NodeKind::Lambda))
+    }
+
+    /// Whether the text of the file defines `name` anew at some point.
+    fn redefines(&self, il: &Il, name: &str) -> bool {
+        let source = il
+            .source
+            .as_deref()
+            .map_or(&[][..], |source| source.bytes());
+        self.redefined
+            .get_or_init(|| redefined_names(il.meta.lang, source))
+            .contains(name)
+    }
 }
 
 /// Names whose meaning depends on the function that uses them, not on the scope around it.
@@ -78,14 +100,15 @@ const OWN_NAMES: &[&str] = &[
     "callee",
 ];
 
-/// The outer names of the function `root`, if an equal function in the same scope that uses the
-/// same names does the same.
+/// What an equal function in the same scope must share to do the same as `root`: the outer names
+/// and their uses, or else the source.
 pub(crate) fn outer_names(
     il: &Il,
     interner: &Interner,
     facts: &StrictFacts,
     root: NodeId,
     kind: UnitKind,
+    name: Option<&str>,
 ) -> Option<OuterNames> {
     if !matches!(kind, UnitKind::Function | UnitKind::Method) {
         return None;
@@ -97,6 +120,28 @@ pub(crate) fn outer_names(
     ) {
         return None;
     }
+    let by_names = names_and_uses(il, interner, facts, root, kind);
+    let names = by_names.or_else(|| {
+        let undefined = |word: &str| facts.outer.redefines(il, word);
+        let in_type_or_file = facts.outer.is_in_type_or_file(il, root);
+        let plain = !facts.decorated_definition_span(il.node(root).span);
+        (in_type_or_file && plain).then(|| same_source::digest(il, root, name, undefined))?
+    })?;
+    let scope = facts.outer.scope_of(il, root)?;
+    Some(OuterNames {
+        names,
+        scope: (il.node(scope).span.start_byte, scope.0),
+    })
+}
+
+/// A hash of the outer names of `root` and their uses, if nothing else keeps it from a proof.
+fn names_and_uses(
+    il: &Il,
+    interner: &Interner,
+    facts: &StrictFacts,
+    root: NodeId,
+    kind: UnitKind,
+) -> Option<u64> {
     let source = il.source.as_deref()?;
     *facts.outer.names.borrow_mut() = Some(FxHashSet::default());
     let safe = strict_exact_safe_tree(il, interner, facts, root);
@@ -111,21 +156,16 @@ pub(crate) fn outer_names(
     let mut names: Vec<(String, Use)> = names.iter().map(text).collect();
     names.sort_unstable();
     let js = matches!(il.meta.lang, Lang::JavaScript | Lang::TypeScript);
-    let redefined = facts
-        .outer
-        .redefined
-        .get_or_init(|| redefined_names(il.meta.lang, source.bytes()));
     let own = |name: &str| {
         OWN_NAMES.contains(&name)
             || name == "super" && il.meta.lang == Lang::Ruby
             || name == "this" && js && kind != UnitKind::Method
-            || redefined.contains(name.trim_end_matches('!'))
+            || facts.outer.redefines(il, name.trim_end_matches('!'))
     };
     if names.iter().any(|(name, _)| own(name)) {
         return None;
     }
     let span = il.node(root).span;
-    let scope = facts.outer.scope_of(il, root)?;
     let of_type = belongs_to_type(
         il.meta.lang,
         source.bytes().get(span.start_byte as usize..)?,
@@ -138,10 +178,7 @@ pub(crate) fn outer_names(
         hash = nose_il::unread_hash(hash, stable_symbol_hash(&name));
         hash = nose_il::unread_hash(hash, how as u64);
     }
-    Some(OuterNames {
-        names: hash,
-        scope: (il.node(scope).span.start_byte, scope.0),
-    })
+    Some(hash)
 }
 
 /// Whether the call only computes a value from its operands.

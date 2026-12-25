@@ -8,6 +8,8 @@ pub(crate) use support::*;
 
 #[path = "cli/cache.rs"]
 mod cache;
+#[path = "cli/call_order.rs"]
+mod call_order;
 #[path = "cli/commands.rs"]
 mod commands;
 #[path = "cli/declaration_surfaces.rs"]
@@ -28,6 +30,8 @@ mod operand_writes;
 mod outer_names;
 #[path = "cli/query_base.rs"]
 mod query_base;
+#[path = "cli/same_source.rs"]
+mod same_source;
 #[path = "cli/semantic_boundaries.rs"]
 mod semantic_boundaries;
 #[path = "cli/semantic_core.rs"]

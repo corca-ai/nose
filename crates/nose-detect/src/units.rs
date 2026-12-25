@@ -337,7 +337,10 @@ fn pairwise_conditions(
     let name = unit.name.map(|name| ctx.interner.symbol_hash(name));
     let unread = UnreadDigest::of(&ctx.il.unread, range, unused_params, name);
     let outer = (!proven)
-        .then(|| outer_names(ctx.il, ctx.interner, ctx.facts, unit.root, unit.kind))
+        .then(|| {
+            let name = unit.name.map(|name| ctx.interner.resolve(name));
+            outer_names(ctx.il, ctx.interner, ctx.facts, unit.root, unit.kind, name)
+        })
         .flatten();
     (unread, outer)
 }

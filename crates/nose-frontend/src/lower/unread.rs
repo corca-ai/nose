@@ -554,6 +554,10 @@ fn is_declared_name(kind: Kind, field: Field, outer: Kind, in_param: bool) -> bo
         Field::Name | Field::Pattern => {
             in_param && kind.is(Kind::IDENTIFIER) && !kind.is(Kind::TYPE_IDENTIFIER)
         }
+        // `(a, b)` in a language without types, or in a lambda.
+        Field::Other if outer.is(Kind::PARAMETER_LIST) => {
+            kind.is(Kind::IDENTIFIER) && !kind.is(Kind::TYPE_IDENTIFIER)
+        }
         _ => false,
     }
 }
