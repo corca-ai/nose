@@ -20,10 +20,12 @@ use rustc_hash::FxHashMap;
 mod boundaries;
 mod incremental;
 mod line_ranges;
+mod occurrences;
 mod run_floors;
 mod whole_source;
 pub(crate) use incremental::{detect_incremental, IncrementalContiguousState};
 use line_ranges::LineRangeIndex;
+use occurrences::Occurrences;
 pub(crate) use whole_source::detect_whole_sources;
 
 /// One file's normalized-IL token stream, in source (pre-order) order.
@@ -255,10 +257,9 @@ fn loc_seed(
 }
 
 /// Find maximal duplicated runs across all streams and cluster them into groups.
-/// A single forward pass keyed by k-gram hash: the first time a k-gram is seen it is
-/// recorded; a later identical k-gram seeds a match against that first occurrence,
-/// which is extended to its maximal length and (if large enough) emitted. After a
-/// match the pass skips past it, so each duplicated region is reported once and the
+/// A single forward pass keyed by k-gram hash: the first places of a k-gram are recorded; a
+/// later identical k-gram seeds a match against each of them, which is extended to its maximal
+/// length and (if large enough) emitted. After a match the pass skips past the longest, so the
 /// pass stays linear even on highly repetitive code.
 pub(crate) fn detect(
     streams: &[Stream],
@@ -272,7 +273,7 @@ pub(crate) fn detect(
         .map(|stream| kgrams(&stream.tags, k))
         .collect::<Vec<_>>();
     let indices = (0..streams.len()).collect::<Vec<_>>();
-    let (locs, pairs) = detect_primitives(streams, &grams, &indices, k, mint, minl);
+    let (locs, pairs) = detect_primitives(streams, &grams, &indices, mint, minl);
     groups_from_primitives(locs, pairs, streams, trace_accepted_coverage)
 }
 
@@ -280,18 +281,10 @@ pub(in crate::contiguous) fn detect_primitives(
     streams: &[Stream],
     grams: &[Vec<u64>],
     stream_indices: &[usize],
-    k: usize,
     min_tokens: usize,
     min_lines: u32,
 ) -> (Vec<LocSeed>, Vec<(usize, usize)>) {
-    // First occurrence of each k-gram, keyed by (hash, language): `(hash, lang) ->
-    // (stream, pos)`. Keying on language makes the contiguous channel **same-language
-    // by construction** — literal copy-paste (Type-1/2) doesn't cross languages, so a
-    // cross-language "duplicated run" here is a false merge (unrelated code sharing a
-    // normalized-IL token run). Cross-language equivalence is Type-4 and is recovered
-    // by the value-graph channel instead. Per-language keying also stops an unrelated
-    // collision in one language from masking a real same-language match in another.
-    let mut seen: FxHashMap<(u64, nose_il::Lang), (usize, usize)> = FxHashMap::default();
+    let mut seen = Occurrences::default();
     let mut ranges = (0..streams.len()).map(|_| None).collect::<Vec<_>>();
     for &stream in stream_indices {
         ranges[stream] = Some(LineRangeIndex::new(&streams[stream]));
@@ -302,61 +295,67 @@ pub(in crate::contiguous) fn detect_primitives(
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     // Dedup identical (file,start,end) instances to one node id.
     let mut loc_id: FxHashMap<(usize, u32, u32), usize> = FxHashMap::default();
+    let seed = |stream: usize, from: usize, len: usize| {
+        let range = ranges[stream].as_ref();
+        let range = range.expect("a selected stream has a range index");
+        loc_seed(stream, range, streams, from, from + len)
+    };
 
+    let mut runs: Vec<((usize, usize), usize)> = Vec::new();
     for &si in stream_indices {
         let g = &grams[si];
-        let lang = streams[si].lang;
         let floors = run_floors::RunFloors::new(&streams[si]);
         let mut i = 0;
         while i < g.len() {
-            let h = g[i];
-            if let Some(&(sj, j)) = seen.get(&(h, lang)) {
-                // `sj` is the same language as `si` by construction (the key includes
-                // `lang`). Don't match a stream against an overlapping window of itself.
-                let self_overlap = sj == si && i.abs_diff(j) < k;
-                if !self_overlap && floors.could_match(i, min_tokens, min_lines) {
-                    let len = extend(&streams[sj], j, &streams[si], i);
-                    if len >= min_tokens {
-                        // Require the run to contain at least one operation — a flat
-                        // name/field/literal list (prop list, destructure, import/enum list)
-                        // is not extractable logic, however literally it repeats.
-                        let has_op = streams[si].op[i..(i + len).min(streams[si].op.len())]
-                            .iter()
-                            .any(|&o| o);
-                        if has_op {
-                            let lb = loc_seed(
-                                si,
-                                ranges[si]
-                                    .as_ref()
-                                    .expect("selected stream has a range index"),
-                                streams,
-                                i,
-                                i + len,
-                            );
-                            if lb.lines >= min_lines {
-                                let la = loc_seed(
-                                    sj,
-                                    ranges[sj].as_ref().expect("seen stream has a range index"),
-                                    streams,
-                                    j,
-                                    j + len,
-                                );
-                                let a = intern_loc(&mut locs, &mut loc_id, la);
-                                let b = intern_loc(&mut locs, &mut loc_id, lb);
-                                if a != b {
-                                    pairs.push((a, b));
-                                }
-                                // Skip past the matched run in this stream.
-                                i += len.max(1);
-                                continue;
-                            }
-                        }
+            let key = (g[i], streams[si].lang);
+            runs.clear();
+            if floors.could_match(i, min_tokens, min_lines) {
+                for (sj, j) in seen.of(key) {
+                    let mut len = extend(&streams[sj], j, &streams[si], i);
+                    if sj == si {
+                        // A run that repeats at once would match itself, shifted.
+                        len = len.min(i - j);
+                    }
+                    // Require the run to contain at least one operation — a flat
+                    // name/field/literal list (prop list, destructure, import/enum list)
+                    // is not extractable logic, however literally it repeats.
+                    let ops = &streams[si].op;
+                    if len >= min_tokens && ops[i..(i + len).min(ops.len())].contains(&true) {
+                        runs.push(((sj, j), len));
                     }
                 }
-            } else {
-                seen.insert((h, lang), (si, i));
             }
-            i += 1;
+            // Copies that agree for different lengths are different families. In code that
+            // repeats itself, a shorter run inside a longer one is the same copy, shifted.
+            runs.sort_by_key(|&(_, len)| std::cmp::Reverse(len));
+            let longer = std::mem::take(&mut runs);
+            for &((sj, j), len) in &longer {
+                let shifted = |&((stream, from), n): &((usize, usize), usize)| {
+                    stream == sj && from < j + len && j < from + n
+                };
+                if !runs.iter().any(shifted) {
+                    runs.push(((sj, j), len));
+                }
+            }
+            let mut longest = 0;
+            for run in runs.chunk_by(|a, b| a.1 == b.1) {
+                let len = run[0].1;
+                let here = seed(si, i, len);
+                if here.lines < min_lines {
+                    break;
+                }
+                longest = longest.max(len);
+                for &((sj, j), _) in run {
+                    let there = intern_loc(&mut locs, &mut loc_id, seed(sj, j, len));
+                    let here = intern_loc(&mut locs, &mut loc_id, here);
+                    if there != here {
+                        pairs.push((there, here));
+                    }
+                }
+            }
+            seen.add(key, (si, i));
+            // Skip past the matched run in this stream.
+            i += longest.max(1);
         }
     }
 

@@ -170,6 +170,9 @@ break.
 - Keep copies visible that a larger, looser family covers. When the larger one was `shallow` or
   `hidden`, the default list showed neither. Twelve equal lines in two otherwise different functions
   could go missing that way.
+- Find copy-paste that an unrelated place masked. Each fragment was compared only with the first
+  place that starts like it; now with up to eight. A copy that goes on longer than an earlier one is
+  reported in full, and a run no longer overlaps its own copy in repeated code.
 - Score `near` candidates and compare Markdown sections faster, with the same results.
 - Keep the same one of a method and its body, which have the same lines, with and without a cache.
 - `nose verify` says how many of the units that nose calls `exact` it has compared, including

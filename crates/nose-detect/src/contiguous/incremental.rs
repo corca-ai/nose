@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-const STATE_SCHEMA: u32 = 4;
+const STATE_SCHEMA: u32 = 5;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 struct StreamKey {
@@ -99,7 +99,7 @@ pub(crate) fn detect_incremental(
                         grams[member] = kgrams(&streams[member].tags, window);
                     }
                     let (locs, pairs) =
-                        detect_primitives(streams, &grams, &members, window, min_tokens, min_lines);
+                        detect_primitives(streams, &grams, &members, min_tokens, min_lines);
                     (locs, pairs, false)
                 },
                 |(locs, pairs)| (locs, pairs, true),
