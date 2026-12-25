@@ -67,6 +67,9 @@ pub(crate) fn strict_exact_safe_tree(
         }
         // `static int calls = 0;` in a function belongs to that function alone.
         NodeKind::Field if strict_exact_own_static(il, interner, node) => false,
+        NodeKind::Field if nose_semantics::is_outer_place(il, interner, node) => {
+            matches!(il.node(node).payload, Payload::Name(name) if facts.outer.stored(name))
+        }
         // Ruby `raise`/`rescue` exact recovery needs exception propagation,
         // rescue matching, ensure ordering, and non-local-control semantics.
         // Keep those boundaries closed without disabling existing exact

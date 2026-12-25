@@ -66,6 +66,13 @@ break.
   (`from .a import go`, `import "./a"`, `use super::a`) and stand in different directories, for
   Rust paths through different imported modules of one name, for C functions with a `static`
   local variable, and for JavaScript's `const g = a.k; g(x)` and `a.k(x)`, which differ in `this`.
+- Report Python and JavaScript functions as `exact` across files if the names they use from outside
+  are names of the language, such as `isinstance` or `JSON`, and across the classes of one file.
+  Python functions with the same decorators in the same scope can be `exact` too.
+- Fix `exact` claims for functions that store to variables of the same name in different files or
+  functions.
+- Fix `exact` claims for Rust code that differs in `&` or `*` before an argument or the object of
+  a method, such as `(*a).clone()` and `a.clone()`.
 - Tell the names of an unpacking loop apart: `for x, y in a` gave both the same value, so uses of
   `x` and `y` looked alike in `near` as well.
 - Read hexadecimal, octal and binary literals beyond a digit as their value in more languages, so

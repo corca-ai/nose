@@ -81,6 +81,7 @@ pub(super) fn semantic_digest(il: &Il, interner: &Interner) -> ContentDigest {
         canonical_evidence(record, FileId(0)).hash(&mut hasher);
     }
     il.unread.hash(&mut hasher);
+    il.global_names.hash(&mut hasher);
     hasher.finish_digest()
 }
 

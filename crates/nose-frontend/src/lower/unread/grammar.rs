@@ -39,7 +39,11 @@ impl Kind {
     pub(super) const PREPROCESSOR_IF: Self = Self(1 << 20);
     pub(super) const TRY: Self = Self(1 << 21);
     pub(super) const STATEMENT: Self = Self(1 << 22);
-    const KNOWN: Self = Self(1 << 23);
+    pub(super) const ARGUMENTS: Self = Self(1 << 23);
+    pub(super) const MEMBER: Self = Self(1 << 24);
+    /// Rust's `(x)` and `&x`, inside which `x` is still the operand of what is around.
+    pub(super) const WRAPPER: Self = Self(1 << 25);
+    const KNOWN: Self = Self(1 << 26);
 
     pub(super) fn is(self, other: Self) -> bool {
         self.0 & other.0 != 0
@@ -79,6 +83,12 @@ impl Kind {
             ),
             (Self::TEXT, kind == "string_content"),
             (Self::TRY, kind == "try_statement"),
+            (Self::ARGUMENTS, kind == "arguments"),
+            (Self::MEMBER, kind == "field_expression"),
+            (
+                Self::WRAPPER,
+                matches!(kind, "parenthesized_expression" | "reference_expression"),
+            ),
             (Self::STATEMENT, kind.ends_with("_statement")),
             (
                 Self::PREPROCESSOR_IF,

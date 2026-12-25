@@ -9,6 +9,8 @@ pub(crate) struct StrictFacts<'a> {
     decorated_definition_spans: FxHashSet<Span>,
     /// The start of each function whose decorators are part of the comparison.
     known_decorations: FxHashSet<u32>,
+    /// The same for decorators that only mean the same to a function in the same scope.
+    scoped_decorations: FxHashSet<u32>,
     /// Functions that keep a default value.
     keeping_spans: FxHashSet<Span>,
     pub(crate) protocol: ProtocolWords,
@@ -40,6 +42,7 @@ impl<'a> StrictFacts<'a> {
             function_spans: FxHashSet::default(),
             decorated_definition_spans: FxHashSet::default(),
             known_decorations: FxHashSet::default(),
+            scoped_decorations: FxHashSet::default(),
             keeping_spans: FxHashSet::default(),
             protocol: ProtocolWords::of(il, interner),
             receiver_domains: ReceiverDomainEvidenceIndex::new(il, interner),
@@ -49,6 +52,8 @@ impl<'a> StrictFacts<'a> {
         facts.collect_decorated_definition_spans(il);
         let known = il.unread.iter().filter(|it| is_builtin_decoration(it));
         facts.known_decorations = known.map(|piece| piece.start_byte).collect();
+        let scoped = il.unread.iter().filter(|it| is_scoped_decoration(it));
+        facts.scoped_decorations = scoped.map(|piece| piece.start_byte).collect();
         facts.keeping_spans = defaults::kept_by_function(il).into_iter().collect();
         facts.collect_immutable_bindings(il, interner);
         facts.collect_function_bindings(il, interner);
@@ -98,6 +103,13 @@ impl<'a> StrictFacts<'a> {
         self.keeping_spans.contains(&span)
             || self.decorated_definition_spans.contains(&span)
                 && !self.known_decorations.contains(&span.start_byte)
+                && !self.outer.compares_decorators_of(span)
+    }
+
+    /// Whether the decorators of a definition mean the same to its neighbours.
+    pub(super) fn has_scoped_decorators(&self, span: Span) -> bool {
+        self.decorated_definition_spans.contains(&span)
+            && self.scoped_decorations.contains(&span.start_byte)
     }
 
     fn collect_decorated_definition_spans(&mut self, il: &Il) {

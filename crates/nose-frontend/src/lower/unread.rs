@@ -66,7 +66,8 @@ pub(super) fn record_unread_source(
         read: read_spans(il),
         lowered: Lowered::new(il),
         collections: collection_parameters(il),
-        builtin_classes: builtin_classes(il),
+        builtin_classes: assumed::builtin_classes(il),
+        known_calls: assumed::known_rust_calls(il),
         src,
         lang: il.meta.lang,
         aliases,
@@ -110,21 +111,6 @@ fn collection_parameters(il: &Il) -> FxHashSet<u32> {
             EvidenceAnchor::Param { span } => Some(span.start_byte),
             _ => None,
         })
-        .collect()
-}
-
-/// Uses of JavaScript's own `Map`, `Set` and `Promise`, which must be called with `new`.
-fn builtin_classes(il: &Il) -> FxHashSet<u32> {
-    let known = ["Map", "Set", "Promise"].map(stable_symbol_hash);
-    let records = il.evidence.iter().filter(|record| {
-        let EvidenceKind::Symbol(SymbolEvidenceKind::UnshadowedGlobal { name_hash }) = record.kind
-        else {
-            return false;
-        };
-        known.contains(&name_hash) && record.status == EvidenceStatus::Asserted
-    });
-    records
-        .map(|record| record.anchor.span().start_byte)
         .collect()
 }
 
@@ -232,6 +218,8 @@ struct Walk<'a> {
     collections: FxHashSet<u32>,
     /// Where names of classes stand that cannot be called without `new`.
     builtin_classes: FxHashSet<u32>,
+    /// The Rust calls of library functions that nose models, with what `&` means to them.
+    known_calls: FxHashSet<(u32, u32)>,
     src: &'a [u8],
     lang: Lang,
     aliases: &'a Aliases,
@@ -435,6 +423,8 @@ impl Walk<'_> {
         let marker = !word
             && (token.in_param || outer.is(Kind::PARAMETER_LIST))
             && is_parameter_marker(text);
+        // `constructor(public a: A)` stores `a` in a field.
+        let makes_field = role == Role::Modifier && token.in_param && self.lang == Lang::TypeScript;
         let counts = match role {
             Role::Ignored => false,
             Role::Type => {
@@ -442,6 +432,7 @@ impl Walk<'_> {
                     && !self.is_read_type()
                     && !self.is_read_container(token)
             }
+            Role::Modifier if makes_field => word,
             Role::Modifier => word && !is_inert_word(text) && !self.is_access_static(text),
             Role::Code | Role::Binding => {
                 marker
@@ -461,7 +452,7 @@ impl Walk<'_> {
         if role == Role::Type && word {
             self.note_signature(text);
         }
-        if role == Role::Binding || marker && (!self.typed() || text == "...") {
+        if role == Role::Binding || makes_field || marker && (!self.typed() || text == "...") {
             // `f(a, b=1)` and `f(a=1, b)` differ in which parameter has the default.
             let param = self.open.iter().rev().find_map(|open| open.param.as_ref());
             let position = param.map_or(token.position, |param| param.position);

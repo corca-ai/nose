@@ -94,6 +94,9 @@ pub struct IlContents {
     /// behaviour only for units that agree on it.
     #[serde(default)]
     pub unread: Vec<crate::UnreadSource>,
+    /// Hashes of the names that the language gives a meaning and the file nowhere another one.
+    #[serde(default)]
+    pub global_names: Vec<u64>,
 }
 
 impl std::ops::Deref for Il {
@@ -153,6 +156,7 @@ impl Il {
                 suppressed: Vec::new(),
                 evidence: Vec::new(),
                 unread: Vec::new(),
+                global_names: Vec::new(),
             },
             scope_index: std::sync::OnceLock::new(),
             scope_parent_index: std::sync::OnceLock::new(),

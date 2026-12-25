@@ -81,7 +81,10 @@ impl Unread {
             places: unit.unread.imports.places(&unit.path),
             outer: unit
                 .outer
-                .map(|outer| (outer, stable_symbol_hash(&unit.path))),
+                .map(|outer| match outer.mean_the_same_in_every_file() {
+                    true => (outer, 0),
+                    false => (outer, stable_symbol_hash(&unit.path)),
+                }),
         }
     }
 

@@ -70,13 +70,21 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   suspend or leave the function. Whether a function is `async`, a generator or `throws` counts too.
   `near` still matches an async function with its sync twin. `async for`, `async with` and `defer`
   are not modeled and rule out the claim.
-- **Python decorators** other than `@classmethod`, `@staticmethod` and `@property` can do anything
-  with the function, so they rule out the claim. These three must be the same on both sides.
+- **Names of the language**, such as Python's `isinstance` and `ValueError` or JavaScript's `JSON`,
+  mean the same in every file that does nothing but read them. A file that defines or imports the
+  name anywhere, or has a `from a import *`, is left out. So is what depends on its place: `super`,
+  `locals`, `eval`, `__name__`, `require`. Other names from outside mean the same in one scope. In
+  Python and JavaScript a class is no such scope, so methods of two classes in one file can be equal
+  unless they use `super` or a private name (`self.__a`, `this.#a`).
+- **Python decorators** must be the same on both sides. `@classmethod`, `@staticmethod` and
+  `@property` are known everywhere. Any other one can do anything with the function, so it only
+  counts as the same in the same scope, spelled the same, with names that have one value in the
+  file.
 - **The same source** in the same scope of one file does the same, even if nose does not model
   every construct in it. Two such functions that differ only in their name, and in the comments
-  above them, are `exact`. Excluded are functions that stand inside another function, that have a
-  decorator, that keep state of their own (a C `static` variable, a Python default such as
-  `seen=[]`), or whose meaning depends on their place, as above.
+  above them, are `exact`. Excluded are functions that stand inside another function, that keep
+  state of their own (a C `static` variable, a Python default such as `seen=[]`), or whose meaning
+  depends on their place, as above.
 - **Literal values** are handled deliberately on two axes. The *behavioral* fingerprint
   RETAINS behavior-defining literals (`0` ≠ `1`, `true` ≠ `false`, distinct strings/floats) —
   different literals are different behavior. The *structural* fingerprint abstracts them to

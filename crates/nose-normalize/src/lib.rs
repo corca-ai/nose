@@ -188,6 +188,7 @@ pub(crate) fn finalize_rebuild(
     let mut out = builder.finish(new_root, meta, units, cid_names);
     (*out.evidence_mut()) = old.evidence.clone();
     out.edit().unread = old.unread.clone();
+    out.edit().global_names = old.global_names.clone();
     out
 }
 

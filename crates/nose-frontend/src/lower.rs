@@ -164,6 +164,7 @@ mod exits;
 mod expr_helpers;
 mod file;
 pub(crate) mod flat_tree;
+mod global_names;
 mod import_bases;
 mod imports;
 mod library_api_evidence;

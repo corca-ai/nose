@@ -441,3 +441,22 @@ fn a_method_keeps_its_object() {
         &[(true, "g = a.k\nreturn g(b, 1)", "return a.k(b, 1)")],
     );
 }
+
+#[test]
+fn a_rust_reference_selects_the_method() {
+    check_bodies(
+        "reference_rust",
+        "rs",
+        "fn NAME(a: A, g: G) -> B {",
+        &[
+            (false, "(&a).c(1, 2)", "(*a).c(1, 2)"),
+            (false, "(&a).c(1, 2)", "a.c(1, 2)"),
+            (false, "g.c(&a, 2)", "g.c(*a, 2)"),
+            (false, "(*a).clone().c(g, 1)", "a.clone().c(g, 1)"),
+            (false, "vec![&a].c(g, 1)", "vec![a].c(g, 1)"),
+            (true, "vec![&a].c(g, 1)", "vec![ &a ].c(g, 1)"),
+            (true, "g.c((*a).k, 2)", "g.c(a.k, 2)"),
+            (true, "(*a).k * 2 + 1", "a.k * 2 + 1"),
+        ],
+    );
+}

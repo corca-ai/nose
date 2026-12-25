@@ -5,9 +5,10 @@
 //! orchestration in `units.rs`; proof policy lives here.
 
 use nose_il::{
-    is_builtin_decoration, stable_symbol_hash, Builtin, CallTargetEvidenceKind, EffectEvidenceKind,
-    EvidenceAnchor, EvidenceKind, HoFKind, Il, Interner, Lang, LitClass, NodeId, NodeKind, Op,
-    Payload, SourceBindingKind, SourceComprehensionKind, SourceFactKind, Span, Symbol,
+    is_builtin_decoration, is_scoped_decoration, stable_symbol_hash, Builtin,
+    CallTargetEvidenceKind, EffectEvidenceKind, EvidenceAnchor, EvidenceKind, HoFKind, Il,
+    Interner, Lang, LitClass, NodeId, NodeKind, Op, Payload, SourceBindingKind,
+    SourceComprehensionKind, SourceFactKind, Span, Symbol,
 };
 use nose_normalize::{module_facts::collect_module_mutations, ProtocolWords};
 use nose_semantics::{

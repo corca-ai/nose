@@ -19,13 +19,23 @@ pub enum UnreadKind {
     Place,
 }
 
-/// The high half of [`builtin_decoration`].
+/// The high half of [`builtin_decoration`] and of [`scoped_decoration`].
 const BUILTIN_DECORATION: u64 = 0xDEC0_AA7E;
+const SCOPED_DECORATION: u64 = 0xDEC0_5C0E;
 
 /// What stands at the start of a function whose decorators, joined in `text`, lowering knows.
 pub fn builtin_decoration(text: &[u8]) -> u64 {
     let text = String::from_utf8_lossy(text);
     BUILTIN_DECORATION << 32 | stable_symbol_hash(&text) >> 32
+}
+
+/// The same for decorators that mean the same everywhere in their scope, whatever that is.
+pub fn scoped_decoration(text: &str) -> u64 {
+    SCOPED_DECORATION << 32 | stable_symbol_hash(text) >> 32
+}
+
+pub fn is_scoped_decoration(piece: &UnreadSource) -> bool {
+    piece.kind == UnreadKind::Binding && piece.text >> 32 == SCOPED_DECORATION
 }
 
 pub fn is_builtin_decoration(piece: &UnreadSource) -> bool {
