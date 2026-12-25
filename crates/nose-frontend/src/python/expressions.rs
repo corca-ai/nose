@@ -81,7 +81,8 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "list_splat" | "dictionary_splat" => lower_splat(lo, node),
         // Splat PATTERNS (assignment targets like `a, *rest = xs`) strip to the inner
         // expression — they are bind sites, not call arguments.
-        "list_splat_pattern" | "dictionary_splat_pattern" => first_semantic_named_child(node)
+        "list_splat_pattern" => lower_splat(lo, node),
+        "dictionary_splat_pattern" => first_semantic_named_child(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         // A standalone dict-comprehension `pair` (`{k: v for ...}`) is the loop
@@ -118,7 +119,7 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
             .unwrap_or_else(|| lo.empty_block(span)),
         "yield" => {
             let value = first_semantic_named_child(node).map(|c| lower_expr(lo, c));
-            lo.yield_boundary(span, value)
+            lo.yield_boundary(node, value)
         }
         _ => {
             let kids: Vec<NodeId> = semantic_named_children(node)
@@ -314,7 +315,7 @@ pub(super) fn lower_splat(lo: &mut Lowering, node: TsNode) -> NodeId {
     let inner = first_semantic_named_child(node)
         .map(|c| lower_expr(lo, c))
         .unwrap_or_else(|| lo.empty_block(span));
-    let mark = lo.sym(if node.kind() == "list_splat" {
+    let mark = lo.sym(if node.kind().starts_with("list_splat") {
         "*"
     } else {
         "**"

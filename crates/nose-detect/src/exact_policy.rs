@@ -63,6 +63,8 @@ pub(crate) fn same_unread(a: &UnitFeat, b: &UnitFeat) -> bool {
 pub(crate) struct Unread {
     pub types: Option<Lang>,
     pub digest: UnreadDigest,
+    /// Where its relative imports start from.
+    pub places: u64,
     /// Outer names and the file they are used in.
     pub outer: Option<(OuterNames, u64)>,
 }
@@ -76,6 +78,7 @@ impl Unread {
         Self {
             types: Some(type_system(unit.lang)),
             digest,
+            places: unit.unread.imports.places(&unit.path),
             outer: unit
                 .outer
                 .map(|outer| (outer, stable_symbol_hash(&unit.path))),
@@ -84,8 +87,10 @@ impl Unread {
 
     pub(crate) fn agrees(self, other: Self) -> bool {
         self.outer == other.outer
+            && self.places == other.places
             && self.digest.assumed == other.digest.assumed
             && self.digest.binding == other.digest.binding
+            && self.digest.protocol == other.digest.protocol
             && (self.digest.meaning == other.digest.meaning || self.types != other.types)
     }
 }

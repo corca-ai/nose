@@ -76,6 +76,33 @@ impl<'a> Builder<'a> {
         )
     }
 
+    /// `x?` in Rust, `try x` in Swift and `yield x`: the operand is computed, and then the function
+    /// may stop here for good or until its caller goes on.
+    pub(in crate::value_graph) fn is_stopping_operator(&self, payload: &Payload) -> bool {
+        let Payload::Name(name) = payload else {
+            return false;
+        };
+        let name = self.interner.resolve(*name);
+        matches!(name, "try" | "try!" | "try?" | "yield" | "yield_from")
+    }
+
+    /// The value of such an operator or of `await`. When it runs matters as it does for a call.
+    fn stopping_value(&mut self, expr: NodeId, env: &FxHashMap<u32, ValueId>) -> ValueId {
+        let Payload::Name(name) = self.il.node(expr).payload else {
+            return self.mk(ValOp::Opaque(0), vec![]);
+        };
+        let mut args = vec![self.sentinel_const(self.interner.symbol_hash(name))];
+        for &operand in self.il.children(expr) {
+            args.push(self.eval(operand, env));
+        }
+        let value = self.mk(ValOp::Call(0), args);
+        self.call_made(expr, value)
+    }
+
+    pub(in crate::value_graph) fn raw_is(&self, node: NodeId, word: &str) -> bool {
+        matches!(self.il.node(node).payload, Payload::Name(name) if self.interner.resolve(name) == word)
+    }
+
     pub(in crate::value_graph) fn async_protocol_value(&mut self, operand: ValueId) -> ValueId {
         if self.await_transparent {
             operand
@@ -157,6 +184,15 @@ impl<'a> Builder<'a> {
             // the witness build so async/sync twins can be labeled `async-mirror`. The fingerprint
             // build stays transparent for near-channel recall, while exact admission remains
             // closed because the original IL is still `Raw`.
+            NodeKind::Raw if self.await_is_exact && self.raw_is(expr, "await") => {
+                self.stopping_value(expr, env)
+            }
+            // It runs later, on what it reads here.
+            NodeKind::Raw if self.await_is_exact && self.raw_is(expr, "async_block") => {
+                let hash = self.valued_subtree_hash(expr);
+                let captured = self.captured_values(expr, env);
+                self.mk(ValOp::Opaque(hash), captured)
+            }
             NodeKind::Raw if self.is_async_protocol_raw(&node.payload) => {
                 let operand = self
                     .il
@@ -165,6 +201,9 @@ impl<'a> Builder<'a> {
                     .map(|&v| self.eval(v, env))
                     .unwrap_or_else(|| self.mk(ValOp::Opaque(VG_PROTOCOL_AWAIT), vec![]));
                 self.async_protocol_value(operand)
+            }
+            NodeKind::Raw if self.is_stopping_operator(&node.payload) => {
+                self.stopping_value(expr, env)
             }
             // Any other unlowered / unhandled construct — notably `Raw`, which wraps a
             // macro, C compound literal, `#ifdef`, parse-ERROR, etc. Key it by its full

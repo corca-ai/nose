@@ -62,6 +62,16 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   variable and also calls or changes something stays `similar`, since the call may change the
   variable. So does one whose names depend on its place, such as `__func__`, Ruby's `super` or a
   macro that is redefined in between.
+- **Imported names** stand for what the import says, so two files that import the same module
+  may use it in `exact` functions. An import relative to the file counts with its place:
+  `from .a import go`, `import "./a"` and `use super::a` name the same only in files of the same
+  directory (for `..`, of the same parent directory), and `use crate::a` only in one crate.
+- **`await`, `yield` and `try`** count with the place where they stand, like a call: they can
+  suspend or leave the function. Whether a function is `async`, a generator or `throws` counts too.
+  `near` still matches an async function with its sync twin. `async for`, `async with` and `defer`
+  are not modeled and rule out the claim.
+- **Python decorators** other than `@classmethod`, `@staticmethod` and `@property` can do anything
+  with the function, so they rule out the claim. These three must be the same on both sides.
 - **The same source** in the same scope of one file does the same, even if nose does not model
   every construct in it. Two such functions that differ only in their name, and in the comments
   above them, are `exact`. Excluded are functions that stand inside another function, that have a

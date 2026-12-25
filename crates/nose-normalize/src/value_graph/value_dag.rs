@@ -526,10 +526,7 @@ pub fn value_dag(
     context: Option<&ValueFingerprintContext>,
     referents: &FileReferents,
 ) -> ValueDag {
-    let mut b = match context {
-        Some(ctx) => Builder::new_with_context(il, interner, ctx),
-        None => Builder::new(il, interner),
-    };
+    let mut b = Builder::for_context(il, interner, context);
     // The witness build keeps the `await` wrapper visible (vs the fingerprint build's transparency)
     // so the graded anti-unification can align an async fn with its sync twin and label it
     // `async-mirror` — see `crates/nose-detect/src/witness/anti_unify.rs`.

@@ -16,6 +16,8 @@ mod commands;
 mod declaration_surfaces;
 #[path = "cli/exact_fragments.rs"]
 mod exact_fragments;
+#[path = "cli/exact_operands.rs"]
+mod exact_operands;
 #[path = "cli/generated_surfaces.rs"]
 mod generated_surfaces;
 #[path = "cli/hidden_copies.rs"]

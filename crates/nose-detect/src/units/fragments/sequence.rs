@@ -9,7 +9,7 @@ use super::loop_effect::{
 use super::{exact_conditional_fragment_root, exact_expr_statement_fragment_root};
 use crate::il_utils::{
     empty_or_single_block_child, if_branch_blocks, local_nontrivial_assignment,
-    local_nontrivial_assignment_chain, node_mentions_any_cid, EmptyOrSingleChild,
+    local_nontrivial_assignment_chain, node_mentions_any_cid,
 };
 use nose_il::{Il, Interner, NodeId, NodeKind, Payload};
 use nose_semantics::exact_non_overloadable_index_assignment_parts;
@@ -258,12 +258,12 @@ fn empty_or_single_direct_exact_effect_block(
     interner: &Interner,
     node: NodeId,
 ) -> Option<bool> {
-    match empty_or_single_block_child(il, node)? {
-        EmptyOrSingleChild::Empty => Some(false),
-        EmptyOrSingleChild::Single(child) => {
-            exact_direct_effect_statement_root(il, interner, child).then_some(true)
-        }
-    }
+    let statements = empty_or_single_block_child(il, node)?;
+    let is_effect = |&it: &NodeId| exact_direct_effect_statement_root(il, interner, it);
+    statements
+        .iter()
+        .all(is_effect)
+        .then_some(!statements.is_empty())
 }
 
 fn exact_direct_effect_statement_root(il: &Il, interner: &Interner, node: NodeId) -> bool {

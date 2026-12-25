@@ -8,8 +8,8 @@
 //! annotations and generics are not modeled (Java is statically typed).
 
 use crate::lower::{
-    common_bin_op, first_named_non_comment, is_comparison, is_hex_or_binary,
-    last_named_non_comment, Lowering, NumberUse,
+    common_bin_op, first_named_non_comment, has_exact_value, is_comparison, last_named_non_comment,
+    Lowering, NumberUse,
 };
 use nose_il::{
     stable_symbol_hash, EvidenceAnchor, EvidenceKind, FileId, Il, ImportEvidenceKind, Interner,

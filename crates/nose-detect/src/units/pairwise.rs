@@ -14,7 +14,7 @@ pub(super) fn conditions(
     let span = ctx.il.node(unit.root).span;
     let range = (span.start_byte, span.end_byte);
     let name = unit.name.map(|name| ctx.interner.symbol_hash(name));
-    let unread = UnreadDigest::of(&ctx.il.unread, range, unused_params, name);
+    let mut unread = UnreadDigest::of(&ctx.il.unread, range, unused_params, name);
     let rich = exact_value_rich(value.len());
     let open = if rich { !proven } else { nodes >= SOURCE_MIN };
     let needs_more = open && unit.fragment_kind.is_none();
@@ -28,5 +28,9 @@ pub(super) fn conditions(
         }
         (rich || by_source).then_some(outer)
     });
+    if proven && rich || outer.is_some() {
+        let words = &ctx.facts.protocol;
+        unread.protocol = words.digest(ctx.il, unit.root, ctx.interner, ctx.value_context);
+    }
     (unread, outer)
 }

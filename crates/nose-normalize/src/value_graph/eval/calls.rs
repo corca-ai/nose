@@ -70,8 +70,41 @@ impl<'a> Builder<'a> {
         if let Payload::Builtin(b) = payload {
             return self.mk(ValOp::Call(builtin_tag(b)), positional);
         }
+        if let (Some(&callee), Some(function)) = (kids.first(), positional.first_mut()) {
+            *function = self.with_receiver(callee, *function, env);
+        }
         let call = self.mk(ValOp::Call(0), positional);
         self.call_made(expr, call)
+    }
+
+    /// What a call of `function` runs. In JavaScript `a.k(x)` runs `a.k` with `a` as `this`, which
+    /// neither `const g = a.k; g(x)` nor, after `a.k = h`, `h(x)` does.
+    fn with_receiver(
+        &mut self,
+        callee: NodeId,
+        function: ValueId,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> ValueId {
+        const DETACHED: u64 = 0xDE7A_C4ED;
+        const METHOD: u64 = 0x3E74_0D0F;
+        if !js_like_lang(self.il.meta.lang) {
+            return function;
+        }
+        let op = &self.nodes[function as usize].op;
+        let is_member = matches!(op, ValOp::Field(_) | ValOp::Index);
+        let is_place = matches!(self.il.kind(callee), NodeKind::Field | NodeKind::Index);
+        let is_import = matches!(
+            op,
+            ValOp::ImportBinding { .. } | ValOp::ImportNamespace { .. }
+        );
+        match self.il.children(callee).first() {
+            _ if is_member == is_place || is_import => function,
+            Some(&receiver) if is_place => {
+                let receiver = self.eval(receiver, env);
+                self.mk(ValOp::Opaque(METHOD), vec![function, receiver])
+            }
+            _ => self.mk(ValOp::Opaque(DETACHED), vec![function]),
+        }
     }
     fn eval_builtin_predicate_call(
         &mut self,

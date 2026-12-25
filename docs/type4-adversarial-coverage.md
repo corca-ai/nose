@@ -81,7 +81,7 @@ readiness blockers; they are not hidden behind the focused-case manifest linkage
 
 The axis/language gate is stricter than the planning matrix. A cell receives exact credit only
 when every executable positive converges and at least one adjacent hard negative stays split.
-The current registry records 24 Tier-A axes, 104 exact axis/language cells, and 55 explicitly
+The current registry records 24 Tier-A axes, 108 exact axis/language cells, and 51 explicitly
 closed applicable cells. It aggregates every producer for a cell, so one successful spelling
 cannot hide another producer's recall gap. Two attackers stay distinct: a blind `nose verify`
 pass over the 483-unit focused probe corpus (321 interpretable, 162 explicitly excluded), and

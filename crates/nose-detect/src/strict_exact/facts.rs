@@ -7,6 +7,11 @@ pub(crate) struct StrictFacts<'a> {
     function_roots: FxHashSet<NodeId>,
     function_spans: FxHashSet<Span>,
     decorated_definition_spans: FxHashSet<Span>,
+    /// The start of each function whose decorators are part of the comparison.
+    known_decorations: FxHashSet<u32>,
+    /// Functions that keep a default value.
+    keeping_spans: FxHashSet<Span>,
+    pub(crate) protocol: ProtocolWords,
     receiver_domains: ReceiverDomainEvidenceIndex<'a>,
     pub(super) outer: OuterRecorder,
     /// Markup in code whose meaning depends on variables that it holds as text.
@@ -34,13 +39,17 @@ impl<'a> StrictFacts<'a> {
             function_roots: FxHashSet::default(),
             function_spans: FxHashSet::default(),
             decorated_definition_spans: FxHashSet::default(),
+            known_decorations: FxHashSet::default(),
+            keeping_spans: FxHashSet::default(),
+            protocol: ProtocolWords::of(il, interner),
             receiver_domains: ReceiverDomainEvidenceIndex::new(il, interner),
             outer: OuterRecorder::default(),
             open_markup: open_markup(il, interner),
         };
         facts.collect_decorated_definition_spans(il);
-        let kept = defaults::kept_by_function(il);
-        facts.decorated_definition_spans.extend(kept);
+        let known = il.unread.iter().filter(|it| is_builtin_decoration(it));
+        facts.known_decorations = known.map(|piece| piece.start_byte).collect();
+        facts.keeping_spans = defaults::kept_by_function(il).into_iter().collect();
         facts.collect_immutable_bindings(il, interner);
         facts.collect_function_bindings(il, interner);
         facts
@@ -81,7 +90,14 @@ impl<'a> StrictFacts<'a> {
 
     /// Whether a definition is more than its body: it has a decorator or keeps a default value.
     pub(super) fn decorated_definition_span(&self, span: Span) -> bool {
-        self.decorated_definition_spans.contains(&span)
+        self.decorated_definition_spans.contains(&span) || self.keeping_spans.contains(&span)
+    }
+
+    /// Whether that keeps the definition from a comparison by its body.
+    pub(super) fn is_more_than_its_body(&self, span: Span) -> bool {
+        self.keeping_spans.contains(&span)
+            || self.decorated_definition_spans.contains(&span)
+                && !self.known_decorations.contains(&span.start_byte)
     }
 
     fn collect_decorated_definition_spans(&mut self, il: &Il) {

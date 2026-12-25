@@ -13,7 +13,7 @@ use super::oracle::free_input_cids;
 use super::{Exit, FragmentKind};
 use crate::il_utils::{
     empty_or_single_block_child, if_branch_blocks, local_nontrivial_assignment,
-    local_nontrivial_assignment_chain, node_mentions_any_cid as mentions_any, EmptyOrSingleChild,
+    local_nontrivial_assignment_chain, node_mentions_any_cid as mentions_any,
 };
 use nose_il::{Il, Interner, NodeId, NodeKind, Payload};
 use nose_semantics::{
@@ -163,10 +163,10 @@ fn empty_or_single_direct_effect_block(
     interner: &Interner,
     node: NodeId,
 ) -> Option<Option<EffectSite>> {
-    match empty_or_single_block_child(il, node)? {
-        EmptyOrSingleChild::Empty => Some(None),
-        EmptyOrSingleChild::Single(child) => direct_effect_site(il, interner, child).map(Some),
-    }
+    let statement = empty_or_single_block_child(il, node)?.first();
+    statement.map_or(Some(None), |&it| {
+        direct_effect_site(il, interner, it).map(Some)
+    })
 }
 
 fn direct_effect_site(il: &Il, interner: &Interner, node: NodeId) -> Option<EffectSite> {

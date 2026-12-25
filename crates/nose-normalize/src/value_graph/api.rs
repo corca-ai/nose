@@ -266,10 +266,7 @@ pub fn region_fingerprint_and_contracts(
     interner: &Interner,
     context: Option<&ValueFingerprintContext>,
 ) -> (Vec<u64>, Vec<(u32, u32)>) {
-    let mut b = match context {
-        Some(context) => Builder::new_with_context(il, interner, context),
-        None => Builder::new(il, interner),
-    };
+    let mut b = Builder::for_context(il, interner, context);
     b.region_header = header.to_vec();
     b.build_unit_with_context(root, context);
     finish_fingerprint_contracts(b)

@@ -183,8 +183,9 @@ pub(super) fn strict_exact_in_membership_collection_safe(
     match il.kind(node) {
         NodeKind::Seq => strict_exact_membership_collection_safe(il, interner, facts, node),
         NodeKind::Call => strict_exact_collection_factory_call_safe(il, interner, facts, node),
-        NodeKind::Var => {
-            matches!(il.node(node).payload, Payload::Name(name) if facts.exact_value_name(name))
+        // Whatever `x in xs` asks of a value nobody knows, it asks the same of the same value.
+        NodeKind::Var | NodeKind::Field | NodeKind::Index => {
+            strict_exact_safe_tree(il, interner, facts, node)
         }
         _ => false,
     }

@@ -129,7 +129,10 @@ func run() async throws {
         .iter()
         .enumerate()
         .filter_map(|(idx, node)| match node.payload {
-            Payload::Name(sym) if node.kind == NodeKind::Raw && interner.resolve(sym) == "try" => {
+            Payload::Name(sym)
+                if node.kind == NodeKind::Raw
+                    && ["try", "try?", "try!"].contains(&interner.resolve(sym)) =>
+            {
                 Some(NodeId(idx as u32))
             }
             _ => None,

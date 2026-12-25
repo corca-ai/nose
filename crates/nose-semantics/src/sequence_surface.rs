@@ -51,6 +51,25 @@ pub fn sequence_surface_kind_for_tag(lang: Lang, tag: Option<&str>) -> Option<Se
     }
 }
 
+/// The tag of a sequence, if it has one.
+fn seq_tag<'i>(il: &Il, interner: &'i Interner, node: NodeId) -> Option<Option<&'i str>> {
+    match il.node(node).payload {
+        _ if il.kind(node) != NodeKind::Seq => None,
+        Payload::None => Some(None),
+        Payload::Name(name) => Some(Some(interner.resolve(name))),
+        _ => None,
+    }
+}
+
+/// What the tag of a sequence says that it is; evidence has to agree.
+pub fn sequence_surface_kind_by_tag(
+    il: &Il,
+    interner: &Interner,
+    node: NodeId,
+) -> Option<SequenceSurfaceKind> {
+    sequence_surface_kind_for_tag(il.meta.lang, seq_tag(il, interner, node)?)
+}
+
 pub(super) fn seq_surface_contract_for_tag(
     lang: Lang,
     tag: Option<&str>,
@@ -143,15 +162,8 @@ pub fn seq_surface_contract_for_node(
     interner: &Interner,
     node: NodeId,
 ) -> Option<SeqSurfaceContract> {
-    if il.kind(node) != NodeKind::Seq {
-        return None;
-    }
-    let raw_tag = match il.node(node).payload {
-        Payload::None => None,
-        Payload::Name(name) => Some(interner.resolve(name)),
-        _ => return None,
-    };
-    let (raw_kind, raw_contract) = seq_surface_contract_for_tag(il.meta.lang, raw_tag)?;
+    let tag = seq_tag(il, interner, node)?;
+    let (raw_kind, raw_contract) = seq_surface_contract_for_tag(il.meta.lang, tag)?;
     match sequence_surface_evidence_at_sequence_span(il, il.node(node).span) {
         EvidenceResolution::Found(kind) if kind == raw_kind => Some(raw_contract),
         EvidenceResolution::Found(_)
@@ -223,15 +235,7 @@ pub(super) fn sequence_surface_evidence_matches_node(
     node: NodeId,
     expected: SequenceSurfaceKind,
 ) -> bool {
-    if il.kind(node) != NodeKind::Seq {
-        return false;
-    }
-    let raw_tag = match il.node(node).payload {
-        Payload::None => None,
-        Payload::Name(name) => Some(interner.resolve(name)),
-        _ => return false,
-    };
-    if sequence_surface_kind_for_tag(il.meta.lang, raw_tag) != Some(expected) {
+    if sequence_surface_kind_by_tag(il, interner, node) != Some(expected) {
         return false;
     }
     matches!(

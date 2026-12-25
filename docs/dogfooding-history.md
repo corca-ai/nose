@@ -2532,3 +2532,19 @@ was there before:
 None is a new copy, and the value-graph walk stays the first extraction candidate. The budget moves
 from forty-eight down to forty-three to match the reviewed set. New, missing and over-budget
 relations still fail.
+
+## Calls, waits and unpacking in exact claims (2026-12-25)
+
+nose now models calls on any value, `await`, `yield`, `?` and the parts that a loop takes its
+elements apart into. In the repository's own code this first ended three relations of the reviewed
+set and showed seven others. Three of the seven were removed: the small dispatch functions of the
+exact fragments share the statements of a short block, the readers of a sequence tag share one
+function, and value-graph builders come from one constructor. The other four join code that was
+there before:
+
+- the two `lower_expr_rest` tables of Java and JavaScript, with another shared part;
+- the two registries of Java factories, the comparison patterns of `selection.rs` and
+  `reductions.rs`, and the call evaluation of the interpreter.
+
+None is a new copy. The budget moves from forty-three to forty-four to match the reviewed set. New,
+missing and over-budget relations still fail.

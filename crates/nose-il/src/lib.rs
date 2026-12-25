@@ -56,4 +56,7 @@ pub use unit_facets::{
 
 mod source;
 pub use source::{ContentDigest, SourceDocument, SourceRegion};
-pub use unread::{unread_hash, UnreadDigest, UnreadKind, UnreadSource};
+pub use unread::{
+    builtin_decoration, is_builtin_decoration, unread_hash, ImportBase, UnreadDigest, UnreadKind,
+    UnreadSource,
+};

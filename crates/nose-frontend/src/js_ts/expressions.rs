@@ -244,7 +244,7 @@ fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
             .unwrap_or_else(|| lo.empty_block(span)),
         "yield_expression" => {
             let value = first_named_non_comment(node).map(|c| lower_expr(lo, c));
-            lo.yield_boundary(span, value)
+            lo.yield_boundary(node, value)
         }
         _ => lower_expr_tail(lo, node, span),
     }

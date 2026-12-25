@@ -84,7 +84,7 @@
       "javascript": "unsupported",
       "python": "covered",
       "ruby": "unsupported",
-      "rust": "unsupported",
+      "rust": "covered",
       "swift": "covered",
       "typescript": "unsupported"
     },
@@ -172,7 +172,7 @@
       "javascript": "covered",
       "python": "covered",
       "ruby": "unsupported",
-      "rust": "unsupported",
+      "rust": "covered",
       "swift": "covered",
       "typescript": "covered"
     },
@@ -183,7 +183,7 @@
       "javascript": "unsupported",
       "python": "covered",
       "ruby": "unsupported",
-      "rust": "unsupported",
+      "rust": "covered",
       "swift": "unsupported",
       "typescript": "unsupported"
     },
@@ -194,7 +194,7 @@
       "javascript": "covered",
       "python": "unsupported",
       "ruby": "unsupported",
-      "rust": "unsupported",
+      "rust": "covered",
       "swift": "covered",
       "typescript": "covered"
     },
@@ -424,7 +424,7 @@
     },
     "rust": {
       "applicable": 25,
-      "covered": 12
+      "covered": 16
     },
     "swift": {
       "applicable": 25,

@@ -17,7 +17,7 @@
     "path-bail": 0,
     "uninterpretable": 160
   },
-  "product_crates_tree": "a82ba78767e4c08004a73ca2de488d1a47d7992e",
+  "product_crates_tree": "991045d8c6bd82f7552f32ae01a9f392cf0185fd",
   "product_dependencies": {
     "Cargo.lock": "e19d39b25c17f8d5afc5911d623b7e2b27243e41",
     "Cargo.toml": "bfcd38c179dd5e4ba10f6755aee284536735bc5c",
@@ -25,7 +25,7 @@
   },
   "schema_version": 1,
   "summary": {
-    "admission_rejections": 28,
+    "admission_rejections": 15,
     "canon_checked": 267,
     "excluded_units": 162,
     "interpretable_units": 321,

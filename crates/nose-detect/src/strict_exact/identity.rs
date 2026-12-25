@@ -48,6 +48,7 @@ pub(super) fn strict_exact_callee_identity(
         NodeKind::Field => {
             let exact_receiver = il.children(callee).first().is_some_and(|&receiver| {
                 strict_exact_callee_receiver_identity(il, facts, receiver)
+                    || strict_exact_safe_tree(il, interner, facts, receiver)
             });
             if !matches!(il.node(callee).payload, Payload::Name(_)) {
                 return false;
@@ -69,6 +70,11 @@ pub(super) fn strict_exact_callee_identity(
                 ) => false,
                 CallTargetEvidenceStatus::Missing => exact_receiver,
             }
+        }
+        // `f(x)(y)` and `handlers[i](x)` call the value that the inner expression gives.
+        NodeKind::Call | NodeKind::Index => {
+            matches!(target_status, CallTargetEvidenceStatus::Missing)
+                && strict_exact_safe_tree(il, interner, facts, callee)
         }
         _ => false,
     }

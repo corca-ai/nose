@@ -371,12 +371,9 @@ impl<'a> Builder<'a> {
             // subset sum merges with the full sum — a soundness bug).
             let iv = self.eval(it, env);
             let e = self.elem(iv);
-            let mut cids = self.pattern_cids(pat);
-            if cids.is_empty() {
-                cids.push(NO_LOOP_VARIABLE);
-            }
-            for cid in cids {
-                pattern_bindings.push((cid, e));
+            self.bind_parts(pat, e, pattern_bindings);
+            if pattern_bindings.is_empty() {
+                pattern_bindings.push((NO_LOOP_VARIABLE, e));
             }
         }
     }

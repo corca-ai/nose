@@ -40,7 +40,7 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "initializer_pair" => lower_designated_initializer(lo, node),
         "field_designator" | "subscript_designator" => lo.var(lo.text(node), span),
         // `offsetof(T, m)` is a compile-time integer constant (like sizeof).
-        "offsetof_expression" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Int), span, &[]),
+        "offsetof_expression" => lower_layout_constant(lo, node),
         // These can appear under parser `ERROR` or macro-adjacent wrappers in large
         // real-world headers. Reuse statement/item lowering for the child structure while
         // leaving the enclosing `ERROR` Raw in place as the honest parse-boundary marker.
@@ -118,9 +118,8 @@ fn lower_expr_core(lo: &mut Lowering, node: TsNode, span: Span) -> Option<NodeId
         // `parenthesized_expression`; lower its body as a Block so the inner
         // statements route through `lower_stmt` instead of falling to Raw.
         "compound_statement" => lower_block(lo, node),
-        // `sizeof x` / `sizeof(T)` is a compile-time integer constant; the operand is
-        // often a type (which would itself be Raw), so lower to an int literal.
-        "sizeof_expression" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Int), span, &[]),
+        // `sizeof x` / `sizeof(T)` is a compile-time integer constant.
+        "sizeof_expression" => lower_layout_constant(lo, node),
         "identifier" | "field_identifier" | "type_identifier" => {
             if lo.text(node) == "NULL" {
                 lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[])
@@ -232,6 +231,14 @@ fn lower_designated_initializer(lo: &mut Lowering, node: TsNode) -> NodeId {
     let value = lower_expr(lo, value);
     lo.tagged_operand(&format!("c_initializer {}", place.join(" ")), span, value)
 }
+/// `sizeof x` or `offsetof(T, m)`: an integer that the compiler takes from the types it spells. The
+/// operand is not evaluated.
+fn lower_layout_constant(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
+    let place = lo.add(NodeKind::Lit, Payload::LitInt(0), span, &[]);
+    let spelling = lo.type_spelling(node);
+    lo.tagged_operand(&format!("c_layout {spelling}"), span, place)
+}
 pub(super) fn lower_number_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let t = lo.text(node);
@@ -253,8 +260,7 @@ pub(super) fn lower_number_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
     let digits = lower.trim_end_matches(['u', 'l']);
     let suffix = &lower[digits.len()..];
     let is_unsigned = suffix.contains('u');
-    // Hex and binary literals have no exact value in the IL.
-    let has_value = !is_hex_or_binary(digits);
+    let has_value = has_exact_value(digits);
     // The grammar reads the sign of `-1u` as a part of the literal.
     let wraps = is_unsigned && digits.starts_with('-');
     if suffix.is_empty() || !has_value || (!wraps && c_is_converted(node, is_unsigned)) {

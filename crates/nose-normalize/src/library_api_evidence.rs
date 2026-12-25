@@ -26,7 +26,7 @@ use nose_semantics::{
     library_property_builtin_contract, library_rust_option_none_sentinel_contract,
     library_rust_option_some_constructor_contract, library_rust_result_err_constructor_contract,
     library_rust_result_ok_constructor_contract,
-    proven_receiver_method_api_contract_for_call_with_cache, sequence_surface_kind_for_tag,
+    proven_receiver_method_api_contract_for_call_with_cache, sequence_surface_kind_by_tag,
     LibraryApiCalleeContract, LibraryApiContractId, LibraryApiDependencyCache,
     LibraryImportedPromiseFactoryContract, MethodBuiltinArgs, MethodEffectReceiverContract,
     MethodReceiverContract, MethodSemanticContract, BUILTIN_COMPAT_PACK_ID,
@@ -460,15 +460,7 @@ fn sequence_surface_evidence_id_for_node(
     node: NodeId,
     expected: SequenceSurfaceKind,
 ) -> Option<EvidenceId> {
-    if il.kind(node) != NodeKind::Seq {
-        return None;
-    }
-    let raw_tag = match il.node(node).payload {
-        Payload::None => None,
-        Payload::Name(name) => Some(interner.resolve(name)),
-        _ => return None,
-    };
-    if sequence_surface_kind_for_tag(il.meta.lang, raw_tag) != Some(expected) {
+    if sequence_surface_kind_by_tag(il, interner, node) != Some(expected) {
         return None;
     }
     let anchor = EvidenceAnchor::sequence(il.node(node).span);

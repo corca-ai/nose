@@ -3081,19 +3081,19 @@
       "matching_family": {
         "locations": [
           {
-            "end": 8,
+            "end": 10,
             "file": "bench/type4/adversarial/cases/numeric_clamp_bridge/clamp_bridge.rs",
-            "name": null,
-            "start": 6
+            "name": "clamp_guarded_method",
+            "start": 5
           },
           {
-            "end": 15,
+            "end": 17,
             "file": "bench/type4/adversarial/cases/numeric_clamp_bridge/clamp_bridge.rs",
-            "name": null,
-            "start": 13
+            "name": "clamp_guarded_minmax_method",
+            "start": 12
           }
         ],
-        "value": 3.0,
+        "value": 6.0,
         "witness": "exact"
       },
       "observed": "same-family",

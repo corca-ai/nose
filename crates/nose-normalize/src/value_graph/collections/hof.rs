@@ -307,6 +307,31 @@ impl<'a> Builder<'a> {
         None
     }
 
+    fn bind_lambda_params(
+        &mut self,
+        kids: &[NodeId],
+        values: &[ValueId],
+        env: &mut FxHashMap<u32, ValueId>,
+    ) {
+        let kids = kids.iter().copied();
+        let params: Vec<NodeId> = kids
+            .filter(|&kid| self.il.kind(kid) == NodeKind::Param)
+            .filter(|&kid| matches!(self.il.node(kid).payload, Payload::Cid(_)))
+            .collect();
+        for (position, &param) in params.iter().enumerate() {
+            // `for x, y in pairs` of a comprehension takes each element apart, as a loop does.
+            let value = match *values {
+                [element] if self.il.meta.lang == Lang::Python && params.len() > 1 => {
+                    Some(self.destructured(element, position, params.len()))
+                }
+                _ => values.get(position).copied(),
+            };
+            if let (Some(value), Payload::Cid(cid)) = (value, self.il.node(param).payload) {
+                env.insert(cid, value);
+            }
+        }
+    }
+
     pub(in crate::value_graph) fn eval_lambda_body(
         &mut self,
         lambda: NodeId,
@@ -318,17 +343,7 @@ impl<'a> Builder<'a> {
         }
         let kids = self.il.children(lambda).to_vec();
         let mut env = parent_env.clone();
-        let mut pi = 0;
-        for &k in &kids {
-            if self.il.kind(k) == NodeKind::Param {
-                if let Payload::Cid(c) = self.il.node(k).payload {
-                    if let Some(&v) = params.get(pi) {
-                        env.insert(c, v);
-                    }
-                    pi += 1;
-                }
-            }
-        }
+        self.bind_lambda_params(&kids, params, &mut env);
         let body = *kids.last()?;
         let outer_sources = self.enter_sources(params);
         let value = self.eval_block_return(body, &mut env);
@@ -387,17 +402,7 @@ impl<'a> Builder<'a> {
         }
         let kids = self.il.children(lambda).to_vec();
         let mut env = parent_env.clone();
-        let mut pi = 0;
-        for &k in &kids {
-            if self.il.kind(k) == NodeKind::Param {
-                if let Payload::Cid(c) = self.il.node(k).payload {
-                    if let Some(&v) = params.get(pi) {
-                        env.insert(c, v);
-                    }
-                    pi += 1;
-                }
-            }
-        }
+        self.bind_lambda_params(&kids, params, &mut env);
         let body = *kids.last()?;
         let outer_sources = self.enter_sources(params);
         let output = self.eval_filter_map_output(body, &mut env);

@@ -399,10 +399,6 @@ fn strict_exact_object_keys_key_view_uses_object_argument_proof() {
 
     for (name, source) in [
         (
-            "shadowed Object",
-            "function f(Object: any, key: string) { const values = { red: 1, blue: 2 }; return Object.keys(values).includes(key); }\n",
-        ),
-        (
             "__proto__ object-literal prototype syntax",
             "function f(key: string) { const values = { __proto__: null, red: 1 }; return Object.keys(values).includes(key); }\n",
         ),

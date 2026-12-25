@@ -42,10 +42,7 @@ pub fn value_fingerprint_with_review(
             Vec::new(),
         );
     }
-    let mut builder = match context {
-        Some(context) => Builder::new_with_context(il, interner, context),
-        None => Builder::new(il, interner),
-    };
+    let mut builder = Builder::for_context(il, interner, context);
     builder.occurrence_ids = Some(FxHashMap::default());
     builder.region_header = header.to_vec();
     builder.build_unit_with_context(root, context);

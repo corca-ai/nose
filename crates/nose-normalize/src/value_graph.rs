@@ -46,6 +46,7 @@ mod model;
 mod objects;
 mod ops;
 mod output;
+mod protocol;
 mod review;
 mod rules;
 mod sinks;
@@ -66,6 +67,7 @@ pub use api::{
     FingerprintBundle, FingerprintLawBundle, ANCHOR_MIN_WEIGHT, CONTAINMENT_ANCHOR_MIN_WEIGHT,
 };
 pub use context::ValueFingerprintContext;
+pub use protocol::ProtocolWords;
 pub use review::{value_fingerprint_with_review, ReviewValueFingerprint};
 pub use value_dag::{
     bin_is_commutative, value_dag, FileReferents, ValueDag, VgNode, VgOp, VgReferent, VgSink,

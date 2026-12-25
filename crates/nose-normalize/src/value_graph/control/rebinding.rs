@@ -231,7 +231,10 @@ impl<'a> Builder<'a> {
             kind => {
                 let certain = certain
                     && match kind {
-                        NodeKind::Raw => self.is_async_protocol_raw(&payload),
+                        NodeKind::Raw => {
+                            self.is_async_protocol_raw(&payload)
+                                || self.is_stopping_operator(&payload)
+                        }
                         NodeKind::Block | NodeKind::Loop | NodeKind::Try => false,
                         _ => true,
                     };
@@ -269,14 +272,48 @@ impl<'a> Builder<'a> {
         !written.is_empty()
     }
 
+    /// The variables of the loop pattern `target`, each with its part of `value`.
+    pub(super) fn bind_parts(
+        &mut self,
+        target: NodeId,
+        value: ValueId,
+        bound: &mut Vec<(u32, ValueId)>,
+    ) {
+        match (self.il.kind(target), self.il.node(target).payload) {
+            (NodeKind::Var, Payload::Cid(cid)) => bound.push((cid, value)),
+            (NodeKind::Seq, _) => {
+                let parts = self.il.children(target);
+                for (position, &part) in parts.iter().enumerate() {
+                    let value = self.destructured(value, position, parts.len());
+                    self.bind_parts(part, value, bound);
+                }
+            }
+            (NodeKind::Splat, _) => {
+                for &rest in self.il.children(target) {
+                    self.bind_parts(rest, value, bound);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The `position`th of the `count` variables that a pattern takes from `value`.
-    fn destructured(&mut self, value: ValueId, position: usize, count: usize) -> ValueId {
+    pub(in crate::value_graph) fn destructured(
+        &mut self,
+        value: ValueId,
+        position: usize,
+        count: usize,
+    ) -> ValueId {
         let node = &self.nodes[value as usize];
         if matches!(node.op, ValOp::Seq(_)) && node.args.len() == count {
             return node.args[position];
         }
         let position = self.int_const(position as u32);
-        self.mk(ValOp::Opaque(DESTRUCTURED_TAG), vec![value, position])
+        let count = self.int_const(count as u32);
+        self.mk(
+            ValOp::Opaque(DESTRUCTURED_TAG),
+            vec![value, position, count],
+        )
     }
 
     /// The writes of an assignment's target: the variables of a pattern, and `i` in `b[i++] = x`.

@@ -44,11 +44,29 @@ pub(crate) fn strict_exact_safe_tree(
     facts: &StrictFacts,
     node: NodeId,
 ) -> bool {
-    if facts.decorated_definition_span(il.node(node).span) {
+    if facts.is_more_than_its_body(il.node(node).span) {
         return false;
     }
+    let kids = il.children(node);
+    let safe = |kids: &[NodeId]| {
+        let mut kids = kids.iter();
+        kids.all(|&kid| strict_exact_safe_tree(il, interner, facts, kid))
+    };
     match il.kind(node) {
-        NodeKind::Raw => false,
+        NodeKind::Assign | NodeKind::Loop if strict_exact_unpacks(il, node) => safe(&kids[1..]),
+        NodeKind::Index if strict_exact_slices(il, node) => {
+            safe(&kids[..1]) && safe(il.children(kids[1]))
+        }
+        NodeKind::Seq if source_range_at_node(il, node).is_some() => safe(kids),
+        NodeKind::Raw => {
+            strict_exact_known_raw(il, interner, node)
+                && il
+                    .children(node)
+                    .iter()
+                    .all(|&c| strict_exact_safe_tree(il, interner, facts, c))
+        }
+        // `static int calls = 0;` in a function belongs to that function alone.
+        NodeKind::Field if strict_exact_own_static(il, interner, node) => false,
         // Ruby `raise`/`rescue` exact recovery needs exception propagation,
         // rescue matching, ensure ordering, and non-local-control semantics.
         // Keep those boundaries closed without disabling existing exact

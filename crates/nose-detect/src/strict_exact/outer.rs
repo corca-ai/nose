@@ -131,7 +131,7 @@ pub(crate) fn outer_names(
     let names = by_names.or_else(|| {
         let undefined = |word: &str| facts.outer.redefines(il, word);
         let shared = facts.outer.shares_variables(il, root);
-        let plain = !facts.decorated_definition_span(il.node(root).span);
+        let plain = !facts.is_more_than_its_body(il.node(root).span);
         (shared && plain).then(|| same_source::digest(il, root, name, undefined))?
     })?;
     let scope = facts.outer.scope_of(il, root)?;

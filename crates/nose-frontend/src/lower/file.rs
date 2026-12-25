@@ -1,6 +1,8 @@
 use super::flat_tree::FlatTree;
+use super::import_bases::record_import_bases;
 use super::library_api_post_lower::record_post_lower_library_api_evidence;
 use super::post_lower_evidence::record_post_lower_bound_order_guard_evidence;
+use super::python_binding::record_python_binding;
 use super::suppression::record_suppressed_units;
 use super::unread::{record_unread_source, type_aliases};
 use super::*;
@@ -81,6 +83,8 @@ pub(crate) fn lower_file_with_setup(
     record_suppressed_units(&mut il, root, src);
     if let Some(flat) = &flat {
         record_unread_source(&mut il, flat, src, interner, &aliases);
+        record_import_bases(&mut il, flat, src);
+        record_python_binding(&mut il, flat, src);
     }
     Ok(il)
 }

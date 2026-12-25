@@ -219,6 +219,8 @@ pub(super) struct Builder<'a> {
     /// so the graded witness can label the difference `async-mirror`. Exact admission stays
     /// closed because the source IL still contains `Raw` protocol boundaries.
     pub(super) await_transparent: bool,
+    /// Whether `await` and `async` blocks keep what an exact claim needs to know about them.
+    pub(super) await_is_exact: bool,
     /// Depth of a source async function/block body currently being processed as statements.
     /// Return sinks inside that body are wrapped only in the witness build, giving non-JS
     /// async/sync twins the same near-channel `async-mirror` evidence as `await` expressions

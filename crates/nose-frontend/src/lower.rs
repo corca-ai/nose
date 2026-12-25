@@ -27,7 +27,10 @@ pub(crate) const PROTOCOL_BOUNDARY_TAGS: &[&str] = &[
     "throwing_closure",
     "throwing_function",
     "try",
+    "try!",
+    "try?",
     "yield",
+    "yield_from",
 ];
 
 /// Raw surfaces that are intentionally retained as non-runtime syntax/preprocessor
@@ -161,6 +164,7 @@ mod exits;
 mod expr_helpers;
 mod file;
 pub(crate) mod flat_tree;
+mod import_bases;
 mod imports;
 mod library_api_evidence;
 mod library_api_post_lower;
@@ -169,6 +173,7 @@ mod outer_names;
 mod parse;
 mod post_lower_evidence;
 mod precedence;
+mod python_binding;
 mod shadowing;
 mod suppression;
 mod switch;
@@ -188,7 +193,7 @@ pub(crate) use exits::{
 pub(crate) use expr_helpers::*;
 pub(crate) use file::*;
 pub(crate) use imports::*;
-pub(crate) use number_types::{is_comparison, is_hex_or_binary, NumberUse};
+pub(crate) use number_types::{has_exact_value, is_comparison, NumberUse};
 pub(crate) use outer_names::{
     declared_names, is_outer_place, mark_outer_store, name_place, names_assigned_in, outer_place,
     with_names, with_outer_names, NameAt, NameUse, OuterNames, PatternUses,

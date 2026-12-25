@@ -280,10 +280,19 @@ pub(super) fn lower_compound_assign(lo: &mut Lowering, node: TsNode) -> NodeId {
         crate::lower::compound_assignment(lo, node, rust_bin_op, lower_store_target, lower_expr);
     crate::lower::mark_outer_store(lo, assign)
 }
+fn is_field_in_parentheses(function: TsNode) -> bool {
+    function.kind() == "parenthesized_expression"
+        && first_named_non_comment(function).is_some_and(|it| it.kind() == "field_expression")
+}
 pub(super) fn lower_call(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let mut kids = Vec::new();
     match node.child_by_field_name("function") {
+        // `(a.k)(x)` calls the function in the field `k`, `a.k(x)` the method `k`.
+        Some(f) if is_field_in_parentheses(f) => {
+            let field = lower_expr(lo, f);
+            kids.push(lo.tagged_operand("rust_function_in_field", span, field));
+        }
         Some(f) => kids.push(lower_expr(lo, f)),
         None => kids.push(lo.empty_block(span)),
     }

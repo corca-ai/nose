@@ -75,7 +75,13 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
             let value = first_expr_child(node)
                 .map(|child| lower_expr(lo, child))
                 .unwrap_or_else(|| lo.empty_block(span));
-            lo.protocol_boundary(span, SourceProtocolKind::TryPropagation, "try", &[value])
+            // Only `try` passes the error on: `try?` makes it nil, and `try!` stops the program.
+            let text = lo.text(node);
+            let word = ["try!", "try?"]
+                .into_iter()
+                .find(|word| text.starts_with(word));
+            let word = word.unwrap_or("try");
+            lo.protocol_boundary(span, SourceProtocolKind::TryPropagation, word, &[value])
         }
         "await_expression" => {
             let value = first_expr_child(node)

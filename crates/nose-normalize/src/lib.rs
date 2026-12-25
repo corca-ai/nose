@@ -61,8 +61,8 @@ pub use value_graph::{
     ValueFingerprintContext, ANCHOR_MIN_WEIGHT, CONTAINMENT_ANCHOR_MIN_WEIGHT,
 };
 pub use value_graph::{
-    bin_is_commutative, value_dag, FileReferents, ValueDag, VgNode, VgOp, VgReferent, VgSink,
-    VgSinkKind, VG_PROTOCOL_AWAIT,
+    bin_is_commutative, value_dag, FileReferents, ProtocolWords, ValueDag, VgNode, VgOp,
+    VgReferent, VgSink, VgSinkKind, VG_PROTOCOL_AWAIT,
 };
 
 use nose_il::{FileMeta, Il, IlBuilder, Interner, NodeId, NodeKind, Payload, Symbol, Unit};
@@ -150,6 +150,9 @@ pub(crate) fn collect_scope(
 pub(crate) fn is_pure(il: &Il, node: NodeId) -> bool {
     match il.kind(node) {
         NodeKind::Call | NodeKind::HoF | NodeKind::Assign | NodeKind::Throw => false,
+        // `x?`, `await x` and other operators that the IL has no node for: they can leave the
+        // function or let other code run. A literal has no operand.
+        NodeKind::Raw => il.children(node).is_empty(),
         _ => il.children(node).iter().all(|&c| is_pure(il, c)),
     }
 }

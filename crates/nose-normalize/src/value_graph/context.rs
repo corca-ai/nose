@@ -202,6 +202,17 @@ impl ValueFingerprintContext {
 }
 
 impl<'a> Builder<'a> {
+    pub(super) fn for_context(
+        il: &'a Il,
+        interner: &'a Interner,
+        context: Option<&'a ValueFingerprintContext>,
+    ) -> Self {
+        match context {
+            Some(context) => Self::new_with_context(il, interner, context),
+            None => Self::new(il, interner),
+        }
+    }
+
     pub(super) fn new_with_context(
         il: &'a Il,
         interner: &'a Interner,

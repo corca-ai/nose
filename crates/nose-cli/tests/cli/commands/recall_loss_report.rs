@@ -186,7 +186,7 @@ fn recall_loss_report_ratchets_representative_admission_buckets() {
         "hof_callback_member_call.rs",
         "use std::path::PathBuf;\n\n\
 fn command_paths(paths: &[PathBuf]) -> Vec<String> {\n\
-    paths.iter().map(|p| p.display().to_string()).collect()\n\
+    paths.iter().map(|p| p.join(&mut SCRATCH).display().to_string()).collect()\n\
 }\n",
     );
     let report_path = report_dir.path().join("recall-loss.json");
@@ -304,7 +304,7 @@ fn recall_loss_report_splits_rust_effect_and_macro_boundaries_from_callee_identi
         "use std::fs;\n\
 use std::path::Path;\n\n\
 pub fn write_fixture(dir: &Path) {\n\
-    fs::write(dir.join(\"case.txt\"), \"value\").unwrap();\n\
+    fs::write(dir.join(format!(\"{}.txt\", 1)), \"value\").unwrap();\n\
 }\n\n\
 pub fn format_key(key: u64) -> String {\n\
     format!(\"{key:016x}\")\n\

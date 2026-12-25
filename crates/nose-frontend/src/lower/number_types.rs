@@ -51,7 +51,25 @@ pub(crate) fn is_comparison(operator: &str) -> bool {
     matches!(operator, "==" | "!=" | "<" | "<=" | ">" | ">=")
 }
 
-pub(crate) fn is_hex_or_binary(digits: &str) -> bool {
+/// The value of a hex, binary or octal literal such as `0xff`, if it is an `int` everywhere: a larger
+/// one is negative in Java and unsigned in C.
+pub(crate) fn radix_value(digits: &str) -> Option<i64> {
+    let radix = match digits.get(..2)? {
+        "0x" | "0X" => 16,
+        "0b" | "0B" => 2,
+        "0o" | "0O" => 8,
+        _ => return None,
+    };
+    let value = i64::from_str_radix(digits.get(2..)?, radix).ok()?;
+    (0..=i64::from(i32::MAX)).contains(&value).then_some(value)
+}
+
+/// Whether the IL has the exact value of an integer literal without its suffix.
+pub(crate) fn has_exact_value(digits: &str) -> bool {
+    !is_hex_or_binary(digits) || radix_value(digits).is_some()
+}
+
+fn is_hex_or_binary(digits: &str) -> bool {
     let prefix = digits.get(..2).unwrap_or_default();
     prefix.eq_ignore_ascii_case("0x") || prefix.eq_ignore_ascii_case("0b")
 }

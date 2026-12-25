@@ -333,8 +333,7 @@ fn lower_integer_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let text = lo.text(node);
     match text.strip_suffix(['L', 'l']) {
-        // Hex and binary literals have no exact value in the IL.
-        Some(digits) if !is_hex_or_binary(digits) && !java_is_converted(node) => {
+        Some(digits) if has_exact_value(digits) && !java_is_converted(node) => {
             lo.typed_int_lit(digits, "l", span)
         }
         Some(digits) => lo.int_lit(digits, span),

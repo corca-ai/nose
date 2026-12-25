@@ -110,11 +110,12 @@ impl<'a> Lowering<'a> {
             .is_legacy_octal(&t)
             .then(|| i64::from_str_radix(&t, 8).ok())
             .flatten();
-        match octal.map_or_else(|| t.parse::<i64>(), Ok) {
+        let known = octal.or_else(|| number_types::radix_value(&t));
+        match known.map_or_else(|| t.parse::<i64>(), Ok) {
             Ok(v) => self.b.add(NodeKind::Lit, Payload::LitInt(v), span, &[]),
             // A float-shaped numeric (`.`/`e` exponent) keeps a value hash so `3.14` ≠
-            // `2.71` (JS has one `number` kind, so its floats arrive here). Hex/binary/
-            // suffixed integers that don't parse stay the abstract `Int` class (unchanged).
+            // `2.71` (JS has one `number` kind, so its floats arrive here). Large hex/binary
+            // and suffixed integers that don't parse stay the abstract `Int` class (unchanged).
             _ if t.contains(['.', 'e', 'E']) && !t.starts_with("0x") => self.float_lit(text, span),
             _ => self.abstract_int(span),
         }
@@ -240,9 +241,14 @@ impl<'a> Lowering<'a> {
 
     /// Preserve a generator `yield` boundary until a protocol/demand contract
     /// proves it can be interpreted safely.
-    pub(crate) fn yield_boundary(&mut self, span: Span, value: Option<NodeId>) -> NodeId {
+    pub(crate) fn yield_boundary(&mut self, node: TsNode, value: Option<NodeId>) -> NodeId {
         let children: Vec<NodeId> = value.into_iter().collect();
-        self.protocol_boundary(span, SourceProtocolKind::Yield, "yield", &children)
+        // `yield from xs` and `yield* xs` hand over each element, not `xs`.
+        let from_all = ["from", "*"]
+            .iter()
+            .any(|word| has_direct_token(node, word));
+        let word = if from_all { "yield_from" } else { "yield" };
+        self.protocol_boundary(self.span(node), SourceProtocolKind::Yield, word, &children)
     }
 
     /// Preserve a language protocol boundary until a contract proves it can be

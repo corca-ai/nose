@@ -20,6 +20,15 @@ impl<'a> Builder<'a> {
         }
         match self.il.kind(stmt) {
             NodeKind::Block => self.process_block(stmt, env),
+            // That a function can throw or is a generator is no part of what its body does.
+            NodeKind::Raw
+                if self.raw_is(stmt, "throwing_function")
+                    || self.raw_is(stmt, "generator_function") =>
+            {
+                for &body in self.il.children(stmt) {
+                    self.process_stmt(body, env);
+                }
+            }
             NodeKind::Raw if self.is_async_protocol_raw(&self.il.node(stmt).payload) => {
                 self.process_async_protocol_body(stmt, env);
             }

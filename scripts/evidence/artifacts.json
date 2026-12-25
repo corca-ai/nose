@@ -45,7 +45,7 @@
       "consumers": ["local and hosted quality-gate orchestration"],
       "retention_policy": "Keep current policy plus any receipt required to interpret a checked release or gate result.",
       "artifact_count": 7,
-      "inventory_sha256": "545a5d0e88fa841d426dd4f8a68eafe52090596609d4f97b26b1a0fe1a2b4a58"
+      "inventory_sha256": "f93db176f24c385707026c4a3e8a18b1002716cff15423575b0b94972c7de87b"
     },
     {
       "id": "benchmark-root",
@@ -188,7 +188,7 @@
       "consumers": ["Type-4 frontier, query-regression, and adversarial gates"],
       "retention_policy": "Preserve current gold/frontier inputs and any sealed or closeout evidence.",
       "artifact_count": 29,
-      "inventory_sha256": "f3123bc1b5108bda3a130adca5c7f0090a014c8072cb156337a5ca3c0faca9f8"
+      "inventory_sha256": "056e07bf8871f4820749c40538103b18b3c8d9586dba825b3ebf09201d5db9e5"
     },
     {
       "id": "documentation-policy",

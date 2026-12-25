@@ -81,7 +81,7 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        let v = if self.async_protocol_depth == 0 {
+        let v = if self.async_protocol_depth == 0 || self.await_is_exact {
             v
         } else {
             self.async_protocol_value(v)

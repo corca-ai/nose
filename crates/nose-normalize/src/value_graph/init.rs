@@ -27,6 +27,7 @@ impl<'a> Builder<'a> {
             region_header: Vec::new(),
             cur_il_kind: None,
             await_transparent: true,
+            await_is_exact: false,
             async_protocol_depth: 0,
             opaque_census: None,
             intern: FxHashMap::default(),

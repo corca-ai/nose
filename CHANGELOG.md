@@ -57,6 +57,20 @@ break.
   handler can see; a variable that only one branch sets; and a store to a variable that an earlier
   closure reads (`t.on(() => b); b = 2`). A call now also counts as a possible change of a variable
   whose address was stored (`q = &p; fill(q)`) or that an inner function assigns.
+- Report far more equal functions as `exact`. nose refused the claim for a call on anything but a
+  variable (`a.b().c()`, `xs[0].f()`, `f(x)(y)`), `await`, `yield`, Rust's `?`, Swift's `try`, literals
+  with escapes, C's `sizeof`, `x in xs` of an unknown collection, and Python's unpacking, slices,
+  `@classmethod`, `@staticmethod` and `@property`. It now models them. In 11 projects nose
+  now refuses 33 % instead of 64 % of the functions before it compares them.
+- Fix `exact` claims for functions that use a name from an import relative to their file
+  (`from .a import go`, `import "./a"`, `use super::a`) and stand in different directories, for
+  Rust paths through different imported modules of one name, for C functions with a `static`
+  local variable, and for JavaScript's `const g = a.k; g(x)` and `a.k(x)`, which differ in `this`.
+- Tell the names of an unpacking loop apart: `for x, y in a` gave both the same value, so uses of
+  `x` and `y` looked alike in `near` as well.
+- Read hexadecimal, octal and binary literals beyond a digit as their value in more languages, so
+  `0xFF` and `255` match, and tell Swift's `try`, `try?` and `try!`, and `yield` and `yield from`,
+  apart.
 - Fix `exact` claims for functions that differ in the attributes or names in JSX, a condition of
   `#if`, the sign or an escape of a default value, the direction of a loop, Python's
   `raise ... from` and `try ... else`, a character and a string (`'a'` and `"a"`), or the blocks and

@@ -6,8 +6,8 @@
 //! data definitions (not unit-ified). `*p` and `&x` peel to the operand; a cast is a tag on it.
 
 use crate::lower::{
-    common_bin_op, first_named_non_comment, is_comparison, is_hex_or_binary,
-    last_named_non_comment, Lowering, NumberUse,
+    common_bin_op, first_named_non_comment, has_exact_value, is_comparison, last_named_non_comment,
+    Lowering, NumberUse,
 };
 use nose_il::{
     contains_c_identifier, stable_symbol_hash, Builtin, CTypeTarget, DomainEvidence,

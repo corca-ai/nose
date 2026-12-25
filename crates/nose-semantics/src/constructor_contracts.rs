@@ -470,6 +470,10 @@ pub fn nodes_contain_duplicate_static_literal_keys(
 ) -> bool {
     let mut seen = FxHashSet::default();
     for node in nodes {
+        // `"\x61"` may be the same key as `"a"`.
+        if il.kind(node) == NodeKind::Raw {
+            return true;
+        }
         let Some(key) = static_literal_key(il, node) else {
             continue;
         };

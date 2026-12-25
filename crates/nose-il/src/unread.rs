@@ -1,6 +1,6 @@
 //! Source text that lowering saw but that no IL node stands for.
 use crate::intern::{FNV_OFFSET_BASIS, FNV_PRIME};
-use crate::Span;
+use crate::{stable_symbol_hash, Span};
 use serde::{Deserialize, Serialize};
 
 /// What unread source text says, as far as an equality claim depends on it.
@@ -14,6 +14,100 @@ pub enum UnreadKind {
     /// in `new Box<T>(x)` or the container of a sequence parameter. Something unknown can still
     /// tell the difference, so it counts for a unit that calls something unknown.
     Assumed,
+    /// The use of a name that was imported from a place relative to the file. The text is the
+    /// [`ImportBase::code`].
+    Place,
+}
+
+/// The high half of [`builtin_decoration`].
+const BUILTIN_DECORATION: u64 = 0xDEC0_AA7E;
+
+/// What stands at the start of a function whose decorators, joined in `text`, lowering knows.
+pub fn builtin_decoration(text: &[u8]) -> u64 {
+    let text = String::from_utf8_lossy(text);
+    BUILTIN_DECORATION << 32 | stable_symbol_hash(&text) >> 32
+}
+
+pub fn is_builtin_decoration(piece: &UnreadSource) -> bool {
+    piece.kind == UnreadKind::Binding && piece.text >> 32 == BUILTIN_DECORATION
+}
+
+/// The places that relative imports of a unit start from. Another unit imports the same only if
+/// these places are the same. The file itself is not named here: what lowering finds out is kept
+/// apart from where a project lies.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+pub struct ImportBase {
+    /// The directory of the file, or one more than this many levels above it.
+    directory: Option<u8>,
+    /// The root of a Rust crate.
+    in_crate: bool,
+    /// The file itself.
+    file: bool,
+}
+
+impl ImportBase {
+    pub const CRATE: Self = Self {
+        directory: None,
+        in_crate: true,
+        file: false,
+    };
+    pub const FILE: Self = Self {
+        directory: None,
+        in_crate: false,
+        file: true,
+    };
+
+    /// `levels` above the directory of the file.
+    pub fn above(levels: usize) -> Self {
+        Self {
+            directory: Some(levels.min(0xFF) as u8),
+            in_crate: false,
+            file: false,
+        }
+    }
+
+    pub fn code(self) -> u64 {
+        let directory = self.directory.map_or(0, |levels| 1 + u64::from(levels));
+        directory << 2 | u64::from(self.in_crate) << 1 | u64::from(self.file)
+    }
+
+    fn add(&mut self, code: u64) {
+        let levels = (code >> 2).checked_sub(1).map(|levels| levels as u8);
+        // The same directory has the same directories above it.
+        self.directory = match (self.directory, levels) {
+            (Some(one), Some(other)) => Some(one.min(other)),
+            (one, other) => one.or(other),
+        };
+        self.in_crate |= code & 2 != 0;
+        self.file |= code & 1 != 0;
+    }
+
+    /// A hash of the places, seen from the file at `path`; 0 if there are none.
+    pub fn places(self, path: &str) -> u64 {
+        if self == Self::default() {
+            return 0;
+        }
+        let parts: Vec<&str> = path.split(['/', '\\']).collect();
+        let directories = &parts[..parts.len() - 1];
+        let mut hash = self.code();
+        let mut fold = |parts: &[&str]| {
+            hash = unread_hash(hash, parts.len() as u64);
+            for part in parts {
+                hash = unread_hash(hash, stable_symbol_hash(part));
+            }
+        };
+        if let Some(levels) = self.directory {
+            fold(&directories[..directories.len().saturating_sub(levels.into())]);
+        }
+        if self.in_crate {
+            let source = directories.iter().rposition(|&part| part == "src");
+            fold(&directories[..source.unwrap_or(directories.len())]);
+        }
+        if self.file {
+            fold(&parts);
+        }
+        hash
+    }
 }
 
 /// One piece of unread source, in source order.
@@ -31,6 +125,9 @@ pub struct UnreadDigest {
     pub binding: u64,
     pub meaning: u64,
     pub assumed: u64,
+    pub imports: ImportBase,
+    /// What the values leave out about `await` and the like; whoever computes the values adds it.
+    pub protocol: u64,
 }
 
 impl UnreadDigest {
@@ -53,10 +150,14 @@ impl UnreadDigest {
                 name = None;
                 continue;
             }
+            if piece.kind == UnreadKind::Place {
+                digest.imports.add(piece.text);
+                continue;
+            }
             let hash = match piece.kind {
                 UnreadKind::Binding => &mut digest.binding,
                 UnreadKind::Meaning => &mut digest.meaning,
-                UnreadKind::Assumed => &mut digest.assumed,
+                UnreadKind::Assumed | UnreadKind::Place => &mut digest.assumed,
             };
             *hash = unread_hash(*hash, piece.text);
         }

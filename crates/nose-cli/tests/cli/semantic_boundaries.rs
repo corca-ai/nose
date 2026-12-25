@@ -89,10 +89,10 @@ fn query_mode_semantic_rejects_wildcard_java_collections_with_divergent_append_o
 #[test]
 fn query_mode_semantic_rejects_reassigned_param_with_stale_collection_domain() {
     let project = TempProject::new("stale_domain");
-    // `y` reassigned to a list: `e in y` is list element membership.
+    // `y` reassigned to a list: some element equals `e`.
     project.write(
         "list_membership.py",
-        "def memb(e, y: list[int], z: list[int]):\n    y = z\n    return e in y\n",
+        "def memb(e, y: list[int], z: list[int]):\n    y = z\n    return any(x == e for x in y)\n",
     );
     // `y` reassigned to a str: `e in y` is substring membership — NOT equivalent.
     project.write(

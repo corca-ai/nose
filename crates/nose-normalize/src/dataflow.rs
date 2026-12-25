@@ -18,6 +18,7 @@
 
 use crate::variable_writes::{closure_writes, reference_argument, stored_references, Writes};
 use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Payload};
+use nose_semantics::js_like_lang;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::state_reads::{call_may_change_read, effect_may_change_read, may_fail};
@@ -224,6 +225,13 @@ fn find_inlines(il: &Il, node: NodeId, is_root: bool, scope: &Scope, a: &mut Ana
             if beside.change(il, rhs) || call_may_change_read(il, parts, u, rhs) {
                 continue;
             }
+            // `const g = a.k; g(x)` calls `a.k` without `this`, unlike `a.k(x)`.
+            if js_like_lang(il.meta.lang)
+                && matches!(il.kind(rhs), NodeKind::Field | NodeKind::Index)
+                && calls(il, stmts[use_idx], u)
+            {
+                continue;
+            }
             a.inline_at.insert(u.0, rhs);
             a.drop_defs.insert(s.0);
         }
@@ -280,6 +288,13 @@ fn mark_owner(
             || reference_argument(il, interner, node).is_some();
         mark_owner(il, interner, c, idx, child_lazy, owner, lazy);
     }
+}
+
+/// Whether something in `node` calls the function that `variable` holds.
+fn calls(il: &Il, node: NodeId, variable: NodeId) -> bool {
+    let kids = il.children(node);
+    il.kind(node) == NodeKind::Call && kids.first() == Some(&variable)
+        || kids.iter().any(|&kid| calls(il, kid, variable))
 }
 
 /// The part of `stmt` that runs before its own target is written and before any nested block.

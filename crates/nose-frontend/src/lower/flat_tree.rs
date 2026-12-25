@@ -2,7 +2,6 @@
 //! cursor costs far more than what most of them do there. So one walk fills the list, and the
 //! passes read it.
 use super::TsNode;
-use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy)]
 pub(crate) struct FlatNode {
@@ -160,15 +159,28 @@ impl<'t> FlatTree<'t> {
     }
 
     /// Where the named nodes of a kind stand, in the order of the source.
-    pub(crate) fn of_kind<'s>(&'s self, kind: &str) -> impl Iterator<Item = usize> + 's {
-        let mut known = FxHashMap::default();
-        let kind = kind.to_owned();
+    pub(crate) fn of_kind(&self, kind: &'static str) -> impl Iterator<Item = usize> + '_ {
+        self.of_kinds([kind])
+    }
+
+    /// The same for several kinds, which costs no more than for one.
+    pub(crate) fn of_kinds<const N: usize>(
+        &self,
+        kinds: [&'static str; N],
+    ) -> impl Iterator<Item = usize> + '_ {
+        // What is known about each number of a kind; the numbers of a language are small.
+        let mut known: Vec<Option<bool>> = Vec::new();
         let items = self.items.iter().enumerate();
         items.filter_map(move |(at, item)| {
-            let is_kind = known
-                .entry(item.kind)
-                .or_insert_with(|| self.nodes[at].kind() == kind);
-            (item.is_named() && *is_kind).then_some(at)
+            if !item.is_named() || item.is_error() {
+                return None;
+            }
+            let number = usize::from(item.kind);
+            if number >= known.len() {
+                known.resize(number + 1, None);
+            }
+            let is_wanted = || kinds.contains(&self.nodes[at].kind());
+            known[number].get_or_insert_with(is_wanted).then_some(at)
         })
     }
 
