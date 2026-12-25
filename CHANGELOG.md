@@ -6,6 +6,8 @@ break.
 
 ## [Unreleased]
 
+- **The reported duplicates change in this release.** If you use a `--baseline` file, you may have to
+  write it again with `--write-baseline`.
 - Bind self-duplication approvals to region content and ownership instead of
   source positions. Unrelated line shifts retain approval; changed bodies need
   review even at unchanged positions. Keep new, missing and budget checks.
@@ -49,6 +51,20 @@ break.
   never qualifies.
 - Fix `exact` claims for operators whose one operand changes what the other one reads
   (`n++ < n` and `n > n++`, `a[0]++ * a[0]` and `a[0] * a[0]++`).
+- Fix `exact` claims for functions that differ in when a value is read, stored or changed: a field,
+  an outer variable, `*p` or an element read before or after a call; a list that two loops fill;
+  Python's `xs += [c]` and `xs = xs + [c]`; the order of calls and assignments in a `try` body that a
+  handler can see; a variable that only one branch sets; and a store to a variable that an earlier
+  closure reads (`t.on(() => b); b = 2`). A call now also counts as a possible change of a variable
+  whose address was stored (`q = &p; fill(q)`) or that an inner function assigns.
+- Fix `exact` claims for functions that differ in the attributes or names in JSX, a condition of
+  `#if`, the sign or an escape of a default value, the direction of a loop, Python's
+  `raise ... from` and `try ... else`, a character and a string (`'a'` and `"a"`), or the blocks and
+  grouping inside a nested body that nose does not model.
+- Report functions as `exact` that test the opposite condition with swapped branches
+  (`if not x: return a` before `return b`, and `if x: return b` before `return a`) for any type.
+- Read a Go `return` without values as a return of the named results. Functions that assign them
+  differently counted as `exact`, and `return` and `return n` did not match.
 - Keep a proven `exact` pair visible when a similar copy exists: the pair is now also reported
   as a family of its own instead of only as part of a `similar` family.
 - Fix analysis that never finished on short nested source: runs of `-` or `+`,

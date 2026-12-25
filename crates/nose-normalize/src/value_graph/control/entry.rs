@@ -14,6 +14,7 @@ impl<'a> Builder<'a> {
         context: Option<&'a ValueFingerprintContext>,
     ) {
         let mut timer = ValueGraphBuildTimer::new(self.il, root);
+        self.unit_root = Some(root);
         self.param_domain.clear();
         self.seed_param_domains(root);
         self.seed_param_value_domains(root);

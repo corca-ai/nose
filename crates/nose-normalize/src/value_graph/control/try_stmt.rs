@@ -1,6 +1,7 @@
 //! `try` statements: the protected body, its handler, and `finally`.
 
 use super::super::*;
+use crate::variable_writes::changed_variables;
 
 const NESTED_HANDLER_TAG: u64 = 0x4841_4E44_4C45_5232;
 
@@ -33,6 +34,11 @@ impl<'a> Builder<'a> {
         // fingerprint as the bare `return x+1` (#210).
         let throw_free = self.branch_returns(body) && self.branch_returns_throw_free(body);
         if let Some(handler) = handler.filter(|_| !throw_free) {
+            if self.shows_how_far_it_ran(body, handler, finally, &entry) {
+                let as_written = self.valued_subtree_hash(body);
+                let as_written = self.mk(ValOp::Opaque(as_written), vec![]);
+                self.sinks.push(Sink::new(SinkKind::Cond, as_written));
+            }
             self.sink_region(sentinel::TRY_BODY, body_sinks, &entry, env);
             self.process_handler(body, handler, &entry, env);
         }
@@ -42,6 +48,44 @@ impl<'a> Builder<'a> {
             self.process_stmt(finally, env);
             self.sink_region(sentinel::FINALLY, finally_sinks, &entry, env);
         }
+    }
+
+    /// Whether code after an exception sees which assignments of the body ran before it: `n = 1;
+    /// f()` leaves another `n` than `f(); n = 1` when `f` throws.
+    fn shows_how_far_it_ran(
+        &self,
+        body: NodeId,
+        handler: NodeId,
+        finally: Option<NodeId>,
+        entry: &FxHashMap<u32, ValueId>,
+    ) -> bool {
+        if let [only] = self.direct_block_statements(body)[..] {
+            let simple = [NodeKind::Assign, NodeKind::ExprStmt, NodeKind::Return];
+            if simple.contains(&self.il.kind(only)) {
+                return false;
+            }
+        }
+        let mut assigned = FxHashSet::default();
+        changed_variables(self.il, self.interner, body, &mut assigned);
+        if assigned.is_empty() {
+            return false;
+        }
+        if !self.branch_exits(handler) && assigned.iter().any(|cid| entry.contains_key(cid)) {
+            return true;
+        }
+        let mut stack = vec![handler];
+        stack.extend(finally);
+        while let Some(node) = stack.pop() {
+            if let (NodeKind::Var, Payload::Cid(cid)) =
+                (self.il.kind(node), self.il.node(node).payload)
+            {
+                if assigned.contains(&cid) {
+                    return true;
+                }
+            }
+            stack.extend(self.il.children(node));
+        }
+        false
     }
 
     /// The handler starts from a state in which the body ran only partly, and joins the

@@ -154,7 +154,8 @@ pub(super) fn lower_try(lo: &mut Lowering, node: TsNode) -> NodeId {
     // `else` runs exactly when the body completes without raising, so under the
     // IL's `(body, handler[, finally])` try model the else IS the tail of the
     // success path. (Accepted nuance: an exception raised inside `else` is
-    // modeled as catchable, where real Python would not catch it — far closer
+    // modeled as catchable, where real Python would not catch it, so the
+    // unread source keeps `else` for exact claims — far closer
     // than dropping the clause, which erased the success path from the value
     // fingerprint and merged try/import/else wrappers with their bare except
     // arm, #210.)

@@ -10,8 +10,9 @@
 
 use super::super::*;
 use super::loop_results::{INDEX_EXIT_KEY, LOOP_EXIT_KEY};
+use crate::state_reads::{is_unknown_call, reads_own_state};
 use crate::variable_writes::{
-    closure_writes, may_skip_operands, reference_argument, written_variables,
+    closure_writes, may_skip_operands, reference_argument, stored_references, written_variables,
 };
 
 /// `[value, position]`: a variable that a pattern takes out of a value.
@@ -27,32 +28,57 @@ const CALLED_TAG: u64 = 0x4341_4C4C_4544;
 /// `[old, call, position]`: the variable was passed by reference.
 const PASSED_TAG: u64 = 0x5041_5353_4544;
 
+/// What an expression does that an operand beside it can notice.
+#[derive(Clone, Copy, Default)]
+pub(in crate::value_graph) struct OperandUse {
+    writes: bool,
+    reads: bool,
+    calls: bool,
+}
+
 impl<'a> Builder<'a> {
     /// Note the expressions below `node` with an operand that reads what an earlier operand wrote,
-    /// as in `(c = next()) && c != end`. Returns whether `node` itself writes a variable.
-    pub(super) fn note_operand_writes(&mut self, node: NodeId) -> bool {
+    /// as in `(c = next()) && c != end`, and the operands that read state before a later one makes
+    /// a call, as in `[t.at, t.next()]`.
+    pub(super) fn note_operand_writes(&mut self, node: NodeId) -> OperandUse {
         let kids = self.il.children(node);
-        let (mut writes, mut read_later) = (false, false);
-        for &kid in kids {
-            read_later |= writes;
-            writes |= self.note_operand_writes(kid);
+        let mut all = OperandUse::default();
+        let mut read_later = false;
+        let mut readers: Vec<NodeId> = Vec::new();
+        for (position, &kid) in kids.iter().enumerate() {
+            read_later |= all.writes;
+            let used = self.note_operand_writes(kid);
+            if used.calls {
+                self.reads_before_call.extend(readers.drain(..));
+            }
+            // `a.b.push(f(x))` is `y = f(x); a.b.push(y)` by convention.
+            let callee = position == 0 && self.il.kind(node) == NodeKind::Call;
+            if used.reads && !callee {
+                readers.push(kid);
+            }
+            all.writes |= used.writes;
+            all.reads |= used.reads;
+            all.calls |= used.calls;
         }
-        match self.il.kind(node) {
+        all.writes = match self.il.kind(node) {
             NodeKind::Assign => true,
             NodeKind::Func
             | NodeKind::Lambda
             | NodeKind::Block
             | NodeKind::Loop
-            | NodeKind::Try => false,
+            | NodeKind::Try => return OperandUse::default(),
             _ => {
                 if read_later {
                     self.writing_operands.insert(node);
                 }
                 let passed = |&kid: &NodeId| reference_argument(self.il, self.interner, kid);
                 let is_call = self.il.kind(node) == NodeKind::Call;
-                writes || (is_call && kids.iter().any(|kid| passed(kid).is_some()))
+                all.writes || (is_call && kids.iter().any(|kid| passed(kid).is_some()))
             }
-        }
+        };
+        all.reads |= reads_own_state(self.il, node);
+        all.calls |= is_unknown_call(self.il, node);
+        all
     }
 
     /// Keep the operand order of `o[0]++ * o[0]`: both reads of `o[0]` are one value here, but
@@ -121,6 +147,8 @@ impl<'a> Builder<'a> {
 
     /// Apply the writes inside `expr`, which was just evaluated in `env`.
     pub(super) fn apply_nested_writes(&mut self, expr: NodeId, env: &mut FxHashMap<u32, ValueId>) {
+        let stored = reference_argument(self.il, self.interner, expr);
+        self.captured_writes.extend(stored);
         self.nested_writes(expr, true, env);
     }
 
@@ -148,10 +176,17 @@ impl<'a> Builder<'a> {
         cond: NodeId,
         env: &FxHashMap<u32, ValueId>,
     ) -> ValueId {
-        match self.rebinding_conditions.get(&cond) {
+        let mut value = match self.rebinding_conditions.get(&cond) {
             Some(&value) => value,
             None => self.eval(cond, env),
+        };
+        while let Some(inner) = self.condition_below_not(value) {
+            let Some(below) = self.condition_below_not(inner) else {
+                break;
+            };
+            value = below;
         }
+        value
     }
 
     /// Whether anything in `env` changed. `certain` is false below a construct that may skip or
@@ -164,6 +199,8 @@ impl<'a> Builder<'a> {
     ) -> bool {
         let kids = self.il.children(node).to_vec();
         let payload = self.il.node(node).payload;
+        self.captured_writes
+            .extend(stored_references(self.il, self.interner, node));
         match self.il.kind(node) {
             // A nested function has its own variables.
             NodeKind::Func => false,
@@ -333,6 +370,7 @@ impl<'a> Builder<'a> {
                 } => Some(args[0]),
                 _ => None,
             },
+            (ValOp::Call(0), _) => self.read_value(at as ValueId),
             _ => None,
         }
     }

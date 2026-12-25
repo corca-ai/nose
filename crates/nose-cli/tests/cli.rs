@@ -22,6 +22,8 @@ mod generated_surfaces;
 mod hidden_copies;
 #[path = "cli/initial_values.rs"]
 mod initial_values;
+#[path = "cli/left_out_source.rs"]
+mod left_out_source;
 #[path = "cli/modes.rs"]
 mod modes;
 #[path = "cli/operand_writes.rs"]
@@ -38,6 +40,8 @@ mod semantic_boundaries;
 mod semantic_core;
 #[path = "cli/semantic_idioms.rs"]
 mod semantic_idioms;
+#[path = "cli/state_order.rs"]
+mod state_order;
 #[path = "cli/unmodeled_constructs.rs"]
 mod unmodeled_constructs;
 #[path = "cli/verify_coverage.rs"]

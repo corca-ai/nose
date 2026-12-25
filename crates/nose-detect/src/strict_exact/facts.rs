@@ -9,6 +9,22 @@ pub(crate) struct StrictFacts<'a> {
     decorated_definition_spans: FxHashSet<Span>,
     receiver_domains: ReceiverDomainEvidenceIndex<'a>,
     pub(super) outer: OuterRecorder,
+    /// Markup in code whose meaning depends on variables that it holds as text.
+    pub(super) open_markup: FxHashSet<NodeId>,
+}
+
+fn open_markup(il: &Il, interner: &Interner) -> FxHashSet<NodeId> {
+    let is_markup = |kind| matches!(kind, NodeKind::HtmlElement | NodeKind::HtmlControl);
+    if !il.nodes.iter().any(|node| is_markup(node.kind)) {
+        return FxHashSet::default();
+    }
+    let nodes = (0..il.nodes.len()).map(|index| NodeId(index as u32));
+    let code = nodes.filter(|&node| !is_markup(il.kind(node)));
+    code.flat_map(|node| il.children(node))
+        .copied()
+        .filter(|&child| is_markup(il.kind(child)))
+        .filter(|&child| nose_normalize::markup_reads_names(il, interner, child))
+        .collect()
 }
 
 impl<'a> StrictFacts<'a> {
@@ -20,6 +36,7 @@ impl<'a> StrictFacts<'a> {
             decorated_definition_spans: FxHashSet::default(),
             receiver_domains: ReceiverDomainEvidenceIndex::new(il, interner),
             outer: OuterRecorder::default(),
+            open_markup: open_markup(il, interner),
         };
         facts.collect_decorated_definition_spans(il);
         let kept = defaults::kept_by_function(il);

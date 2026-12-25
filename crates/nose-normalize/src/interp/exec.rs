@@ -55,7 +55,7 @@ impl<'a> Interp<'a> {
                 Ok(Flow::Ret(v))
             }
             NodeKind::Throw => {
-                if let Some(&e) = self.il.children(node).first() {
+                for &e in &self.il.children(node).to_vec() {
                     self.eval(e, env)?;
                 }
                 Ok(Flow::Throw)

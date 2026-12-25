@@ -17,10 +17,11 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
                 None => lo.float_lit(text.trim_end_matches(['d', 'D']), span),
             }
         }
-        "string_literal" | "character_literal" | "text_block" => {
+        "string_literal" | "text_block" => {
             let t = lo.text(node);
             lo.str_lit(t, span)
         }
+        "character_literal" => lo.char_lit(lo.text(node), span),
         "true" => lo.add(NodeKind::Lit, Payload::LitBool(true), span, &[]),
         "false" => lo.add(NodeKind::Lit, Payload::LitBool(false), span, &[]),
         "null_literal" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]),

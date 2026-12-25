@@ -12,7 +12,8 @@ fn is_own(lang: Lang, word: &str, before: &str, after: &str) -> bool {
         | "__method__"
         | "__callee__" => true,
         "line" | "column" | "function" => before.ends_with('#') || after.starts_with('!'),
-        "arguments" => matches!(lang, Lang::JavaScript | Lang::TypeScript),
+        // `arguments.callee` is the function itself.
+        "callee" => before.ends_with("arguments."),
         "super" => lang == Lang::Ruby,
         // Not the lifetime.
         "static" => !before.ends_with('\''),
@@ -31,7 +32,12 @@ pub(super) fn digest(
     let source = std::str::from_utf8(il.source.as_deref()?.bytes()).ok()?;
     let span = il.node(root).span;
     let text = source.get(span.start_byte as usize..span.end_byte as usize)?;
-    let named = |(at, word): &(usize, &str)| Some(*word) == name && !text[..*at].ends_with('.');
+    // `def self.empty?`
+    let name = name.map(|name| name.trim_end_matches(['?', '!', '=']));
+    let named = |(at, word): &(usize, &str)| {
+        let before = text[..*at].trim_end_matches("self.");
+        Some(*word) == name && !before.ends_with('.')
+    };
     let own = words(text).find(named);
     // `static` before the name is about access or the type, and equal in both.
     let inside = own.map_or(0, |(at, word)| at + word.len());
@@ -48,7 +54,7 @@ pub(super) fn digest(
     let (head, tail) = own.map_or((text, ""), |(at, word)| {
         (&text[..at], &text[at + word.len()..])
     });
-    let before = attributes(&source[..span.start_byte as usize]);
+    let before = attributes(lang, &source[..span.start_byte as usize]);
     for part in before.into_iter().chain([head, tail]) {
         hash = nose_il::unread_hash(hash, stable_symbol_hash(part));
     }
@@ -63,18 +69,24 @@ fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
 }
 
 /// The lines right before a function that belong to it, such as `#[test]` or `@cached`.
-fn attributes(before: &str) -> Vec<&str> {
+fn attributes(lang: Lang, before: &str) -> Vec<&str> {
     let mut lines = before.rsplit('\n');
     let same_line = lines.next().unwrap_or("").trim();
     let above = lines
         .map(str::trim)
         .take_while(|line| !line.is_empty() && !line.ends_with(['}', ';', '{', ':']));
-    let is_comment = |line: &&str| {
+    let is_code = |line: &&str| {
         let is_rust_attribute = line.starts_with("#[");
         !line.starts_with(['#', '*']) && !line.starts_with("//") && !line.starts_with("/*")
             || is_rust_attribute
     };
+    let above: Vec<&str> = above.filter(is_code).collect();
+    // `class A` or `x = 1` on the line above says nothing about the function.
+    let first = above
+        .iter()
+        .rposition(|line| line.starts_with('@') || line.starts_with("#[") || lang == Lang::C);
+    let above = &above[..first.map_or(0, |first| first + 1)];
     std::iter::once(same_line)
-        .chain(above.filter(is_comment))
+        .chain(above.iter().copied())
         .collect()
 }

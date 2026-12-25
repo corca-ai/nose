@@ -161,7 +161,8 @@ fn scalar_integer_method_value_graph_requires_library_api_evidence() {
     );
     let mut builder = Builder::new(&il, &interner);
     builder.build_unit(func);
-    let admitted = builder.eval(call, &FxHashMap::default());
+    let env = FxHashMap::from_iter([(0, builder.mk(ValOp::Input(0), vec![]))]);
+    let admitted = builder.eval(call, &env);
     assert!(matches!(builder.nodes[admitted as usize].op, ValOp::Clamp));
 }
 

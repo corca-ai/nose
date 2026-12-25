@@ -161,6 +161,14 @@ impl<'a> Lowering<'a> {
         }
     }
 
+    /// A character such as `'a'`, which is a number or a type of its own and not the string `"a"`.
+    pub(crate) fn char_lit(&mut self, text: &str, span: Span) -> NodeId {
+        if text.starts_with('\'') && !text.contains('\\') {
+            return self.str_content(&format!("\u{1}{text}"), span);
+        }
+        self.str_lit(text, span)
+    }
+
     /// Already delimited content (template fragments, symbols, generated keys).
     pub(crate) fn str_content(&mut self, content: &str, span: Span) -> NodeId {
         let h = stable_symbol_hash(content);
@@ -186,22 +194,15 @@ impl<'a> Lowering<'a> {
             .add(NodeKind::Field, Payload::Name(name), span, &[operand])
     }
 
-    /// `place`, the operand of the reference `node`. As an argument, `&x` lets the callee change
-    /// `x`. Everywhere else, and for a part of a variable, a reference lowers to the place itself.
+    /// `place`, the operand of the reference `node`. `&x` lets the function that gets it change `x`,
+    /// now or, if it is stored first, later. For a part of a variable, a reference lowers to the
+    /// place itself.
     pub(crate) fn reference(&mut self, node: TsNode, place: NodeId) -> NodeId {
-        let mut outer = node.parent();
-        while let Some(wrapper) =
-            outer.filter(|it| matches!(it.kind(), "parenthesized_expression" | "cast_expression"))
-        {
-            outer = wrapper.parent();
-        }
-        let is_argument =
-            outer.is_some_and(|it| matches!(it.kind(), "argument_list" | "arguments"));
-        if !is_argument || self.b.kind(place) != NodeKind::Var {
+        if self.b.kind(place) != NodeKind::Var {
             return place;
         }
         let span = self.span(node);
-        self.tagged_operand(nose_semantics::REFERENCE_ARGUMENT_MARKER, span, place)
+        self.tagged_operand(nose_semantics::REFERENCE_MARKER, span, place)
     }
 
     /// A variable for the value that `pattern` takes apart. No source name starts with `\`. The

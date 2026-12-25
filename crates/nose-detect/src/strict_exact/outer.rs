@@ -51,19 +51,25 @@ impl OuterRecorder {
         self.note(name, Use::Read)
     }
 
-    /// The node around `function`; `const f = () => ..` stands where the assignment stands.
+    /// The node around `function`; `const f = () => ..` stands where the assignment stands, and
+    /// `{ f() {} }` where the object stands.
     fn scope_of(&self, il: &Il, function: NodeId) -> Option<NodeId> {
         let build = || crate::units::build_parent_index(il);
         let parents = self.parents.get_or_init(build);
         let mut scope = parents[function.0 as usize]?;
-        while il.kind(scope) == NodeKind::Assign {
+        let entry = Payload::Builtin(Builtin::DictEntry);
+        while il.kind(scope) == NodeKind::Assign || il.node(scope).payload == entry {
             scope = parents[scope.0 as usize]?;
         }
         Some(scope)
     }
 
-    /// Whether no function stands around `function`, whose variables could change in between.
-    fn is_in_type_or_file(&self, il: &Il, function: NodeId) -> bool {
+    /// Whether the variables of a function around `function` mean the same to its neighbours.
+    /// A closure sees their current values, and only Rust lets `let` name another one halfway.
+    fn shares_variables(&self, il: &Il, function: NodeId) -> bool {
+        if !matches!(il.meta.lang, Lang::Rust | Lang::C) {
+            return true;
+        }
         let build = || crate::units::build_parent_index(il);
         let parents = self.parents.get_or_init(build);
         let around = |node: &NodeId| parents[node.0 as usize];
@@ -101,7 +107,7 @@ const OWN_NAMES: &[&str] = &[
 ];
 
 /// What an equal function in the same scope must share to do the same as `root`: the outer names
-/// and their uses, or else the source.
+/// and their uses, or else the source. The flag says that it is the source.
 pub(crate) fn outer_names(
     il: &Il,
     interner: &Interner,
@@ -109,7 +115,7 @@ pub(crate) fn outer_names(
     root: NodeId,
     kind: UnitKind,
     name: Option<&str>,
-) -> Option<OuterNames> {
+) -> Option<(OuterNames, bool)> {
     if !matches!(kind, UnitKind::Function | UnitKind::Method) {
         return None;
     }
@@ -121,17 +127,16 @@ pub(crate) fn outer_names(
         return None;
     }
     let by_names = names_and_uses(il, interner, facts, root, kind);
+    let by_source = by_names.is_none();
     let names = by_names.or_else(|| {
         let undefined = |word: &str| facts.outer.redefines(il, word);
-        let in_type_or_file = facts.outer.is_in_type_or_file(il, root);
+        let shared = facts.outer.shares_variables(il, root);
         let plain = !facts.decorated_definition_span(il.node(root).span);
-        (in_type_or_file && plain).then(|| same_source::digest(il, root, name, undefined))?
+        (shared && plain).then(|| same_source::digest(il, root, name, undefined))?
     })?;
     let scope = facts.outer.scope_of(il, root)?;
-    Some(OuterNames {
-        names,
-        scope: (il.node(scope).span.start_byte, scope.0),
-    })
+    let scope = (il.node(scope).span.start_byte, scope.0);
+    Some((OuterNames { names, scope }, by_source))
 }
 
 /// A hash of the outer names of `root` and their uses, if nothing else keeps it from a proof.

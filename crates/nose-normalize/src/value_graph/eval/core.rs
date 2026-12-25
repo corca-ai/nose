@@ -54,6 +54,9 @@ impl<'a> Builder<'a> {
         if self.writing_operands.contains(&expr) {
             v = self.keep_store_order(expr, v);
         }
+        if self.reads_before_call.contains(&expr) {
+            v = self.read_before_call(v);
+        }
         if let Some(spans) = &mut self.witness_spans {
             spans.observe(v, self.il.node(expr).span);
         }
@@ -177,6 +180,11 @@ impl<'a> Builder<'a> {
                 }
                 let hash = self.subtree_hash(expr);
                 self.mk(ValOp::Opaque(hash), vec![])
+            }
+            NodeKind::HtmlElement | NodeKind::HtmlControl
+                if crate::markup_reads_names(self.il, self.interner, expr) =>
+            {
+                self.source_salted_opaque(expr, MARKUP_TAG)
             }
             // A statement-like node in value position (a Rust `loop` that breaks with a value, a
             // JS `f(y = x)`) can still be exact-safe, so its literals and the values it reads

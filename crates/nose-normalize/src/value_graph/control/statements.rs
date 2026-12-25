@@ -6,6 +6,7 @@ impl<'a> Builder<'a> {
         stmt: NodeId,
         env: &mut FxHashMap<u32, ValueId>,
     ) {
+        self.end_calls();
         match self.il.kind(stmt) {
             NodeKind::Block | NodeKind::Try => {}
             NodeKind::If | NodeKind::Loop => {
@@ -41,6 +42,13 @@ impl<'a> Builder<'a> {
                 let v = match self.il.children(stmt).first() {
                     Some(&e) => self.eval(e, env),
                     None => self.sentinel_const(sentinel::THROW),
+                };
+                let v = match self.il.children(stmt).get(1) {
+                    Some(&cause) => {
+                        let cause = self.eval(cause, env);
+                        self.mk(ValOp::Opaque(RAISED_FROM_TAG), vec![v, cause])
+                    }
+                    None => v,
                 };
                 self.settle_calls(Some(v));
                 self.emit_throw(v);
@@ -82,6 +90,7 @@ impl<'a> Builder<'a> {
             }
             NodeKind::Continue => self.record_iteration_exit(env),
             _ => {
+                self.keep_order_around_inner_stores(stmt);
                 // unknown statement: evaluate as effect best-effort
                 let v = self.eval(stmt, env);
                 self.push_effect(v);
@@ -121,12 +130,17 @@ impl<'a> Builder<'a> {
                 self.hold_reads(c);
                 let rhs = self.compact_coupled_recurrence(c, rhs);
                 env.insert(c, rhs);
+                self.hold_object(c, kids[1]);
+                self.shared_lists.remove(&c);
+                self.change_in_place(stmt, c, rhs);
+                self.store_for_closures(stmt, c, rhs);
                 return;
             }
         }
         self.process_store(stmt, &kids, rhs, calls, env);
         self.apply_nested_writes(kids[1], env);
         self.apply_target_writes(kids[0], rhs, env);
+        self.stores_for_closures(stmt, kids[0], env);
     }
 
     /// An assignment to anything but a variable.
@@ -229,7 +243,7 @@ impl<'a> Builder<'a> {
         let mut env_else = env.clone();
         let else_effect_slot = if kids.len() >= 3 {
             self.effect_slot = effect_slot_base;
-            let ncond = self.mk(ValOp::Un(Op::Not as u32), vec![cond]);
+            let ncond = self.negated_condition(cond);
             let bound_order_base = self.bound_order_facts.len();
             self.record_bound_order_fact_for_condition(
                 kids[0],
@@ -279,11 +293,19 @@ impl<'a> Builder<'a> {
                     env.insert(cid, phi);
                 }
                 (Some(v), None) => {
-                    let v = self.assigned_on_one_path(v, cond, true);
+                    let v = if else_leaves {
+                        v
+                    } else {
+                        self.assigned_on_one_path(v, cond, true)
+                    };
                     env.insert(cid, v);
                 }
                 (None, Some(v)) => {
-                    let v = self.assigned_on_one_path(v, cond, false);
+                    let v = if then_leaves {
+                        v
+                    } else {
+                        self.assigned_on_one_path(v, cond, false)
+                    };
                     env.insert(cid, v);
                 }
                 (None, None) => {}

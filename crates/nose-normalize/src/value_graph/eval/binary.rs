@@ -60,6 +60,9 @@ impl<'a> Builder<'a> {
         };
         if let Some((null_kid, value_side)) = null_kid {
             if !strict {
+                // `x == undefined` is `x == null`.
+                let null = self.null_const();
+                let [a, b] = [a, b].map(|v| if self.is_null_value(v) { null } else { v });
                 return Some(self.mk(ValOp::Bin(op), vec![a, b]));
             }
             // Strict `=== null` / `=== undefined` is NOT the loose nullish check — keep it a

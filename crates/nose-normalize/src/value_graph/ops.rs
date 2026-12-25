@@ -295,6 +295,12 @@ pub(super) const ORDERED_STRING_JOIN: u32 = 0xFF04;
 
 /// Marks a spread argument (`*xs`, `**xs`), so it never equals the value it spreads.
 pub(super) const SPREAD_TAG: u64 = 0x5350_5245_4144;
+/// A variable that was not assigned before it is read.
+pub(super) const UNSET_TAG: u64 = 0x0055_4E53_4554;
+/// Markup in an expression that reads variables.
+pub(super) const MARKUP_TAG: u64 = 0x4D41_524B_5550;
+/// An exception raised from another one.
+pub(super) const RAISED_FROM_TAG: u64 = 0x4652_4F4D;
 /// One counted element whose value has an effect; see `eval_len_value`.
 pub(super) const COUNTED_ELEMENT_TAG: u64 = 0x434F_554E_5445;
 /// The default of a map lookup that only runs when the key is absent; see `mk_lazy_map_default`.

@@ -2,7 +2,8 @@
 //!
 //! Extraction labels them without positions so signatures and scores do not depend on
 //! file order or offsets. Equal labels in two units prove nothing, so every hash that
-//! depends on one is bound to its unit before units are compared.
+//! depends on one is bound to its unit before units are compared. Units that share their source
+//! and its surroundings mean the same by it, whatever that is.
 use super::UnitFeat;
 use nose_il::stable_symbol_hash;
 
@@ -14,6 +15,12 @@ impl UnitFeat {
     /// The path, the unit's position in its extracted file, and its first byte. The byte
     /// separates embedded regions, which share a path.
     fn unproven_identity(&self, ordinal: usize) -> u64 {
+        if let Some(outer) = self.outer {
+            let (start, scope) = outer.scope;
+            let scope = u64::from(start) << 32 | u64::from(scope);
+            let path = stable_symbol_hash(&self.path);
+            return combine(combine(path, outer.names), scope);
+        }
         let start = self
             .source_region
             .as_ref()

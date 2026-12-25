@@ -53,7 +53,7 @@ impl<'a> Builder<'a> {
             let Some(taken) = self.exit_condition(conditions) else {
                 return false;
             };
-            let passed = self.mk(ValOp::Un(Op::Not as u32), vec![taken]);
+            let passed = self.negated_condition(taken);
             self.path.push(passed);
         }
         true

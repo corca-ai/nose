@@ -59,6 +59,7 @@ pub(crate) fn strict_exact_safe_tree(
         // rule but treat a declaration / selector (whose leaves are constant value
         // tokens, lowered as `Lit(Name=raw text)`) as safe outright. So is the header of a
         // markup control, which the fingerprint compares verbatim.
+        NodeKind::HtmlElement | NodeKind::HtmlControl if facts.open_markup.contains(&node) => false,
         NodeKind::CssRule | NodeKind::HtmlElement | NodeKind::HtmlControl => {
             il.children(node).iter().all(|&c| {
                 il.kind(c) == NodeKind::Lit || strict_exact_safe_tree(il, interner, facts, c)

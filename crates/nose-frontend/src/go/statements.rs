@@ -48,6 +48,9 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
                     kids.push(lower_expr(lo, item));
                 }
             }
+            if kids.is_empty() {
+                kids = lower_named_results(lo, node);
+            }
             // `return a, b` gives back both, so they travel as one value.
             if kids.len() > 1 {
                 let tag = lo.sym("tuple");

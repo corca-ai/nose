@@ -143,10 +143,11 @@ fn lower_expr_atom(lo: &mut Lowering, node: TsNode, span: Span) -> Option<NodeId
         }
         "float_literal" => lo.float_lit(lo.text(node), span),
         "negative_literal" => lower_negative_literal(lo, node),
-        "string_literal" | "raw_string_literal" | "char_literal" => {
+        "string_literal" | "raw_string_literal" => {
             let t = lo.text(node);
             lo.str_lit(t, span)
         }
+        "char_literal" => lo.char_lit(lo.text(node), span),
         "boolean_literal" => {
             let b = lo.text(node) == "true";
             lo.add(NodeKind::Lit, Payload::LitBool(b), span, &[])

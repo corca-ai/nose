@@ -49,6 +49,9 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode, in_class: bool) -> Opt
             if let Some(v) = first_semantic_named_child(node) {
                 kids.push(lower_expr(lo, v));
             }
+            if let Some(cause) = node.child_by_field_name("cause") {
+                kids.push(lower_expr(lo, cause));
+            }
             Some(lo.add(NodeKind::Throw, Payload::None, span, &kids))
         }
         "try_statement" => Some(lower_try(lo, node)),

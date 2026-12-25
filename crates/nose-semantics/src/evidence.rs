@@ -267,8 +267,8 @@ fn collect_dynamic_module_rebinds(
 /// a Swift property without `self.`), so that it differs from a store to a local `x`.
 pub const OUTER_SCOPE_MARKER: &str = "global";
 
-/// Marks an argument that the callee can write through: `&x` in C, Go and Swift, `&mut x` in Rust.
-pub const REFERENCE_ARGUMENT_MARKER: &str = "by_reference";
+/// Marks a variable that others can write through: `&x` in C, Go and Swift, `&mut x` in Rust.
+pub const REFERENCE_MARKER: &str = "by_reference";
 
 /// Whether `node` is a variable that outlives the function, under [`OUTER_SCOPE_MARKER`]. The
 /// source has only its name there.

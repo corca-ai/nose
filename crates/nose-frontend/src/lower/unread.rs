@@ -6,10 +6,12 @@
 //! node stands for, so a construct nobody thought of is recorded as well. The exact channel
 //! compares the record: equal text on both sides keeps the match.
 mod assumed;
+mod dropped;
 mod grammar;
 mod implied;
 
 use super::*;
+use dropped::Lowered;
 use grammar::{Field, Grammar, Kind};
 use implied::Signature;
 use nose_il::{stable_symbol_hash, unread_hash, UnreadKind, UnreadSource};
@@ -70,6 +72,7 @@ pub(super) fn record_unread_source(
     let mut walk = Walk {
         interner,
         read: read_spans(il),
+        lowered: Lowered::new(il),
         collections: collection_parameters(il),
         builtin_classes: builtin_classes(il),
         src,
@@ -208,6 +211,8 @@ struct Open {
     span: (u32, u32),
     role: Role,
     in_param: bool,
+    /// Nothing below is in the IL.
+    dropped: bool,
     param: Option<Param>,
     /// For a definition: the types it declares outside its body.
     signature: Signature,
@@ -227,6 +232,7 @@ struct Token {
 struct Walk<'a> {
     interner: &'a Interner,
     read: FxHashMap<(u32, u32), Read>,
+    lowered: Lowered,
     /// Where parameters start whose container type lowering has read.
     collections: FxHashSet<u32>,
     /// Where names of classes stand that cannot be called without `new`.
@@ -284,7 +290,8 @@ impl Walk<'_> {
         let role = self.role(node, kind, field, outer_role, in_param);
         let span = (node.start_byte() as u32, node.end_byte() as u32);
         let children = node.child_count();
-        if children == 0 || named && role != Role::Modifier && node.named_child_count() == 0 {
+        let is_leaf = node.named_child_count() == 0 || kind.is(Kind::TEXT);
+        if children == 0 || named && role != Role::Modifier && is_leaf {
             if is_declared_name(kind, field, outer, in_param) {
                 if role != Role::Ignored && outer.is(Kind::DEFINITION) {
                     // It only matters for a definition inside the unit, such as a method of an
@@ -319,7 +326,9 @@ impl Walk<'_> {
                 .max(1),
             text: 0,
         });
+        let dropped = role == Role::Code && !in_param && self.is_dropped(node, kind, span);
         self.open.push(Open {
+            dropped,
             kind,
             span,
             role,
@@ -332,7 +341,17 @@ impl Walk<'_> {
     }
 
     fn leave(&mut self) {
-        let param = self.open.pop().and_then(|open| open.param);
+        let left = self.open.pop();
+        let is_block = |open: &Open| open.dropped && open.kind.is(Kind::FRESH);
+        if let Some(block) = left.as_ref().filter(|open| is_block(open)) {
+            // Where indentation ends a block, no token does.
+            self.push(
+                block.span.1 - 1,
+                UnreadKind::Meaning,
+                stable_symbol_hash("}"),
+            );
+        }
+        let param = left.and_then(|open| open.param);
         if let Some(param) = param.filter(|param| param.text != 0) {
             // `a, b int` declares what `a int, b int` does.
             let piece = UnreadSource {
@@ -428,6 +447,9 @@ impl Walk<'_> {
             Role::Modifier => word && !listed(INERT_WORDS, text) && !self.is_access_static(text),
             Role::Code | Role::Binding => {
                 marker
+                    || role == Role::Binding && !word && !listed(" = ( ) [ ] { } , : ", text)
+                    || self.is_dropped_word(token, text)
+                    || text == "var" && self.is_shared_by_closures()
                     || self.is_changed_operand(token, text)
                     || word && token.named && !self.is_read(token)
             }

@@ -2516,3 +2516,19 @@ fixtures. Four are production code:
 The value-graph walk is a real copy and stays the first extraction candidate. The
 budget moves from thirty-five to forty-eight to match the reviewed set. New,
 missing and over-budget relations still fail.
+
+## When a value is read and stored (2026-12-25)
+
+Exact claims now also compare when a value is read, stored or changed. In the repository's own code
+this ends thirteen relations of the reviewed set and shows eight others. All eight join code that
+was there before:
+
+- the value-graph walks, in three relations instead of three others, with other representatives;
+- the statement walks of the normalization passes, without `recursion.rs`;
+- the two pack registries and the two field-state modules, which were reviewed as part of
+  neighboring relations;
+- a walk shared by `verify_census.rs` and `value_dag.rs`, and one pair of test helpers.
+
+None is a new copy, and the value-graph walk stays the first extraction candidate. The budget moves
+from forty-eight down to forty-three to match the reviewed set. New, missing and over-budget
+relations still fail.

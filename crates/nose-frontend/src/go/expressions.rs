@@ -26,10 +26,8 @@ pub(super) fn lower_expr_with_iota(
             lo.int_lit(t, span)
         }
         "float_literal" | "imaginary_literal" => lo.float_lit(lo.text(node), span),
-        "interpreted_string_literal" | "raw_string_literal" | "rune_literal" => {
-            let t = lo.text(node);
-            lo.str_lit(t, span)
-        }
+        "interpreted_string_literal" | "raw_string_literal" => lo.str_lit(lo.text(node), span),
+        "rune_literal" => lo.char_lit(lo.text(node), span),
         "true" => lo.add(NodeKind::Lit, Payload::LitBool(true), span, &[]),
         "false" => lo.add(NodeKind::Lit, Payload::LitBool(false), span, &[]),
         "nil" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]),
@@ -323,7 +321,7 @@ pub(super) fn lower_selector(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let obj = node
         .child_by_field_name("operand")
-        .map(|o| lower_expr(lo, o))
+        .map(|o| lower_without_deref(lo, o))
         .unwrap_or_else(|| lo.empty_block(span));
     let field = node
         .child_by_field_name("field")
@@ -507,9 +505,7 @@ pub(super) fn lower_unary(lo: &mut Lowering, node: TsNode) -> NodeId {
                 .unwrap_or_else(|| lo.empty_block(span));
             lo.reference(node, place)
         }
-        // `*p`: strip to operand. Pointer/place semantics need a separate
-        // place-evidence slice; channel receive is preserved above because it has
-        // observable synchronization behavior.
+        "*" => lower_store_target(lo, node),
         _ => operand
             .map(|a| lower_expr(lo, a))
             .unwrap_or_else(|| lo.empty_block(span)),

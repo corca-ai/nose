@@ -8,6 +8,7 @@ mod features;
 mod fragments;
 mod gates;
 mod model;
+mod pairwise;
 mod product;
 mod roots;
 mod timing;
@@ -277,6 +278,13 @@ fn exact_safe_for_unit(
     if !header.iter().all(safe) {
         return false;
     }
+    // Two elements are compared as they are written.
+    if ctx.il.kind(root) == NodeKind::HtmlElement {
+        let parts = ctx.il.children(root).iter();
+        return parts
+            .filter(|&&part| ctx.il.kind(part) != NodeKind::Lit)
+            .all(safe);
+    }
     safe(&root)
         || (exact_fragment
             && ctx.parents.is_some_and(|parents| {
@@ -323,26 +331,6 @@ fn unit_fingerprints(
         bind_optional_fragment_control_identity(ctx.il, root, fragment, &mut review.values);
     }
     (features, review, unused)
-}
-
-/// What another unit must share before the two are `exact`, besides the value.
-fn pairwise_conditions(
-    ctx: &UnitExtractCtx<'_>,
-    unit: UnitRoot,
-    unused_params: &[Span],
-    proven: bool,
-) -> (UnreadDigest, Option<OuterNames>) {
-    let span = ctx.il.node(unit.root).span;
-    let range = (span.start_byte, span.end_byte);
-    let name = unit.name.map(|name| ctx.interner.symbol_hash(name));
-    let unread = UnreadDigest::of(&ctx.il.unread, range, unused_params, name);
-    let outer = (!proven)
-        .then(|| {
-            let name = unit.name.map(|name| ctx.interner.resolve(name));
-            outer_names(ctx.il, ctx.interner, ctx.facts, unit.root, unit.kind, name)
-        })
-        .flatten();
-    (unread, outer)
 }
 
 fn gate_unit(
@@ -416,7 +404,7 @@ fn gate_unit(
     let value_start = unit_timer.start();
     let (
         (
-            value,
+            mut value,
             lits,
             returns,
             anchors,
@@ -458,8 +446,8 @@ fn gate_unit(
         skip(unit_timer, safe_ms, value_ms);
         return None;
     }
-    let proven = exact_safe || exact_fragment || !exact_value_rich(value.len());
-    let (unread, outer) = pairwise_conditions(ctx, unit_root, &unused_params, proven);
+    let shape = (exact_safe, pre.len());
+    let (unread, outer) = pairwise::conditions(ctx, &unit_root, &unused_params, shape, &mut value);
     Some(GatedUnit {
         span,
         pre,

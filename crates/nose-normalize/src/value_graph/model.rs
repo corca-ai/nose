@@ -368,6 +368,17 @@ pub(super) struct Builder<'a> {
     /// When each variable was bound; see `held_reads.rs`.
     pub(super) reads: HeldReads,
     pub(super) earlier_reads: FxHashMap<(ValueId, u32), ValueId>,
+    /// The unit being built, and what `objects.rs` knows about its variables.
+    pub(super) unit_root: Option<NodeId>,
+    /// Operands that are evaluated before a call in the same expression.
+    pub(super) reads_before_call: FxHashSet<NodeId>,
+    /// See `process_iteration`.
+    pub(super) shared_lists: FxHashSet<u32>,
+    /// See `closure_reads.rs`.
+    pub(super) closure_reads: FxHashMap<NodeId, FxHashMap<u32, (u32, u32)>>,
+    pub(super) next_object: u32,
+    pub(super) stored_variables: Option<FxHashSet<u32>>,
+    pub(super) plain_variables: FxHashMap<(Option<NodeId>, u32), bool>,
     /// Pack-facing value laws that actually rewrote or bridged this unit's value graph.
     pub(super) value_laws: Vec<ValueLaw>,
     /// Internal test counters for clamp canonicalization. They record clamp-shaped min/max

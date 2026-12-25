@@ -252,6 +252,7 @@ impl<'a> Builder<'a> {
             .filter(|&(&(c, kind), &n)| {
                 n == 1
                     && !spoiled.contains(&c)
+                    && !self.shared_lists.contains(&c)
                     && mentions.get(&c).copied() == Some(1)
                     && env
                         .get(&c)
@@ -260,6 +261,27 @@ impl<'a> Builder<'a> {
             })
             .map(|(&(cid, kind), _)| BuilderCandidate { cid, kind })
             .collect()
+    }
+
+    /// Iterations share the lists and maps made before the loop. In a loop inside, one that this
+    /// loop does not build looks empty but may hold what an earlier iteration appended.
+    pub(super) fn process_iteration(
+        &mut self,
+        body: NodeId,
+        built: &[BuilderCandidate],
+        env: &mut FxHashMap<u32, ValueId>,
+    ) {
+        let shared = env
+            .iter()
+            .filter(|&(&cid, &value)| {
+                self.builder_seed_kind(value).is_some()
+                    && built.iter().all(|candidate| candidate.cid != cid)
+            })
+            .map(|(&cid, _)| cid)
+            .collect();
+        let outer = std::mem::replace(&mut self.shared_lists, shared);
+        self.process_stmt(body, env);
+        self.shared_lists = outer;
     }
 
     pub(super) fn builder_seed_kind(&self, value: ValueId) -> Option<BuilderKind> {

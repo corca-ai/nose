@@ -27,6 +27,7 @@ fn keeps_default(function: &[u8]) -> bool {
     }
     let (mut depth, mut in_default) = (0, false);
     let mut quote = None;
+    let mut last = b' ';
     let mut bytes = function.iter().copied();
     while let Some(byte) = bytes.next() {
         match (quote, byte) {
@@ -36,7 +37,11 @@ fn keeps_default(function: &[u8]) -> bool {
             (None, b'"' | b'\'') => quote = Some(byte),
             (None, b'#') => drop(bytes.by_ref().find(|&byte| byte == b'\n')),
             (None, b'(' | b'[' | b'{') => {
-                if in_default {
+                // `(0, 0)` is a constant unless it holds something else.
+                let is_tuple = byte == b'('
+                    && !matches!(last, b')' | b']' | b'_')
+                    && !last.is_ascii_alphanumeric();
+                if in_default && !is_tuple {
                     return true;
                 }
                 depth += 1;
@@ -51,6 +56,9 @@ fn keeps_default(function: &[u8]) -> bool {
             (None, b',') if depth == 1 => in_default = false,
             _ => {}
         }
+        if !byte.is_ascii_whitespace() {
+            last = byte;
+        }
     }
     false
 }
@@ -64,6 +72,8 @@ mod tests {
         for kept in [
             "def f(x, y=[]): pass",
             "def f(x, *, y: List[int] = {}): pass",
+            "def f(x, y=(0, [])): pass",
+            "def f(x, y=(0, g(1))): pass",
             "async def f(x='(', # (\n y=g(1)): pass",
         ] {
             assert!(keeps_default(kept.as_bytes()), "{kept}");
@@ -72,6 +82,7 @@ mod tests {
             "def f(x, y=3): return [y]",
             "def f(x: List[int], y=None, z: Dict[str, int] = None): return g(x=[])",
             "def f(x='[', y=\"\\\"(\"): pass",
+            "def f(x, y=(0, 0), z=1): pass",
         ] {
             assert!(!keeps_default(plain.as_bytes()), "{plain}");
         }

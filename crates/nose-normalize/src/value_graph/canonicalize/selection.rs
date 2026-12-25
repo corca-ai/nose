@@ -57,12 +57,33 @@ impl<'a> Builder<'a> {
             Lang::Java | Lang::Go | Lang::Rust | Lang::Swift
         ) || self.is_boolean_value(cond)
     }
+    /// `x` for the value `not x`.
+    pub(in crate::value_graph) fn condition_below_not(&self, value: ValueId) -> Option<ValueId> {
+        let node = &self.nodes[value as usize];
+        matches!(node.op, ValOp::Un(op) if op == Op::Not as u32).then(|| node.args[0])
+    }
+    /// The condition that holds when `cond` does not. A condition is only tested, so `not not x`
+    /// is `x` here for any type. As a value it is not: `not not 5` is `True`.
+    pub(in crate::value_graph) fn negated_condition(&mut self, cond: ValueId) -> ValueId {
+        match self.condition_below_not(cond) {
+            Some(inner) => inner,
+            None => self.mk(ValOp::Un(Op::Not as u32), vec![cond]),
+        }
+    }
     fn phi_branch_orientation(
         &mut self,
         cond: ValueId,
         then_v: ValueId,
         else_v: ValueId,
     ) -> Option<ValueId> {
+        if let Some(inner) = self.condition_below_not(cond) {
+            let bottom = self.sentinel_const(sentinel::BOTTOM);
+            // Reductions expect `if not c: s = s + x` with the unchanged value last.
+            let is_update = self.nodes[then_v as usize].args.contains(&else_v);
+            if then_v != bottom && else_v != bottom && !is_update {
+                return Some(self.mk(ValOp::Phi, vec![inner, else_v, then_v]));
+            }
+        }
         if self.vhash[then_v as usize] <= self.vhash[else_v as usize] {
             return None;
         }

@@ -27,6 +27,30 @@ pub(super) fn lower_params(lo: &mut Lowering, params: TsNode, out: &mut Vec<Node
         }
     }
 }
+/// What `return` alone gives back: the results that the function declares with names.
+pub(super) fn lower_named_results(lo: &mut Lowering, node: TsNode) -> Vec<NodeId> {
+    let is_function = |it: &TsNode| {
+        matches!(
+            it.kind(),
+            "function_declaration" | "method_declaration" | "func_literal"
+        )
+    };
+    let function = std::iter::successors(node.parent(), TsNode::parent).find(is_function);
+    let results = function.and_then(|it| it.child_by_field_name("result"));
+    let Some(results) = results.filter(|it| it.kind() == "parameter_list") else {
+        return Vec::new();
+    };
+    let span = lo.span(node);
+    let mut names = Vec::new();
+    for declared in Lowering::named_children(results) {
+        let mut cursor = declared.walk();
+        for name in declared.children_by_field_name("name", &mut cursor) {
+            let name = lo.scoped_name(name);
+            names.push(lo.var(&name, span));
+        }
+    }
+    names
+}
 pub(super) fn lower_var_decl(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let mut assigns = Vec::new();

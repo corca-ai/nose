@@ -35,16 +35,43 @@ impl Walk<'_> {
         }
     }
 
+    /// Whether JavaScript closures in a loop see the last value of a variable declared here with
+    /// `var`; with `let` each iteration has its own.
+    pub(super) fn is_shared_by_closures(&self) -> bool {
+        if self.typed() && self.lang != Lang::TypeScript {
+            return false;
+        }
+        let mut around = self.open.iter().rev();
+        let around = around
+            .by_ref()
+            .take_while(|open| !open.kind.is(Kind::DEFINITION));
+        let mut loops = around.filter(|open| open.kind.is(Kind::LOOP));
+        loops.any(|open| {
+            let text = &self.src[open.span.0 as usize..open.span.1 as usize];
+            let has = |word: &[u8]| text.windows(word.len()).any(|at| at == word);
+            has(b"=>") || has(b"function")
+        })
+    }
+
     /// Whether the token makes another value of its operand although lowering keeps only that.
     pub(super) fn is_changed_operand(&self, token: &Token, text: &str) -> bool {
         token.role == Role::Code
             && !token.named
             && match self.lang {
-                // The operator of a product or of `a & b` has an operand before it.
-                Lang::C | Lang::Go => token.position == 0 && matches!(text, "&" | "*"),
+                // The operator of `a & b` has an operand before it.
+                Lang::C | Lang::Go if token.position == 0 => {
+                    let expression = self.open.last().and_then(|open| self.read.get(&open.span));
+                    // `*p` is a place in the IL, except in `(*p).x`.
+                    text == "&" || text == "*" && !expression.is_some_and(|read| read.node)
+                }
                 // `new A(x)` makes an object, `A(x)` calls a function.
                 Lang::JavaScript | Lang::TypeScript | Lang::Vue | Lang::Svelte => {
                     text == "new" && !self.makes_builtin(token)
+                }
+                // The IL appends the `else` of a `try` to the body, whose handlers skip it.
+                Lang::Python if text == "else" => {
+                    let outer = self.open.iter().rev().nth(1);
+                    outer.is_some_and(|outer| outer.kind.is(Kind::TRY))
                 }
                 _ => false,
             }

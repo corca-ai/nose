@@ -8,6 +8,17 @@ use nose_il::{stable_symbol_hash, Lang, UnitKind, UnreadDigest};
 /// and report witnesses all share this owner so the product surface cannot drift.
 pub(crate) const EXACT_VALUE_MIN: usize = 4;
 
+/// Minimum number of syntax nodes for a claim that rests on equal source. A construct that nose
+/// does not read is one value however much code it holds.
+pub(crate) const SOURCE_MIN: usize = 8;
+
+/// Fill up the few values of such a function from the hash of its source.
+pub(crate) fn fill_from_source(value: &mut Vec<u64>, source: u64) {
+    let missing = 0..EXACT_VALUE_MIN.saturating_sub(value.len()) as u64;
+    value.extend(missing.map(|place| nose_il::unread_hash(source, place)));
+    value.sort_unstable();
+}
+
 pub(crate) fn exact_value_rich(value_len: usize) -> bool {
     value_len >= EXACT_VALUE_MIN
 }

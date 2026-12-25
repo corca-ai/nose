@@ -9,8 +9,19 @@ impl<'a> Builder<'a> {
     ) -> ValueId {
         match payload {
             Payload::Cid(c) => match env.get(&c) {
-                Some(&value) => self.held_value(c, value),
-                None => self.mk(ValOp::Input(c), vec![]),
+                Some(&value) => {
+                    let number = self.object_number(c, value);
+                    let held = self.held_value(c, value);
+                    self.numbered_object(held, number)
+                }
+                None => {
+                    let unset = self.mk(ValOp::Input(c), vec![]);
+                    if self.is_fragment || self.unit_root.is_none() {
+                        return unset;
+                    }
+                    // Not the parameter with the same number.
+                    self.mk(ValOp::Opaque(UNSET_TAG), vec![unset])
+                }
             },
             // A free variable (global / un-canonicalized callee) kept its name in
             // alpha — give it a STABLE identity keyed by that name (high-bit range,
@@ -28,7 +39,7 @@ impl<'a> Builder<'a> {
                     if !contract.requires_unshadowed
                         || asserted_unshadowed_global_symbol(self.il, expr, contract.name)
                     {
-                        return self.null_const();
+                        return self.undefined_const();
                     }
                 }
                 self.mk(ValOp::Input(self.free_name_key(s)), vec![])

@@ -194,17 +194,27 @@ impl<'a> Builder<'a> {
 
     /// The iterable of a `while i < len(xs)`-style loop: from a comparison whose
     /// bound side is `len(iterable)`, return the `iterable` node. Requires the other
-    /// side to reference an induction variable (so we don't misread `a < len(b)`).
+    /// side to reference an induction variable (so we don't misread `a < len(b)`). The loop has
+    /// to go on below the length; `i != len(xs)` does that as well when `counts_up` from 0.
     pub(in crate::value_graph) fn loop_iterable(
         &self,
         cond: NodeId,
         induction: &FxHashSet<u32>,
+        counts_up: bool,
     ) -> Option<NodeId> {
         if self.il.kind(cond) != NodeKind::BinOp {
             return None;
         }
         let kids = self.il.children(cond).to_vec();
         if kids.len() != 2 {
+            return None;
+        }
+        let cmp = op_code(self.il.node(cond).payload);
+        let cmp = match self.direct_induction_cid(kids[0], induction) {
+            Some(_) => cmp,
+            None => reverse_cmp_code(self.il.meta.lang, cmp).unwrap_or(cmp),
+        };
+        if cmp != Op::Lt as u32 && !(counts_up && cmp == Op::Ne as u32) {
             return None;
         }
         let mentions_ind = |n: NodeId| {

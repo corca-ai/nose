@@ -38,17 +38,14 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The value of a variable that only one branch of an `if` on `condition` assigns. Around a
-    /// fragment it may have a value from before, which stays on the other path.
+    /// The value of a variable that only one branch of an `if` on `condition` assigns. On the other
+    /// path it has no value, or around a fragment the one from before.
     pub(super) fn assigned_on_one_path(
         &mut self,
         value: ValueId,
         condition: ValueId,
         when: bool,
     ) -> ValueId {
-        if !self.is_fragment {
-            return value;
-        }
         let unchanged = self.sentinel_const(sentinel::BOTTOM);
         let arms = if when {
             vec![condition, value, unchanged]

@@ -280,6 +280,7 @@ impl<'a> Builder<'a> {
         let facts_base = self.bound_order_facts.len();
         let contracts_base = self.contracts.len();
         let building_saved = std::mem::take(&mut self.building);
+        let shared_saved = std::mem::take(&mut self.shared_lists);
         let building_kind_saved = std::mem::take(&mut self.building_kind);
         let loop_recurrence_saved = self.loop_recurrence.take();
         let captured_writes_saved = std::mem::take(&mut self.captured_writes);
@@ -300,6 +301,7 @@ impl<'a> Builder<'a> {
             .pop()
             .expect("inline capture frame is balanced");
         self.building = building_saved;
+        self.shared_lists = shared_saved;
         self.building_kind = building_kind_saved;
         self.loop_recurrence = loop_recurrence_saved;
         self.captured_writes = captured_writes_saved;

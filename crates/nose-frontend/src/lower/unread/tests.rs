@@ -94,7 +94,9 @@ fn an_address_is_not_the_value_there() {
         Lang::C,
         &[
             (false, &c("e->d"), &c("&e->d")),
-            (false, &c("e->p"), &c("*e->p")),
+            // The IL has a node for the place.
+            (true, &c("e->p"), &c("*e->p")),
+            (false, &c("e->p"), &c("(*e).p")),
             (false, &c("a[n] + 2"), &c("&a[n] + 2")),
             (true, &c("n & 3"), &c("(n & 3)")),
             (true, &c("n * n"), &c("(n * n)")),
@@ -115,7 +117,7 @@ fn an_address_is_not_the_value_there() {
         Lang::Go,
         &[
             (false, &go("e.d"), &go("&e.d")),
-            (false, &go("e.p"), &go("*e.p")),
+            (true, &go("e.p"), &go("*e.p")),
         ],
     );
 }

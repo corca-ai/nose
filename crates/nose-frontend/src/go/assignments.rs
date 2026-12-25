@@ -332,20 +332,22 @@ pub(super) fn expr_list_items(node: TsNode) -> Vec<TsNode> {
         vec![node]
     }
 }
-/// See [`crate::lower::deref_store_target`]: `*ls = …` must keep the store place.
+/// The `p` of `*p`.
+fn deref_operand<'a>(lo: &Lowering, node: TsNode<'a>) -> Option<TsNode<'a>> {
+    let operator = node.child_by_field_name("operator");
+    let is_deref = node.kind() == "unary_expression" && operator.is_some_and(|o| lo.text(o) == "*");
+    is_deref
+        .then(|| node.child_by_field_name("operand"))
+        .flatten()
+}
+/// See [`crate::lower::deref_store_target`]: `*ls = …` must keep the store place, and `n := *ls`
+/// reads it.
 pub(super) fn lower_store_target(lo: &mut Lowering, node: TsNode) -> NodeId {
-    crate::lower::deref_store_target(
-        lo,
-        node,
-        |lo, n| {
-            (n.kind() == "unary_expression"
-                && n.child_by_field_name("operator")
-                    .is_some_and(|o| lo.text(o) == "*"))
-            .then(|| n.child_by_field_name("operand"))
-            .flatten()
-        },
-        lower_expr,
-    )
+    crate::lower::deref_store_target(lo, node, deref_operand, lower_expr)
+}
+pub(super) fn lower_without_deref(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let node = crate::lower::without_deref(lo, node, deref_operand);
+    lower_expr(lo, node)
 }
 pub(super) fn lower_inc_dec(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);

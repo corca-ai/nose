@@ -2,26 +2,57 @@
 //!
 //! `n = self.count; self.reset(); return n` returns the old count, but its value `self.count`
 //! is also what `self.reset(); return self.count` returns. A variable that is read after an
-//! effect therefore shows when it was bound. Only effects count: a call whose result is used
-//! runs where its value is, see `call_order.rs`.
+//! effect therefore shows when it was bound. A call without a contract is an effect to the
+//! statements after its own.
 
+use super::objects::Objects;
 use super::*;
 
 #[derive(Clone, Default)]
 pub(super) struct HeldReads {
     /// The number of effects so far on the current path.
     effects: u32,
+    /// Whether the current statement made a call, which is an effect to the next one.
+    pub(super) call_made: bool,
     /// That number at the last binding of each variable.
     bound: FxHashMap<u32, u32>,
+    pub(super) objects: Objects,
+}
+
+impl HeldReads {
+    pub(super) fn effects(&self) -> u32 {
+        self.effects
+    }
 }
 
 impl<'a> Builder<'a> {
     pub(super) fn hold_reads(&mut self, cid: u32) {
+        self.end_calls();
         self.reads.bound.insert(cid, self.reads.effects);
+    }
+
+    /// The variables that a loop changed have their values from its end.
+    pub(super) fn hold_changed_reads(
+        &mut self,
+        before: &FxHashMap<u32, ValueId>,
+        after: &FxHashMap<u32, ValueId>,
+    ) {
+        for (cid, value) in after {
+            if before.get(cid) != Some(value) {
+                self.hold_reads(*cid);
+            }
+        }
     }
 
     pub(super) fn pass_effect(&mut self) {
         self.reads.effects += 1;
+    }
+
+    /// The code from here on runs after the calls so far.
+    pub(super) fn end_calls(&mut self) {
+        if std::mem::take(&mut self.reads.call_made) {
+            self.pass_effect();
+        }
     }
 
     /// After `if`: what holds on the branches that reach the next statement.
@@ -35,6 +66,8 @@ impl<'a> Builder<'a> {
                     *bound = at.min(*bound);
                 }
                 then.effects = then.effects.max(self.reads.effects);
+                then.call_made |= self.reads.call_made;
+                then.objects.join(&self.reads.objects);
                 self.reads = then;
             }
         }
@@ -46,6 +79,25 @@ impl<'a> Builder<'a> {
             Some(&at) if at < self.reads.effects => self.read_earlier(value, at),
             _ => value,
         }
+    }
+
+    /// The value of an operand that is evaluated before a call beside it. It is what a variable
+    /// bound to it before the statement holds.
+    pub(super) fn read_before_call(&mut self, value: ValueId) -> ValueId {
+        self.read_earlier(value, self.reads.effects)
+    }
+
+    /// The value inside a [`Self::read_earlier`], which is no larger computation than that.
+    pub(super) fn read_value(&self, value: ValueId) -> Option<ValueId> {
+        let node = &self.nodes[value as usize];
+        let (&ValOp::Call(0), &[marker, read, _]) = (&node.op, node.args.as_slice()) else {
+            return None;
+        };
+        let earlier = ValOp::Const {
+            kind: ConstKind::Sentinel,
+            bits: sentinel::READ_EARLIER,
+        };
+        (self.nodes[marker as usize].op == earlier).then_some(read)
     }
 
     fn read_earlier(&mut self, value: ValueId, at: u32) -> ValueId {
@@ -60,7 +112,12 @@ impl<'a> Builder<'a> {
             self.mk(ValOp::Call(0), vec![kind, value, at])
         } else if matches!(
             op,
-            ValOp::Bin(_) | ValOp::Un(_) | ValOp::Phi | ValOp::Seq(_)
+            ValOp::Bin(_)
+                | ValOp::Un(_)
+                | ValOp::Phi
+                | ValOp::Seq(_)
+                | ValOp::KwArg(_)
+                | ValOp::Call(1..)
         ) {
             let changed: Vec<ValueId> = args.iter().map(|&v| self.read_earlier(v, at)).collect();
             if changed == args {
@@ -87,6 +144,8 @@ impl<'a> Builder<'a> {
             // `x = xs[i]` in a loop over the indices is the loop's element.
             ValOp::Index => !matches!(operand(1), Some(ValOp::Idx(_))),
             ValOp::Bin(op) => *op == Op::In as u32,
+            // `sum(xs)` and `[f(x) for x in xs]` read all elements of `xs`.
+            ValOp::Reduce(_) | ValOp::Hof(_) => true,
             ValOp::Call(tag) => [
                 Builtin::Len,
                 Builtin::Contains,

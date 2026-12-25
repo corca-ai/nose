@@ -283,6 +283,22 @@ pub(crate) fn deref_store_target<'a>(
     }
 }
 
+/// The `p` of `(*p).x` and `(*p)()`, which mean the same as `p->x`, `p.x` and `p()`, or else `node`.
+pub(crate) fn without_deref<'a>(
+    lo: &Lowering,
+    node: TsNode<'a>,
+    deref_operand: impl Fn(&Lowering, TsNode<'a>) -> Option<TsNode<'a>>,
+) -> TsNode<'a> {
+    let mut inner = node;
+    while inner.kind() == "parenthesized_expression" {
+        let Some(next) = inner.named_child(0) else {
+            return node;
+        };
+        inner = next;
+    }
+    deref_operand(lo, inner).unwrap_or(node)
+}
+
 pub(crate) fn assignment(
     lo: &mut Lowering,
     node: TsNode,

@@ -131,10 +131,11 @@ fn lower_expr_core(lo: &mut Lowering, node: TsNode, span: Span) -> Option<NodeId
             }
         }
         "number_literal" => lower_number_literal(lo, node),
-        "string_literal" | "concatenated_string" | "char_literal" => {
+        "string_literal" | "concatenated_string" => {
             let t = lo.text(node);
             lo.str_lit(t, span)
         }
+        "char_literal" => lo.char_lit(lo.text(node), span),
         "true" => lo.add(NodeKind::Lit, Payload::LitBool(true), span, &[]),
         "false" => lo.add(NodeKind::Lit, Payload::LitBool(false), span, &[]),
         "null" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]),
@@ -147,13 +148,13 @@ fn lower_expr_core(lo: &mut Lowering, node: TsNode, span: Span) -> Option<NodeId
                 .unwrap_or_else(|| lo.empty_block(span));
             lo.reference(node, place)
         }
-        // `*p` and parentheses peel to the operand. A cast keeps its type:
+        "pointer_expression" => lower_store_target(lo, node),
+        // Parentheses peel to the operand. A cast keeps its type:
         // it can truncate, change sign or change the division around it. Explicit unsigned
         // 32-bit casts are proof facts for C byte-pack shifts such as `((u32)a[0]) << 24`.
         "cast_expression" => lower_cast(lo, node),
-        "pointer_expression" | "parenthesized_expression" => node
-            .child_by_field_name("argument")
-            .or_else(|| node.child_by_field_name("value"))
+        "parenthesized_expression" => node
+            .child_by_field_name("value")
             .or_else(|| last_named_non_comment(node))
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
@@ -305,21 +306,23 @@ pub(super) fn lower_unary(lo: &mut Lowering, node: TsNode) -> NodeId {
     };
     lo.add(NodeKind::UnOp, Payload::Op(op), span, &[operand])
 }
-/// See [`crate::lower::deref_store_target`]: `(*nr)++` must keep the store place.
+/// The `p` of `*p`.
+fn deref_operand<'a>(_: &Lowering, node: TsNode<'a>) -> Option<TsNode<'a>> {
+    let is_deref = node.kind() == "pointer_expression" && crate::lower::has_direct_token(node, "*");
+    let operand = || {
+        node.child_by_field_name("argument")
+            .or_else(|| last_named_non_comment(node))
+    };
+    is_deref.then(operand).flatten()
+}
+/// See [`crate::lower::deref_store_target`]: `(*nr)++` must keep the store place, and `n = *nr`
+/// reads it.
 pub(super) fn lower_store_target(lo: &mut Lowering, node: TsNode) -> NodeId {
-    crate::lower::deref_store_target(
-        lo,
-        node,
-        |_, n| {
-            (n.kind() == "pointer_expression" && crate::lower::has_direct_token(n, "*"))
-                .then(|| {
-                    n.child_by_field_name("argument")
-                        .or_else(|| last_named_non_comment(n))
-                })
-                .flatten()
-        },
-        lower_expr,
-    )
+    crate::lower::deref_store_target(lo, node, deref_operand, lower_expr)
+}
+fn lower_without_deref(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let node = crate::lower::without_deref(lo, node, deref_operand);
+    lower_expr(lo, node)
 }
 pub(super) fn lower_assignment(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
@@ -385,7 +388,7 @@ pub(super) fn lower_call(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let mut kids = Vec::new();
     if let Some(f) = node.child_by_field_name("function") {
-        kids.push(lower_expr(lo, f));
+        kids.push(lower_without_deref(lo, f));
     }
     kids.extend(crate::lower::call_arguments(lo, node, lower_expr));
     lo.add(NodeKind::Call, Payload::None, span, &kids)
@@ -394,7 +397,7 @@ pub(super) fn lower_field_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let base = node
         .child_by_field_name("argument")
-        .map(|o| lower_expr(lo, o))
+        .map(|o| lower_without_deref(lo, o))
         .unwrap_or_else(|| lo.empty_block(span));
     let field = node
         .child_by_field_name("field")

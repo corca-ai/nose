@@ -31,6 +31,7 @@ mod idioms;
 mod interp;
 mod library_api_evidence;
 mod literals;
+mod markup_names;
 pub mod module_facts;
 mod recursion;
 mod state_reads;
@@ -48,6 +49,7 @@ pub use interp::{
     run_unit_paths_observing_exit_diagnostic_with_module_strings, Behavior, InterpreterBlocker,
     InterpreterBlockerFrame, PreparedInterpreter, UnitExit, Value, F64, MAX_SYM_BRANCH_SITES,
 };
+pub use markup_names::markup_reads_names;
 pub use value_graph::{
     anchor_min_weight, containment_anchor_min_weight, region_fingerprint_and_contracts,
     value_anchors, value_fingerprint, value_fingerprint_and_contracts,

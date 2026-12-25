@@ -16,11 +16,11 @@
 //! alpha-renaming) and keyed by *node id* (globally unique), so results from
 //! different scopes merge safely. The rewrite is a deterministic rebuild.
 
-use crate::variable_writes::{closure_writes, reference_argument, Writes};
+use crate::variable_writes::{closure_writes, reference_argument, stored_references, Writes};
 use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Payload};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::state_reads::{effect_may_change_read, may_fail};
+use crate::state_reads::{call_may_change_read, effect_may_change_read, may_fail};
 
 pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
     let mut analysis = Analysis::default();
@@ -220,7 +220,8 @@ fn find_inlines(il: &Il, node: NodeId, is_root: bool, scope: &Scope, a: &mut Ana
             for &part in strict_part(il, stmts[use_idx]) {
                 beside.add(il, scope.interner, part, &scope.captured);
             }
-            if beside.change(il, rhs) {
+            let parts = strict_part(il, stmts[use_idx]);
+            if beside.change(il, rhs) || call_may_change_read(il, parts, u, rhs) {
                 continue;
             }
             a.inline_at.insert(u.0, rhs);
@@ -301,7 +302,7 @@ fn collect_closure_writes(
     match il.kind(node) {
         NodeKind::Func if !is_root => return,
         NodeKind::Lambda => closure_writes(il, interner, node, out),
-        _ => {}
+        _ => out.extend(stored_references(il, interner, node)),
     }
     for &c in il.children(node) {
         collect_closure_writes(il, interner, c, false, out);

@@ -43,7 +43,9 @@ impl<'a> Builder<'a> {
         // iteration), and a forward installed inside is invalid after. Clear on both edges.
         self.index_env.clear();
         self.loop_depth += 1;
+        let before = env.clone();
         self.process_loop_inner(stmt, env);
+        self.hold_changed_reads(&before, env);
         self.loop_depth -= 1;
         self.index_env.clear();
     }
@@ -118,7 +120,7 @@ impl<'a> Builder<'a> {
         let pre_body_env = body_env.clone();
         let ran = self.loop_ran(kind, &kids, &pattern_bindings, env);
         let fields = self.enter_loop_fields(body);
-        self.process_stmt(body, &mut body_env);
+        self.process_iteration(body, &builder_cands, &mut body_env);
         self.leave_loop_fields(ran, fields);
         let scope = std::mem::replace(&mut self.loop_recurrence, outer_recurrence);
         self.join_iteration_exits(scope.map_or_else(Vec::new, |s| s.exits), &mut body_env);
@@ -154,6 +156,7 @@ impl<'a> Builder<'a> {
         let mut reduction_cache = ReductionCache::default();
         let mut updates = Vec::new();
         let guard_cids = guard_variables(self.il, kind, &kids);
+        let tested = self.tested_values(&guard_cids, env);
         for &cid in &carried {
             let init = env.get(&cid).copied();
             if let Some(v) = self.carried_special_value(
@@ -194,7 +197,7 @@ impl<'a> Builder<'a> {
         self.leave_loop_variables(kind, &pattern_bindings, env);
         self.leave_sources(outer_sources);
         self.loop_sources_from = outer_loop_sources;
-        self.emit_live_loop_updates(&updates, entry_sinks, &builder_cands, env);
+        self.emit_live_loop_updates(&updates, &tested, entry_sinks, &builder_cands, env);
     }
 
     /// The loop's pattern and index variables with their values, the values that act as an
@@ -408,7 +411,13 @@ impl<'a> Builder<'a> {
             .copied()
             .filter(|&cid| induction_step(self.il, body, cid).is_some())
             .collect();
-        let iter_node = cond.and_then(|&c| self.loop_iterable(c, &*induction).map(|it| (it, None)));
+        let zero = self.int_const(0);
+        let counts_up = induction.iter().all(|cid| {
+            env.get(cid) == Some(&zero) && induction_step(self.il, body, *cid) == Some(1)
+        });
+        let iter_node = cond
+            .and_then(|&c| self.loop_iterable(c, &*induction, counts_up))
+            .map(|it| (it, None));
         let indexed_bound_loop = iter_node.or_else(|| {
             cond.and_then(|&c| {
                 self.indexed_bound_loop_iterable(c, body, &*induction)
@@ -442,7 +451,6 @@ impl<'a> Builder<'a> {
                         self.contracts.push((arr, len));
                     }
                 }
-                let zero = self.int_const(0);
                 for &i in &*induction {
                     let step = induction_step(self.il, body, i);
                     let start_zero = env.get(&i).is_some_and(|&s| s == zero);

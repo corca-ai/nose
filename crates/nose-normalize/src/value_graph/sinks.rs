@@ -73,7 +73,7 @@ impl<'a> Builder<'a> {
                     self.path.push(cond);
                     self.emit_return(then_v);
                     self.path.pop();
-                    let ncond = self.mk(ValOp::Un(Op::Not as u32), vec![cond]);
+                    let ncond = self.negated_condition(cond);
                     self.path.push(ncond);
                     self.emit_return(else_v);
                     self.path.pop();

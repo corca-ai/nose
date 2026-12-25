@@ -39,11 +39,32 @@ impl<'a> Builder<'a> {
             if self.path.len() == path_base
                 && matches!(self.il.kind(s), NodeKind::Return | NodeKind::Throw)
             {
+                self.process_hoisted_functions(block, s, env);
                 break;
             }
         }
         self.bound_order_facts.truncate(bound_order_base);
         self.path.truncate(path_base);
+    }
+
+    /// JavaScript functions declared after the `return` that calls them.
+    fn process_hoisted_functions(
+        &mut self,
+        block: NodeId,
+        exit: NodeId,
+        env: &mut FxHashMap<u32, ValueId>,
+    ) {
+        if !self.is_js_like_lang() {
+            return;
+        }
+        let statements = self.il.children(block).iter().copied();
+        let after = statements.skip_while(|&s| s != exit);
+        let functions: Vec<NodeId> = after
+            .filter(|&s| self.il.kind(s) == NodeKind::Func)
+            .collect();
+        for function in functions {
+            self.process_stmt(function, env);
+        }
     }
 
     /// If `s` is a guard clause — `if c { …unconditionally exits… }` with no else — return
@@ -62,7 +83,7 @@ impl<'a> Builder<'a> {
             return None; // has an else, or the then-branch can fall through
         }
         let cond = self.condition_value(kids[0], env);
-        let ncond = self.mk(ValOp::Un(Op::Not as u32), vec![cond]);
+        let ncond = self.negated_condition(cond);
         Some((kids[0], ncond))
     }
 

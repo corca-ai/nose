@@ -364,9 +364,11 @@ downstream value-graph.
   too, and so does any call once a closure or block of the function assigns the variable. The
   value graph applies the same writes in evaluation order (`control/rebinding.rs`), so in
   `while ((c = next()) && c != end)` the second `c` is the new one. `&p.f` passes a part of `p` and
-  does not count as a write of `p`. Not seen yet: a write through a pointer that was stored first
-  (`q = &p; fill(q)`), a write by a *named* nested function, and the end of a block scope, where an
-  inner `let p` counts as a write of the outer `p`.
+  does not count as a write of `p`. After `q = &p`, any later call may change `p`. A function whose
+  *named* inner function assigns its variables equals only one with the same code. Not seen yet: the
+  end of a block scope, where an inner `let p` counts as a write of the outer `p`.
+  A store to a variable that an earlier closure reads (`t.on(() => b); b = 2`) is an effect, also if
+  nothing reads the variable afterwards (`closure_reads.rs`).
 - **Stage 2 — statement-order canonicalization**
   Within a block, reorder data-independent statements into a canonical order
   (topological sort keyed by a deterministic structural hash). Converges code that
@@ -484,7 +486,8 @@ via bounded equality saturation over a fixed rule set:
   unsound for non-number domains and untypeable here (the optimistic inference would
   self-justify it).
   negation normalization (De Morgan,
-  double-negation `!!x` cancelled only on Bool, equality negation, and order-comparison
+  double-negation `!!x` cancelled only on Bool or where the value is only tested, as in
+  `if`, equality negation, and order-comparison
   negation only after integer-domain proof);
   comparison-direction canonicalization; short-circuit `and`/`or` to the value-`Phi`.
   Distribution/factoring (e.g. `a*c+b*c -> (a+b)*c`) is applied only through the

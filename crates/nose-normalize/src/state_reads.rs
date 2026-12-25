@@ -9,21 +9,52 @@ pub(crate) fn effect_may_change_read(il: &Il, between: &[NodeId], read: NodeId) 
 }
 
 fn reads_state(il: &Il, node: NodeId) -> bool {
-    let membership = matches!(il.node(node).payload, Payload::Op(Op::In));
-    membership
-        || matches!(il.kind(node), NodeKind::Field | NodeKind::Index)
-        || any_child(il, node, reads_state)
+    reads_own_state(il, node) || any_child(il, node, reads_state)
 }
 
-/// Calls whose result is used are left out, like in the value graph.
+/// Whether `node` reads state, not counting its operands.
+pub(crate) fn reads_own_state(il: &Il, node: NodeId) -> bool {
+    let membership = matches!(il.node(node).payload, Payload::Op(Op::In));
+    // A name without a number is a variable from outside.
+    let outer = il.kind(node) == NodeKind::Var && matches!(il.node(node).payload, Payload::Name(_));
+    membership || outer || matches!(il.kind(node), NodeKind::Field | NodeKind::Index)
+}
+
 fn has_effect(il: &Il, node: NodeId) -> bool {
     let stores = |target: &NodeId| il.kind(*target) != NodeKind::Var;
     match il.kind(node) {
         NodeKind::Func | NodeKind::Lambda => false,
         NodeKind::ExprStmt => true,
-        NodeKind::Assign => il.children(node).first().is_some_and(stores),
+        NodeKind::Call if is_unknown_call(il, node) => true,
+        NodeKind::Assign if il.children(node).first().is_some_and(stores) => true,
         _ => any_child(il, node, has_effect),
     }
+}
+
+pub(crate) fn is_unknown_call(il: &Il, node: NodeId) -> bool {
+    il.kind(node) == NodeKind::Call && !matches!(il.node(node).payload, Payload::Builtin(_))
+}
+
+/// Whether evaluating `parts` in order runs a call before it comes to `place`, which could change
+/// what `read` returns there.
+pub(crate) fn call_may_change_read(il: &Il, parts: &[NodeId], place: NodeId, read: NodeId) -> bool {
+    fn reaches(il: &Il, node: NodeId, place: NodeId, called: &mut bool) -> bool {
+        if node == place {
+            return true;
+        }
+        let mut parts = il.children(node).iter();
+        if parts.any(|&part| reaches(il, part, place, called)) {
+            return true;
+        }
+        *called |= is_unknown_call(il, node);
+        false
+    }
+    let mut called = false;
+    reads_state(il, read)
+        && parts
+            .iter()
+            .any(|&part| reaches(il, part, place, &mut called))
+        && called
 }
 
 /// Whether evaluating `node`, whose value nobody reads, can still raise an error: `xs[i]`

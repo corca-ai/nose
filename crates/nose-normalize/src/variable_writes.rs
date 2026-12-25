@@ -143,11 +143,26 @@ pub(crate) fn changed_variables(
             let passed = kids.iter();
             out.extend(passed.filter_map(|&kid| reference_argument(il, interner, kid)));
         }
-        _ => {}
+        _ => out.extend(stored_references(il, interner, node)),
     }
     for &kid in kids {
         changed_variables(il, interner, kid, out);
     }
+}
+
+/// The variables whose references `node` stores instead of passing them to a call: `x` in
+/// `q = &x` and `[&x]`. Any later call may change them.
+pub(crate) fn stored_references<'a>(
+    il: &'a Il,
+    interner: &'a Interner,
+    node: NodeId,
+) -> impl Iterator<Item = u32> + 'a {
+    let kids = match il.kind(node) {
+        NodeKind::Call => &[][..],
+        _ => il.children(node),
+    };
+    let reference = |&kid: &NodeId| reference_argument(il, interner, kid);
+    kids.iter().filter_map(reference)
 }
 
 /// The variable that the call argument `node` lets the callee change: `x` in `&x` and `(T *)&x`.
@@ -159,7 +174,7 @@ pub(crate) fn reference_argument(il: &Il, interner: &Interner, node: NodeId) -> 
         (il.kind(place), il.node(place).payload, il.children(place))
     {
         let marker = interner.resolve(name).strip_prefix('\\')?;
-        is_reference |= marker == nose_semantics::REFERENCE_ARGUMENT_MARKER;
+        is_reference |= marker == nose_semantics::REFERENCE_MARKER;
         place = operand;
     }
     match (il.kind(place), il.node(place).payload) {

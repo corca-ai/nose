@@ -32,7 +32,13 @@ impl Kind {
     pub(super) const CONTAINER: Self = Self(1 << 16);
     /// `T[]`, where the first name is the type of the elements.
     pub(super) const ARRAY: Self = Self(1 << 17);
-    const KNOWN: Self = Self(1 << 18);
+    pub(super) const LOOP: Self = Self(1 << 18);
+    /// Text between quotes, which is one token although escapes stand out in it.
+    pub(super) const TEXT: Self = Self(1 << 19);
+    /// `#if` and `#elif`, whose condition the IL leaves out.
+    pub(super) const PREPROCESSOR_IF: Self = Self(1 << 20);
+    pub(super) const TRY: Self = Self(1 << 21);
+    const KNOWN: Self = Self(1 << 22);
 
     pub(super) fn is(self, other: Self) -> bool {
         self.0 & other.0 != 0
@@ -63,6 +69,19 @@ impl Kind {
             (Self::TYPE_IDENTIFIER, kind == "type_identifier"),
             (Self::FUNCTION_DECLARATOR, kind == "function_declarator"),
             (Self::DECLARATION, kind == "declaration"),
+            (
+                Self::LOOP,
+                matches!(
+                    kind,
+                    "for_statement" | "for_in_statement" | "while_statement" | "do_statement"
+                ),
+            ),
+            (Self::TEXT, kind == "string_content"),
+            (Self::TRY, kind == "try_statement"),
+            (
+                Self::PREPROCESSOR_IF,
+                matches!(kind, "preproc_if" | "preproc_elif"),
+            ),
             (Self::EXPRESSION_STATEMENT, kind == "expression_statement"),
             (
                 Self::CALL,

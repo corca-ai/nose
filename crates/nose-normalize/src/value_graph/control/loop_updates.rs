@@ -26,6 +26,7 @@ impl<'a> Builder<'a> {
     pub(super) fn emit_live_loop_updates(
         &mut self,
         updates: &[CarriedUpdate],
+        tested: &FxHashSet<ValueId>,
         entry_sinks: usize,
         builders: &[BuilderCandidate],
         env: &FxHashMap<u32, ValueId>,
@@ -65,12 +66,30 @@ impl<'a> Builder<'a> {
                 .seed
                 .unwrap_or_else(|| self.sentinel_const(sentinel::BOTTOM));
             let value = self.countdown_step(update, seed).unwrap_or(update.value);
-            let value = self.mk(
-                ValOp::Call(0),
-                vec![marker, update.placeholder, seed, value],
-            );
+            let mut args = vec![marker, update.placeholder, seed, value];
+            if !update.in_guard && tested.contains(&seed) {
+                // `while (n)` after `p = n`: the test reads the same as `while (p)`.
+                args.push(self.sentinel_const(sentinel::BOTTOM));
+            }
+            let value = self.mk(ValOp::Call(0), args);
             self.sinks.push(Sink::new(SinkKind::Cond, value));
         }
+    }
+
+    /// What the variables of the loop's guard hold before the loop, and what that is made of.
+    pub(super) fn tested_values(
+        &self,
+        guard: &FxHashSet<u32>,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> FxHashSet<ValueId> {
+        let mut tested = FxHashSet::default();
+        let mut stack: Vec<ValueId> = guard.iter().filter_map(|c| env.get(c).copied()).collect();
+        while let Some(value) = stack.pop() {
+            if tested.insert(value) {
+                stack.extend(self.nodes[value as usize].args.iter().copied());
+            }
+        }
+        tested
     }
 
     /// `n = n - 1` in the form languages without `Sub` nodes already build, the fold

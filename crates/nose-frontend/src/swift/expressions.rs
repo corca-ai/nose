@@ -224,7 +224,7 @@ pub(super) fn lower_prefix_operator(
         lo.add(NodeKind::UnOp, Payload::Op(Op::Pos), span, &[operand])
     } else if op_text == "&" {
         // The callee can write through `&a`; it only sees a copy of `a`.
-        lo.tagged_operand(nose_semantics::REFERENCE_ARGUMENT_MARKER, span, operand)
+        lo.tagged_operand(nose_semantics::REFERENCE_MARKER, span, operand)
     } else if op_text == "." {
         lower_implicit_member(lo, span, operand)
     } else {
