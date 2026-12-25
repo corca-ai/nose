@@ -17,7 +17,8 @@ struct Row {
     class: usize,
     members: Vec<usize>,
     buckets: Vec<usize>,
-    shared_spans: FxHashMap<usize, usize>,
+    /// Source spans that several units have, in order, with how many of them are here.
+    shared_spans: Vec<(usize, usize)>,
     connected: bool,
     paths: Vec<usize>,
     by_path: FxHashMap<usize, Vec<usize>>,
@@ -72,8 +73,8 @@ impl Row {
             self.members.len() * (self.members.len() - 1) / 2
                 - self
                     .shared_spans
-                    .values()
-                    .map(|n| n * (n - 1) / 2)
+                    .iter()
+                    .map(|(_, n)| n * (n - 1) / 2)
                     .sum::<usize>()
         } else {
             let (a, b) = if self.shared_spans.len() < other.shared_spans.len() {
@@ -83,7 +84,10 @@ impl Row {
             };
             self.members.len() * other.members.len()
                 - a.iter()
-                    .map(|(span, count)| count * b.get(span).copied().unwrap_or(0))
+                    .filter_map(|(span, count)| {
+                        let at = b.binary_search_by_key(span, |(span, _)| *span).ok()?;
+                        Some(count * b[at].1)
+                    })
                     .sum::<usize>()
         }
     }
@@ -111,7 +115,7 @@ fn rows(
                 class: classes[index],
                 members: Vec::new(),
                 buckets: memberships.clone(),
-                shared_spans: FxHashMap::default(),
+                shared_spans: Vec::new(),
                 connected,
                 paths: Vec::new(),
                 by_path: FxHashMap::default(),
@@ -127,9 +131,12 @@ fn rows(
     for (span, members) in span_rows {
         if members.values().sum::<usize>() > 1 {
             for (row, count) in members {
-                rows[row].shared_spans.insert(span, count);
+                rows[row].shared_spans.push((span, count));
             }
         }
+    }
+    for row in &mut rows {
+        row.shared_spans.sort_unstable();
     }
     let mut bucket_rows = vec![Vec::new(); buckets.len()];
     for (id, row) in rows.iter().enumerate() {

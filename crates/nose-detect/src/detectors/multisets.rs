@@ -6,11 +6,35 @@ pub(super) struct Multisets {
     /// The distinct multiset of each input.
     pub classes: Vec<usize>,
     lens: Vec<usize>,
-    /// Bounds of each distinct multiset in `runs`.
-    starts: Vec<usize>,
-    /// Features, numbered from zero over all inputs, and how often each occurs.
-    runs: Vec<(u32, u32)>,
+    features: Lists<u32>,
+    /// The features that occur more than once, and how often after the first time.
+    repeats: Lists<(u32, u32)>,
+    /// By feature. Features are numbered from zero over all inputs, the most common first, so
+    /// that most lookups stay in the same part of a table.
     postings: Vec<Postings>,
+}
+
+/// One list for each distinct multiset, all in one allocation.
+struct Lists<T> {
+    starts: Vec<usize>,
+    items: Vec<T>,
+}
+
+impl<T> Lists<T> {
+    fn new() -> Self {
+        Self {
+            starts: vec![0],
+            items: Vec::new(),
+        }
+    }
+
+    fn end_list(&mut self) {
+        self.starts.push(self.items.len());
+    }
+
+    fn of(&self, class: usize) -> &[T] {
+        &self.items[self.starts[class]..self.starts[class + 1]]
+    }
 }
 
 #[derive(Default)]
@@ -25,8 +49,9 @@ impl Multisets {
     /// Inputs are sorted, with duplicates kept as multiplicity.
     pub(super) fn new<'a>(inputs: impl Iterator<Item = &'a [u64]>) -> Self {
         let mut ids = FxHashMap::default();
-        let mut features = FxHashMap::default();
-        let (mut lens, mut starts, mut runs) = (Vec::new(), vec![0], Vec::new());
+        let mut numbers = FxHashMap::default();
+        let mut lens = Vec::new();
+        let (mut features, mut repeats) = (Lists::new(), Lists::new());
         let mut postings: Vec<Postings> = Vec::new();
         let classes = inputs
             .map(|input| {
@@ -35,21 +60,37 @@ impl Multisets {
                 if id == next {
                     lens.push(input.len());
                     for run in input.chunk_by(|a, b| a == b) {
-                        let feature = *features.entry(run[0]).or_insert_with(|| {
+                        let feature = *numbers.entry(run[0]).or_insert_with(|| {
                             postings.push(Postings::default());
                             postings.len() - 1
                         });
-                        runs.push((feature as u32, run.len() as u32));
+                        features.items.push(feature as u32);
                         postings[feature].members.push(id);
                         if run.len() > 1 {
                             postings[feature].repeated.push((id, run.len() - 1));
+                            repeats.items.push((feature as u32, run.len() as u32 - 1));
                         }
                     }
-                    starts.push(runs.len());
+                    features.end_list();
+                    repeats.end_list();
                 }
                 id
             })
             .collect();
+        let mut by_use = (0..postings.len()).collect::<Vec<_>>();
+        by_use.sort_by_key(|&feature| std::cmp::Reverse(postings[feature].members.len()));
+        let mut renumbered = vec![0; postings.len()];
+        for (number, &feature) in by_use.iter().enumerate() {
+            renumbered[feature] = number as u32;
+        }
+        for feature in &mut features.items {
+            *feature = renumbered[*feature as usize];
+        }
+        for (feature, _) in &mut repeats.items {
+            *feature = renumbered[*feature as usize];
+        }
+        let take = |&feature: &usize| std::mem::take(&mut postings[feature]);
+        let mut postings = by_use.iter().map(take).collect::<Vec<_>>();
         for posting in &mut postings {
             if posting.members.len() > lens.len() / 2 {
                 let mut present = posting.members.iter().copied().peekable();
@@ -69,31 +110,27 @@ impl Multisets {
         Self {
             classes,
             lens,
-            starts,
-            runs,
+            features,
+            repeats,
             postings,
         }
     }
 
-    fn runs(&self, class: usize) -> &[(u32, u32)] {
-        &self.runs[self.starts[class]..self.starts[class + 1]]
-    }
-
     /// Lookups that [`Counts::jaccard`] makes for one input.
     pub(super) fn lookups(&self, input: usize) -> usize {
-        self.runs(self.classes[input]).len()
+        self.features.of(self.classes[input]).len()
     }
 
     pub(super) fn estimated_row_work(&self, left: usize) -> usize {
-        let runs = self.runs(self.classes[left]);
-        runs.iter().fold(
-            runs.len().saturating_mul(2).saturating_add(self.lens.len()),
-            |work, &(feature, count)| {
-                let posting = &self.postings[feature as usize];
-                work.saturating_add(posting.members.len())
-                    .saturating_add(if count > 1 { posting.repeated.len() } else { 0 })
-            },
-        )
+        let class = self.classes[left];
+        let features = self.features.of(class);
+        let fixed = features.len().saturating_mul(2) + self.lens.len();
+        let members = features
+            .iter()
+            .map(|&feature| self.postings[feature as usize].members.len());
+        let repeats = self.repeats.of(class).iter();
+        let repeated = repeats.map(|&(feature, _)| self.postings[feature as usize].repeated.len());
+        members.chain(repeated).fold(fixed, usize::saturating_add)
     }
 
     fn jaccard(&self, left: usize, right: usize, shared: usize) -> f64 {
@@ -108,13 +145,13 @@ impl Multisets {
     /// The score of `left` with every distinct multiset.
     pub(super) fn row(&self, left: usize) -> Vec<f64> {
         let left = self.classes[left];
-        let runs = self.runs(left);
-        let baseline = runs
+        let features = self.features.of(left);
+        let baseline = features
             .iter()
-            .filter(|&&(feature, _)| self.postings[feature as usize].complement)
+            .filter(|&&feature| self.postings[feature as usize].complement)
             .count();
         let mut intersections = vec![baseline; self.lens.len()];
-        for &(feature, count) in runs {
+        for &feature in features {
             let posting = &self.postings[feature as usize];
             if posting.complement {
                 for &id in &posting.members {
@@ -125,10 +162,10 @@ impl Multisets {
                     intersections[id] += 1;
                 }
             }
-            if count > 1 {
-                for &(id, extra) in &posting.repeated {
-                    intersections[id] += extra.min(count as usize - 1);
-                }
+        }
+        for &(feature, count) in self.repeats.of(left) {
+            for &(id, extra) in &self.postings[feature as usize].repeated {
+                intersections[id] += extra.min(count as usize);
             }
         }
         intersections
@@ -142,11 +179,15 @@ impl Multisets {
     pub(super) fn counts(&self, left: usize) -> Counts<'_> {
         let left = self.classes[left];
         let mut counts = SPARE.with(|spare| spare.borrow_mut().pop().unwrap_or_default());
-        if counts.len() < self.postings.len() {
-            counts.resize(self.postings.len(), 0);
+        if counts.present.len() < self.postings.len() {
+            counts.present.resize(self.postings.len(), 0);
+            counts.more.resize(self.postings.len(), 0);
         }
-        for &(feature, count) in self.runs(left) {
-            counts[feature as usize] = count;
+        for &feature in self.features.of(left) {
+            counts.present[feature as usize] = 1;
+        }
+        for &(feature, count) in self.repeats.of(left) {
+            counts.more[feature as usize] = count;
         }
         Counts {
             all: self,
@@ -159,35 +200,49 @@ impl Multisets {
 thread_local! {
     /// Tables of zeros. A row writes only the features of its left input, so clearing those
     /// is much cheaper than a new table.
-    static SPARE: RefCell<Vec<Vec<u32>>> = const { RefCell::new(Vec::new()) };
+    static SPARE: RefCell<Vec<Table>> = const { RefCell::new(Vec::new()) };
+}
+
+/// By feature.
+#[derive(Default)]
+struct Table {
+    /// One for each feature of the left input. Bytes, as most lookups end here.
+    present: Vec<u8>,
+    /// How often the left input has the feature after the first time.
+    more: Vec<u32>,
 }
 
 /// How often the left input has each feature.
 pub(super) struct Counts<'a> {
     all: &'a Multisets,
     left: usize,
-    counts: Vec<u32>,
+    counts: Table,
 }
 
 impl Counts<'_> {
     /// The same value as [`crate::align::multiset_jaccard`] of the two inputs.
     pub(super) fn jaccard(&self, right: usize) -> f64 {
         let right = self.all.classes[right];
-        let shared = self
-            .all
-            .runs(right)
-            .iter()
-            .map(|&(feature, count)| self.counts[feature as usize].min(count) as usize)
+        let features = self.all.features.of(right).iter();
+        let first: u32 = features
+            .map(|&feature| u32::from(self.counts.present[feature as usize]))
             .sum();
-        self.all.jaccard(self.left, right, shared)
+        let repeats = self.all.repeats.of(right).iter();
+        let more: u32 = repeats
+            .map(|&(feature, count)| self.counts.more[feature as usize].min(count))
+            .sum();
+        self.all.jaccard(self.left, right, (first + more) as usize)
     }
 }
 
 impl Drop for Counts<'_> {
     fn drop(&mut self) {
         let mut counts = std::mem::take(&mut self.counts);
-        for &(feature, _) in self.all.runs(self.left) {
-            counts[feature as usize] = 0;
+        for &feature in self.all.features.of(self.left) {
+            counts.present[feature as usize] = 0;
+        }
+        for &(feature, _) in self.all.repeats.of(self.left) {
+            counts.more[feature as usize] = 0;
         }
         SPARE.with(|spare| spare.borrow_mut().push(counts));
     }

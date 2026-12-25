@@ -20,7 +20,40 @@ pub(super) fn score_ordinary_candidates(
     detector: &dyn Detector,
     threshold: f64,
 ) -> (Vec<ScoredCandidate>, Vec<AcceptedPair>) {
-    score_with_classes(units, candidates, detector, threshold, None)
+    // One index over all units pays off once most units take part in some pair.
+    let all = units.iter().collect::<Vec<_>>();
+    let prepared = (candidates.len() >= units.len())
+        .then(|| detector.prepare_scores(&all))
+        .flatten();
+    let Some(prepared) = prepared else {
+        return score_with_classes(units, candidates, detector, threshold, None);
+    };
+    let rows = candidates
+        .chunk_by(|a, b| a.0 == b.0)
+        .flat_map(|row| row.chunks(1024))
+        .collect::<Vec<_>>();
+    let scored = rows
+        .into_par_iter()
+        .flat_map_iter(|row| {
+            let left = row[0].0;
+            let (nested, apart): (Vec<_>, Vec<_>) = row
+                .iter()
+                .map(|&(_, right)| right)
+                .partition(|&right| is_nested(&units[left], &units[right]));
+            let mut scores = prepared.row(left, &apart).into_iter();
+            let mut nested = nested.into_iter().peekable();
+            row.iter().map(move |&(left, right)| {
+                let is_nested = nested.next_if_eq(&right).is_some();
+                ScoredCandidate {
+                    left,
+                    right,
+                    ordinary_score: if is_nested { None } else { scores.next() },
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    let accepted = accepted_pairs(&scored, threshold);
+    (scored, accepted)
 }
 
 pub(super) fn score_with_classes(
@@ -65,14 +98,16 @@ pub(super) fn score_with_classes(
             })
             .collect::<Vec<_>>()
     };
-    let accepted = scored
-        .iter()
-        .filter_map(|candidate| {
-            candidate
-                .ordinary_score
-                .filter(|&score| score >= threshold)
-                .map(|score| (candidate.left, candidate.right, score))
-        })
-        .collect();
+    let accepted = accepted_pairs(&scored, threshold);
     (scored, accepted)
+}
+
+fn accepted_pairs(scored: &[ScoredCandidate], threshold: f64) -> Vec<AcceptedPair> {
+    let accepted = scored.iter().filter_map(|candidate| {
+        candidate
+            .ordinary_score
+            .filter(|&score| score >= threshold)
+            .map(|score| (candidate.left, candidate.right, score))
+    });
+    accepted.collect()
 }

@@ -2,7 +2,7 @@
 use super::{multisets::Multisets, ScoreInputs, StructuralDetector, UnitFeat};
 use crate::exact_policy::Unread;
 use rustc_hash::FxHashMap;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 
 #[derive(Clone, Copy)]
 pub(super) struct Overlap<'a> {
@@ -83,9 +83,13 @@ impl<'a> Anchors<'a> {
         Self { inputs, postings }
     }
 
-    fn row(&self, left: usize) -> Vec<u32> {
+    /// The heaviest anchor that `left` shares with each input. Most inputs share none.
+    fn row(&self, left: usize) -> SharedAnchors {
         let floor = nose_normalize::anchor_min_weight();
-        let mut shared = vec![0; self.inputs.len()];
+        let mut row = SPARE.with(|spare| spare.borrow_mut().pop().unwrap_or_default());
+        if row.shared.len() < self.inputs.len() {
+            row.shared.resize(self.inputs.len(), 0);
+        }
         for run in self.inputs[left].chunk_by(|a, b| a.hash == b.hash) {
             for (occurrence, anchor) in run.iter().enumerate() {
                 if anchor.weight < floor {
@@ -93,12 +97,36 @@ impl<'a> Anchors<'a> {
                 }
                 for &(id, weight) in &self.postings[&(anchor.hash, occurrence)] {
                     if weight >= floor {
-                        shared[id] = shared[id].max(anchor.weight.min(weight));
+                        if row.shared[id] == 0 {
+                            row.touched.push(id);
+                        }
+                        row.shared[id] = row.shared[id].max(anchor.weight.min(weight));
                     }
                 }
             }
         }
-        shared
+        row
+    }
+}
+
+thread_local! {
+    /// Tables of zeros, as in `multisets`.
+    static SPARE: RefCell<Vec<SharedAnchors>> = const { RefCell::new(Vec::new()) };
+}
+
+#[derive(Default)]
+struct SharedAnchors {
+    shared: Vec<u32>,
+    touched: Vec<usize>,
+}
+
+impl SharedAnchors {
+    /// Clear the table for the next row.
+    fn give_back(mut self) {
+        for id in self.touched.drain(..) {
+            self.shared[id] = 0;
+        }
+        SPARE.with(|spare| spare.borrow_mut().push(self));
     }
 }
 
@@ -160,30 +188,31 @@ impl PreparedScores for StructuralScores<'_> {
                     value,
                     equal_value: self.values.classes[left] == self.values.classes[right],
                     shape,
-                    shared_anchor: anchors.as_ref().map_or(0, |a| a[right]),
+                    shared_anchor: anchors.as_ref().map_or(0, |a| a.shared[right]),
                     alignment,
                 }),
             )
         };
-        if direct {
+        let scores = if direct {
             let (values, shapes) = (self.values.counts(left), self.shapes.counts(left));
-            return right
-                .iter()
-                .map(|&right| {
-                    let (value, shape) = (values.jaccard(right), shapes.jaccard(right));
-                    score(right, value, shape, &OnceCell::new())
-                })
-                .collect();
-        }
-        let (values, shapes) = (self.values.row(left), self.shapes.row(left));
-        right
-            .iter()
-            .map(|&right| {
+            let direct = right.iter().map(|&right| {
+                let (value, shape) = (values.jaccard(right), shapes.jaccard(right));
+                score(right, value, shape, &OnceCell::new())
+            });
+            direct.collect()
+        } else {
+            let (values, shapes) = (self.values.row(left), self.shapes.row(left));
+            let indexed = right.iter().map(|&right| {
                 let value = values[self.values.classes[right]];
                 let shape = shapes[self.shapes.classes[right]];
                 score(right, value, shape, &alignment[self.linear[right]])
-            })
-            .collect()
+            });
+            indexed.collect()
+        };
+        if let Some(anchors) = anchors {
+            anchors.give_back();
+        }
+        scores
     }
 }
 
@@ -213,8 +242,12 @@ mod tests {
         for (left, a) in data.iter().enumerate() {
             let row = index.row(left);
             for (right, b) in data.iter().enumerate() {
-                assert_eq!(row[right], crate::candidates::shared_anchor_weight(a, b));
+                assert_eq!(
+                    row.shared[right],
+                    crate::candidates::shared_anchor_weight(a, b)
+                );
             }
+            row.give_back();
         }
     }
 

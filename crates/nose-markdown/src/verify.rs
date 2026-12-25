@@ -9,11 +9,7 @@
 
 use crate::fingerprint::Fingerprint;
 use rustc_hash::FxHashMap;
-
-struct WeightedFingerprint {
-    weights: Vec<f64>,
-    norm: f64,
-}
+use std::cell::RefCell;
 
 pub(crate) struct PairStats {
     pub(crate) cosine: f64,
@@ -24,9 +20,18 @@ pub(crate) struct PairStats {
 /// Corpus document-frequency model over the char-gram shingle space.
 pub struct CorpusModel {
     n: usize,
-    idf: FxHashMap<u64, f64>,
-    df: FxHashMap<u64, u32>,
-    weighted: Vec<WeightedFingerprint>,
+    /// Grams, numbered from zero.
+    ids: FxHashMap<u64, u32>,
+    /// By gram number.
+    idf: Vec<f64>,
+    df: Vec<u32>,
+    units: Vec<UnitGrams>,
+}
+
+struct UnitGrams {
+    /// Gram numbers in the order of the shingles.
+    grams: Vec<u32>,
+    norm: f64,
 }
 
 impl CorpusModel {
@@ -34,46 +39,52 @@ impl CorpusModel {
     /// is document-frequency). IDF uses the standard smoothed form.
     pub fn fit(fps: &[Fingerprint]) -> CorpusModel {
         let n = fps.len();
-        let mut df: FxHashMap<u64, u32> = FxHashMap::default();
-        for fp in fps {
-            for &g in &fp.shingles {
-                *df.entry(g).or_default() += 1;
-            }
-        }
-        let nf = n as f64;
-        let idf: FxHashMap<u64, f64> = df
-            .iter()
-            .map(|(&g, &d)| {
-                let d = d as f64;
-                (g, ((nf - d + 0.5) / (d + 0.5) + 1.0).ln())
-            })
-            .collect();
-        let unseen = ((n as f64) + 1.0).ln();
-        let weighted = fps
+        let mut ids: FxHashMap<u64, u32> = FxHashMap::default();
+        let mut df: Vec<u32> = Vec::new();
+        let grams = fps
             .iter()
             .map(|fp| {
-                let weights: Vec<f64> = fp
-                    .shingles
-                    .iter()
-                    .map(|&g| idf.get(&g).copied().unwrap_or(unseen))
-                    .collect();
-                let norm = weights.iter().map(|w| w.powi(2)).sum::<f64>().sqrt();
-                WeightedFingerprint { weights, norm }
+                let number = |&gram: &u64| {
+                    let id = *ids.entry(gram).or_insert_with(|| {
+                        df.push(0);
+                        df.len() as u32 - 1
+                    });
+                    df[id as usize] += 1;
+                    id
+                };
+                fp.shingles.iter().map(number).collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let nf = n as f64;
+        let idf: Vec<f64> = df
+            .iter()
+            .map(|&d| {
+                let d = f64::from(d);
+                ((nf - d + 0.5) / (d + 0.5) + 1.0).ln()
+            })
+            .collect();
+        let units = grams
+            .into_iter()
+            .map(|grams| {
+                let squares = grams.iter().map(|&gram| idf[gram as usize].powi(2));
+                let norm = squares.sum::<f64>().sqrt();
+                UnitGrams { grams, norm }
             })
             .collect();
         CorpusModel {
             n,
+            ids,
             idf,
             df,
-            weighted,
+            units,
         }
     }
 
     fn idf(&self, g: u64) -> f64 {
-        self.idf
-            .get(&g)
-            .copied()
-            .unwrap_or_else(|| ((self.n as f64) + 1.0).ln())
+        match self.ids.get(&g) {
+            Some(&id) => self.idf[id as usize],
+            None => ((self.n as f64) + 1.0).ln(),
+        }
     }
 
     /// IDF-weighted cosine over the two shingle sets (binary tf). The survey's top relation
@@ -89,49 +100,26 @@ impl CorpusModel {
         self.dot_slow(a, b) / (na * nb)
     }
 
-    /// IDF-weighted cosine for fingerprints from this model's input slice. The per-unit vector
-    /// norms and weights are cached during `fit`, avoiding a full shingle pass for every
-    /// candidate pair.
-    pub fn tfidf_cosine_at(&self, fps: &[Fingerprint], i: usize, j: usize) -> f64 {
-        self.pair_stats_at(fps, i, j).cosine
+    /// IDF-weighted cosine for two units of this model.
+    pub fn tfidf_cosine_at(&self, i: usize, j: usize) -> f64 {
+        self.row(i).stats(j).cosine
     }
 
-    /// Relation ingredients for two fingerprints from this model's input slice.
-    /// Candidate verification touches many pairs in large documentation repos; computing
-    /// cosine, containment, and shared-gram substance in one sorted-set pass avoids scanning
-    /// the same long shingle vectors three times.
-    pub(crate) fn pair_stats_at(&self, fps: &[Fingerprint], i: usize, j: usize) -> PairStats {
-        let (a, b) = (&fps[i], &fps[j]);
-        if a.shingles.is_empty() || b.shingles.is_empty() {
-            return PairStats {
-                cosine: 0.0,
-                containment: 0.0,
-                shared: 0,
-            };
+    /// Prepare one unit of this model for comparison with many others. Large documentation
+    /// repositories have many pairs for each unit, and a table is faster than merging two
+    /// sorted lists for each pair.
+    pub(crate) fn row(&self, left: usize) -> Row<'_> {
+        let mut weights = SPARE.with(|spare| spare.borrow_mut().pop().unwrap_or_default());
+        if weights.len() < self.idf.len() {
+            weights.resize(self.idf.len(), 0.0);
         }
-        let (wa, wb) = (&self.weighted[i], &self.weighted[j]);
-        let mut dot = 0.0;
-        let mut shared = 0usize;
-        let (mut ai, mut bi) = (0, 0);
-        while ai < a.shingles.len() && bi < b.shingles.len() {
-            let (x, y) = (a.shingles[ai], b.shingles[bi]);
-            if x == y {
-                dot += wa.weights[ai] * wb.weights[bi];
-                shared += 1;
-            }
-            // Which side is behind is a coin toss for hashes, so do not branch on it.
-            ai += usize::from(x <= y);
-            bi += usize::from(y <= x);
+        for &gram in &self.units[left].grams {
+            weights[gram as usize] = self.idf[gram as usize];
         }
-        let cosine = if wa.norm == 0.0 || wb.norm == 0.0 {
-            0.0
-        } else {
-            dot / (wa.norm * wb.norm)
-        };
-        PairStats {
-            cosine,
-            containment: shared as f64 / a.shingles.len().min(b.shingles.len()) as f64,
-            shared,
+        Row {
+            model: self,
+            left,
+            weights,
         }
     }
 
@@ -170,7 +158,8 @@ impl CorpusModel {
                 std::cmp::Ordering::Less => i += 1,
                 std::cmp::Ordering::Greater => j += 1,
                 std::cmp::Ordering::Equal => {
-                    let d = *self.df.get(&a.shingles[i]).unwrap_or(&1) as f64;
+                    let id = self.ids.get(&a.shingles[i]);
+                    let d = f64::from(id.map_or(1, |&id| self.df[id as usize]));
                     sum += d / self.n as f64;
                     cnt += 1;
                     i += 1;
@@ -183,6 +172,57 @@ impl CorpusModel {
         } else {
             sum / cnt as f64
         }
+    }
+}
+
+thread_local! {
+    /// Tables of zeros. A row writes only the grams of its unit and clears those again.
+    static SPARE: RefCell<Vec<Vec<f64>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// One unit of a [`CorpusModel`], prepared for comparison with others.
+pub(crate) struct Row<'a> {
+    model: &'a CorpusModel,
+    left: usize,
+    /// The weight of each gram of the unit, and zero for the others.
+    weights: Vec<f64>,
+}
+
+impl Row<'_> {
+    pub(crate) fn stats(&self, right: usize) -> PairStats {
+        let (a, b) = (&self.model.units[self.left], &self.model.units[right]);
+        let (mut dot, mut shared) = (0.0, 0);
+        for &gram in &b.grams {
+            // The weight of a gram is positive, so zero means that the left unit lacks it.
+            let weight = self.weights[gram as usize];
+            dot += weight * weight;
+            shared += usize::from(weight != 0.0);
+        }
+        let cosine = if a.norm == 0.0 || b.norm == 0.0 {
+            0.0
+        } else {
+            dot / (a.norm * b.norm)
+        };
+        let smaller = a.grams.len().min(b.grams.len());
+        PairStats {
+            cosine,
+            containment: if smaller == 0 {
+                0.0
+            } else {
+                shared as f64 / smaller as f64
+            },
+            shared,
+        }
+    }
+}
+
+impl Drop for Row<'_> {
+    fn drop(&mut self) {
+        let mut weights = std::mem::take(&mut self.weights);
+        for &gram in &self.model.units[self.left].grams {
+            weights[gram as usize] = 0.0;
+        }
+        SPARE.with(|spare| spare.borrow_mut().push(weights));
     }
 }
 
@@ -208,8 +248,8 @@ mod tests {
         let m = CorpusModel::fit(&f);
         let near = m.tfidf_cosine(&f[0], &f[1]);
         let far = m.tfidf_cosine(&f[0], &f[2]);
-        assert!((near - m.tfidf_cosine_at(&f, 0, 1)).abs() < 1e-12);
-        assert!((far - m.tfidf_cosine_at(&f, 0, 2)).abs() < 1e-12);
+        assert!((near - m.tfidf_cosine_at(0, 1)).abs() < 1e-12);
+        assert!((far - m.tfidf_cosine_at(0, 2)).abs() < 1e-12);
         // The property that matters is discrimination; absolute value is noisy on a 3-doc corpus.
         assert!(near > 0.4, "near={near}");
         assert!(far < near * 0.5, "far={far} near={near}");

@@ -100,7 +100,7 @@ fn build(
 }
 
 fn rel_score(model: &CorpusModel, fps: &[Fingerprint], i: usize, j: usize) -> (f64, f64, f64) {
-    let cos = model.tfidf_cosine_at(fps, i, j);
+    let cos = model.tfidf_cosine_at(i, j);
     let cont = fingerprint::containment(&fps[i].shingles, &fps[j].shingles);
     let common = model.commonness(&fps[i], &fps[j]);
     let rel = if cont >= 0.8 && cont > cos { cont } else { cos };

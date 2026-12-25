@@ -7,7 +7,7 @@
 
 use crate::fingerprint::{self, Fingerprint};
 use crate::unit::{self, Unit, UnitKind};
-use crate::verify::CorpusModel;
+use crate::verify::{CorpusModel, Row};
 use crate::witness::{self, Span};
 use rayon::prelude::*;
 use std::time::Instant;
@@ -193,12 +193,12 @@ fn join_passages(uf: &mut UnionFind, fps: &[Fingerprint], mut passages: Vec<(usi
 pub(crate) fn accept_pair(
     units: &[Unit],
     fps: &[Fingerprint],
-    model: &CorpusModel,
+    row: &Row<'_>,
     i: usize,
     j: usize,
     opts: &Options,
 ) -> Option<Accepted> {
-    let stats = model.pair_stats_at(fps, i, j);
+    let stats = row.stats(j);
     let cos = stats.cosine;
     let cont = stats.containment;
     // TF-IDF is the primary relation score; containment rescues small-in-large.
@@ -272,13 +272,18 @@ pub fn detect_prepared(docs: &[PreparedDocument], opts: &Options) -> Vec<Family>
         pairs
     });
     let accepted: Vec<(usize, usize, Accepted)> = time_stage("md_accept", || {
-        cands
-            .par_iter()
-            .map(|&(i, j)| accept_pair(&units, &fps, &model, i, j, opts).map(|pair| (i, j, pair)))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .flatten()
-            .collect()
+        let rows = cands
+            .chunk_by(|a, b| a.0 == b.0)
+            .flat_map(|row| row.chunks(256))
+            .collect::<Vec<_>>();
+        let accepted = rows.into_par_iter().flat_map_iter(|pairs| {
+            let row = model.row(pairs[0].0);
+            let accept = |&(i, j): &(usize, usize)| {
+                accept_pair(&units, &fps, &row, i, j, opts).map(|pair| (i, j, pair))
+            };
+            pairs.iter().filter_map(accept).collect::<Vec<_>>()
+        });
+        accepted.collect()
     });
     if accepted.is_empty() {
         return Vec::new();

@@ -108,7 +108,7 @@ pub fn recall_curve(ratios: &[f64]) -> Vec<(f64, f64)> {
             let hits = (0..n)
                 .filter(|&i| {
                     cands.contains(&(i, n + i))
-                        && accept_pair(&units, &fps, &model, i, n + i, &opts).is_some()
+                        && accept_pair(&units, &fps, &model.row(i), i, n + i, &opts).is_some()
                 })
                 .count();
             (r, hits as f64 / n as f64)
