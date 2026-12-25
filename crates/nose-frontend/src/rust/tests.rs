@@ -8,21 +8,7 @@ mod surfaces;
 fn match_case_rhs_ints(src: &str) -> Vec<i64> {
     let interner = Interner::new();
     let il = lower(FileId(0), "t.rs", src.as_bytes(), &interner).expect("lower");
-    il.nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.kind == NodeKind::BinOp && n.payload == Payload::Op(Op::Eq))
-        .filter_map(|(idx, _)| {
-            let kids = il.children(NodeId(idx as u32));
-            match kids {
-                [_, rhs] => match il.node(*rhs).payload {
-                    Payload::LitInt(value) => Some(value),
-                    _ => None,
-                },
-                _ => None,
-            }
-        })
-        .collect()
+    crate::test_helpers::compared_ints(&il)
 }
 
 fn lower_rust(src: &str) -> (Interner, Il) {

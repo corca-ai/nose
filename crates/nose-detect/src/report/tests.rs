@@ -3,5 +3,5 @@ mod edge_order;
 mod grouping;
 mod hazard;
 mod ranking;
-mod support;
+pub(super) mod support;
 mod surfaces;

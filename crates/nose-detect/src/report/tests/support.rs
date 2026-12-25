@@ -3,7 +3,7 @@ use nose_il::UnitKind::Function;
 
 use super::super::RefactorFamily;
 
-pub(super) fn loc(file: &str, s: u32, e: u32, lang: &str) -> Loc {
+pub(in crate::report) fn loc(file: &str, s: u32, e: u32, lang: &str) -> Loc {
     Loc::new(LocInit {
         file: file.into(),
         source_span: LineSpan::new(s, e),
@@ -79,7 +79,7 @@ pub(super) fn test_fragment_loc_k(
 }
 
 /// A family with the given locations and metrics, other fields at neutral values.
-pub(super) fn fam(
+pub(in crate::report) fn fam(
     value: f64,
     mean_lines: u32,
     shared: u32,
@@ -110,6 +110,7 @@ pub(super) fn fam(
         locations: locs,
         direct_edges: Default::default(),
         accepted_coverage: Vec::new(),
+        cover: Default::default(),
         display_params: None,
         mean_sem: 50.0,
         scope: "prod",

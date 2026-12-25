@@ -167,7 +167,11 @@ break.
   any level: a top-level `deps/` now does, `myvendor/` no longer does.
 - **Changed:** `lines`, `dup` and the five-line minimum of a `copy-paste` family count the lines of
   the copied run, not of the function or file around it.
+- Keep copies visible that a larger, looser family covers. When the larger one was `shallow` or
+  `hidden`, the default list showed neither. Twelve equal lines in two otherwise different functions
+  could go missing that way.
 - Score `near` candidates and compare Markdown sections faster, with the same results.
+- Keep the same one of a method and its body, which have the same lines, with and without a cache.
 - `nose verify` says how many of the units that nose calls `exact` it has compared, including
   functions that are `exact` because they use the same outer names. It no longer prints `SOUND`
   when no results were compared, and lists `exact` pairs whose symbolic traces differ apart from

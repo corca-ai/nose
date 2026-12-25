@@ -477,6 +477,7 @@ mod tests {
             locations: starts.iter().copied().map(fragment_loc).collect(),
             direct_edges: Default::default(),
             accepted_coverage: Vec::new(),
+            cover: Default::default(),
             display_params: None,
             mean_sem: 1.0,
             scope: "prod",

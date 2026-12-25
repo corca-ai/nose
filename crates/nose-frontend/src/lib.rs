@@ -66,8 +66,24 @@ pub fn consulted_files(
 
 #[cfg(test)]
 pub(crate) mod test_helpers {
-    use nose_il::{Il, Interner, NodeId, NodeKind, Payload, SourceProtocolKind};
+    use nose_il::{Il, Interner, NodeId, NodeKind, Op, Payload, SourceProtocolKind};
     use nose_semantics::source_protocol_at_node;
+
+    /// Integers on the right of every `==`, as lowered `case` labels.
+    pub(crate) fn compared_ints(il: &Il) -> Vec<i64> {
+        il.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.kind == NodeKind::BinOp && n.payload == Payload::Op(Op::Eq))
+            .filter_map(|(idx, _)| match il.children(NodeId(idx as u32)) {
+                [_, rhs] => match il.node(*rhs).payload {
+                    Payload::LitInt(value) => Some(value),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
 
     pub(crate) fn payload_names_for_kind(
         il: &Il,

@@ -105,12 +105,26 @@ impl AmbientPaths {
         report: &mut Report,
         keep: impl Fn(&RefactorFamily) -> bool,
     ) -> Vec<RefactorFamily> {
+        self.rank(report, nose_detect::rank_families, keep)
+    }
+
+    /// The same for `rank_families_with_covered`.
+    pub(crate) fn rank_families_with_covered(&self, report: &mut Report) -> Vec<RefactorFamily> {
+        self.rank(report, nose_detect::rank_families_with_covered, |_| true)
+    }
+
+    fn rank(
+        &self,
+        report: &mut Report,
+        rank: fn(&Report) -> Vec<RefactorFamily>,
+        keep: impl Fn(&RefactorFamily) -> bool,
+    ) -> Vec<RefactorFamily> {
         for group in &mut report.groups {
             for loc in &mut group.members {
                 map_loc_paths(loc, |file| self.mask(file));
             }
         }
-        let mut families = nose_detect::rank_families(report);
+        let mut families = rank(report);
         families.retain(keep);
         for family in &mut families {
             let sites = family

@@ -10,6 +10,7 @@ use crate::source_lines::{
     apply_cached_family_lines, cached_line_idf, corpus_line_idf, family_anchor, is_trivial_line,
     shared_lines_of, varying_spots_of, FileLineCache,
 };
+use crate::surfaces::{classify_surface_overrides_with_generated_paths, is_default_report_family};
 use crate::timing::{time_lower, time_stage};
 use std::collections::BTreeSet;
 
@@ -98,7 +99,9 @@ fn finish_query_dataset(
     ) = detection;
 
     let mut families = time_stage("rank_families", || {
-        settings.ambient_paths.rank_families(&mut report, |_| true)
+        settings
+            .ambient_paths
+            .rank_families_with_covered(&mut report)
     });
     annotate_semantic_pack_near(&mut families, &semantic_pack_near);
     annotate_semantic_pack_external_exact(&mut families, &semantic_pack_external_exact);
@@ -151,6 +154,7 @@ fn finish_query_dataset(
         });
         weight_shared_lines(&mut families, refs, &settings.exclude, cached_lines)
     });
+    let mut families = time_stage("settle_covered", || settle_covered(families, &settings));
     if finalize_cache {
         time_stage("cache_commit", || cache::finish_query_run(line_context));
     }
@@ -183,6 +187,25 @@ fn finish_query_dataset(
         semantic_pack_external_exact_report,
         reinvented,
         opts,
+    })
+}
+
+/// Bring back what only a family outside the default list covers, by the final surfaces.
+fn settle_covered(
+    mut families: Vec<nose_detect::RefactorFamily>,
+    settings: &QuerySettings,
+) -> Vec<nose_detect::RefactorFamily> {
+    let settled = |family: &nose_detect::RefactorFamily| family.cover == nose_detect::Cover::None;
+    if families.iter().all(settled) {
+        return families;
+    }
+    let overrides = classify_surface_overrides_with_generated_paths(
+        &mut families,
+        &settings.generated_paths,
+        &settings.ambient_paths,
+    );
+    nose_detect::settle_covered(families, |family| {
+        is_default_report_family(family, &overrides)
     })
 }
 

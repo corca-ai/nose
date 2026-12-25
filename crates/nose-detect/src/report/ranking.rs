@@ -3,6 +3,7 @@ use nose_semantics::value_law_provenance;
 use rayon::prelude::*;
 
 use super::{
+    cover::{may_leave_default, Cover},
     model::{AcceptedCoverage, AcceptedEdge, RefactorFamily},
     paths::{
         is_generated_loc, is_test_loc, module_of, overlap_frac, range_lines, refactor_discount,
@@ -104,6 +105,7 @@ fn family_of_with_edges(group: &Group, group_edges: Option<&crate::GroupEdges>) 
         locations: locs,
         direct_edges: collapsed_edges,
         accepted_coverage: Vec::new(),
+        cover: Cover::None,
         display_params: None,
         mean_sem,
         scope,
@@ -173,6 +175,16 @@ fn retain_best_edge(next: &AcceptedEdge, kept: &mut AcceptedEdge) {
 /// Rank a detection report's groups as refactoring opportunities, highest value
 /// first. Trivial families (a single pair of tiny fragments) sink to the bottom.
 pub fn rank_families(report: &Report) -> Vec<RefactorFamily> {
+    rank(report, false)
+}
+
+/// [`rank_families`], followed by the families it dropped that may have to come back. Once the
+/// shared lines are known, [`settle_covered`](super::settle_covered) decides.
+pub fn rank_families_with_covered(report: &Report) -> Vec<RefactorFamily> {
+    rank(report, true)
+}
+
+fn rank(report: &Report, with_covered: bool) -> Vec<RefactorFamily> {
     let mut fams: Vec<RefactorFamily> = time_rank_stage("map", || {
         report
             .groups
@@ -209,6 +221,7 @@ pub fn rank_families(report: &Report) -> Vec<RefactorFamily> {
                 .then(b.value.total_cmp(&a.value))
                 .then_with(|| family_min_loc(a).cmp(&family_min_loc(b)))
                 .then_with(|| site_ranges(a).cmp(&site_ranges(b)))
+                .then_with(|| site_kinds(a).cmp(&site_kinds(b)))
         })
     });
     // Keep a family unless an already-kept (larger) one subsumes it. `subsumes(k, f)`
@@ -218,6 +231,7 @@ pub fn rank_families(report: &Report) -> Vec<RefactorFamily> {
     // Same result: every possible subsumer is still in the candidate set, but generated
     // docs with thousands of overlapping HTML slices no longer walk the whole file bucket.
     let mut kept: Vec<RefactorFamily> = Vec::with_capacity(fams.len());
+    let mut covered = Vec::new();
     let mut by_file: rustc_hash::FxHashMap<String, Vec<(u32, u32, usize)>> =
         rustc_hash::FxHashMap::default();
     time_rank_stage("dedup", || {
@@ -228,16 +242,21 @@ pub fn rank_families(report: &Report) -> Vec<RefactorFamily> {
                     spans.iter().find_map(|&(start, end, ki)| {
                         (overlap_frac_span(start, end, first) >= SUBSUME_COVER
                             && seen.insert(ki)
-                            && !is_same_unit(&kept[ki])
-                            && (!is_connected(&kept[ki]) || is_connected(&f))
-                            && (!is_same_unit(&f) || same_sites(&kept[ki], &f))
-                            && !hides_proof(&kept[ki], &f)
-                            && subsumes(&kept[ki], &f))
+                            && covers(&kept[ki], &f))
                         .then_some(ki)
                     })
                 })
             });
             if let Some(ki) = subsumer {
+                let may_return = with_covered
+                    && f.recommended_surface() == "default"
+                    && may_leave_default(&kept[ki]);
+                if may_return {
+                    kept[ki].cover = Cover::Outer(ki);
+                    let mut inner = f.clone();
+                    inner.cover = Cover::Inner(ki);
+                    covered.push(inner);
+                }
                 if !f.direct_edges.is_empty() {
                     f.accepted_coverage.push(AcceptedCoverage {
                         sites: std::mem::take(&mut f.locations),
@@ -260,7 +279,17 @@ pub fn rank_families(report: &Report) -> Vec<RefactorFamily> {
             }
         }
     });
+    kept.append(&mut covered);
     kept
+}
+
+/// Whether a list that shows `outer` needs no entry for the smaller `inner`.
+pub(super) fn covers(outer: &RefactorFamily, inner: &RefactorFamily) -> bool {
+    !is_same_unit(outer)
+        && (!is_connected(outer) || is_connected(inner))
+        && (!is_same_unit(inner) || same_sites(outer, inner))
+        && !hides_proof(outer, inner)
+        && subsumes(outer, inner)
 }
 
 fn is_connected(family: &RefactorFamily) -> bool {
@@ -326,6 +355,15 @@ fn site_ranges(f: &RefactorFamily) -> Vec<(&str, u32, u32)> {
         .collect::<Vec<_>>();
     sites.sort_unstable();
     sites
+}
+
+/// What stands at the sites, whole units first, and the witness. A method and its body have the
+/// same lines, and which family came first upstream depends on whether a cache was used.
+fn site_kinds(f: &RefactorFamily) -> (Vec<(bool, u8)>, Option<&'static str>) {
+    let kinds = f.locations.iter().map(super::sites::unit_rank);
+    let mut kinds = kinds.collect::<Vec<_>>();
+    kinds.sort_unstable();
+    (kinds, f.witness.as_ref().map(|witness| witness.kind()))
 }
 
 /// Whether `inner` proves equal what `outer` calls similar at the very same sites. Dropping it

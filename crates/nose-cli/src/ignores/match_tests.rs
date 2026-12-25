@@ -43,6 +43,7 @@ pub(super) fn family_with_locations(locations: &[(String, &str)]) -> RefactorFam
             .collect(),
         direct_edges: Default::default(),
         accepted_coverage: Vec::new(),
+        cover: Default::default(),
         display_params: None,
         mean_sem: 24.0,
         scope: "prod",

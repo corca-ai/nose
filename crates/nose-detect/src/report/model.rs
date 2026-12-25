@@ -78,6 +78,10 @@ pub struct RefactorFamily {
     #[doc(hidden)]
     #[serde(skip)]
     pub accepted_coverage: Vec<AcceptedCoverage>,
+    /// See [`Cover`](super::Cover).
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub cover: super::Cover,
     /// All-copies parameter count computed alongside `shared_lines` while source
     /// slices are already cached. Query rendering reuses it instead of reading
     /// and diffing every displayed family a second time.
