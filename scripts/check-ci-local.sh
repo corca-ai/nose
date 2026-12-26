@@ -415,11 +415,11 @@ run_named_gate() {
             ;;
         test-release-compile)
             need_cmd cargo
-            cargo test --workspace --release --no-run
+            cargo test --workspace --profile release-test --no-run
             ;;
         test-release)
             need_cmd cargo
-            cargo test --workspace --release
+            cargo test --workspace --profile release-test
             ;;
         product-query-schema)
             run_product_query_schema_live_check "$1"

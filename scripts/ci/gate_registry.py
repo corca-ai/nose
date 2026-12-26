@@ -36,8 +36,19 @@ PROTECTED_TEST_GATES = {"test-release-compile", "test-release"}
 TEST_GATE_COMMANDS = {
     "test-ci-compile": "cargo test --workspace --profile ci-test --no-run",
     "test-ci": "cargo test --workspace --profile ci-test",
-    "test-release-compile": "cargo test --workspace --release --no-run",
-    "test-release": "cargo test --workspace --release",
+    "test-release-compile": "cargo test --workspace --profile release-test --no-run",
+    "test-release": "cargo test --workspace --profile release-test",
+}
+# What each test profile may change, in words and as rows of the manifest.
+TEST_PROFILES = {
+    "ci-test": (
+        "dev-semantic",
+        ('inherits = "dev"', "debug = 0", "incremental = false"),
+    ),
+    "release-test": (
+        "build-time",
+        ('inherits = "release"', 'lto = "off"', "codegen-units = 16"),
+    ),
 }
 REQUIRED_GATE_FIELDS = {
     "name",
@@ -275,31 +286,24 @@ def validate_test_qualification_policy(
             "release-product must own the optimized executable contract gates"
         )
 
-    profile_match = re.search(
-        r"^\[profile\.ci-test\]\n(?P<body>(?:^(?!\[).*(?:\n|$))*)",
-        cargo_manifest.read_text(),
+    manifest = cargo_manifest.read_text()
+    for profile, (reviewed, required_rows) in TEST_PROFILES.items():
+        if sorted(_profile_rows(manifest, profile)) != sorted(required_rows):
+            raise RegistryError(
+                f"{profile} profile must contain only the reviewed {reviewed} overrides"
+            )
+
+
+def _profile_rows(manifest: str, profile: str) -> list[str]:
+    match = re.search(
+        rf"^\[profile\.{re.escape(profile)}\]\n(?P<body>(?:^(?!\[).*(?:\n|$))*)",
+        manifest,
         re.MULTILINE,
     )
-    required_profile_rows = {
-        'inherits = "dev"',
-        "debug = 0",
-        "incremental = false",
-    }
-    profile_rows = (
-        []
-        if profile_match is None
-        else [
-            line.strip()
-            for line in profile_match.group("body").splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
-        ]
-    )
-    if len(profile_rows) != len(required_profile_rows) or set(
-        profile_rows
-    ) != required_profile_rows:
-        raise RegistryError(
-            "ci-test profile must contain only the reviewed dev-semantic overrides"
-        )
+    if match is None:
+        return []
+    rows = (line.strip() for line in match.group("body").splitlines())
+    return [row for row in rows if row and not row.startswith("#")]
 
 
 def _require_non_empty_text(gate: dict[str, Any], field: str, name: str) -> None:
@@ -814,6 +818,10 @@ def self_test() -> None:
             'inherits = "dev"\n'
             "debug = 0\n"
             "incremental = false\n"
+            "[profile.release-test]\n"
+            'inherits = "release"\n'
+            'lto = "off"\n'
+            "codegen-units = 16\n"
         )
         test_dispatcher = Path(directory) / "check-ci-local.sh"
         test_dispatcher_text = "run_named_gate() {\n    case \"$1\" in\n"
@@ -878,9 +886,18 @@ def self_test() -> None:
             (
                 "ci-test semantic override",
                 test_workflow,
-                cargo_profile + "debug-assertions = false\n",
+                cargo_profile.replace(
+                    "debug = 0\n", "debug = 0\ndebug-assertions = false\n"
+                ),
                 test_gates,
                 "ci-test profile",
+            ),
+            (
+                "release-test profile",
+                test_workflow,
+                cargo_profile + "opt-level = 1\n",
+                test_gates,
+                "release-test profile",
             ),
             (
                 "PR test lane",

@@ -20,7 +20,7 @@
   "product_crates_tree": "6889b91991addf1bdac571cd5adcd098a9fb9215",
   "product_dependencies": {
     "Cargo.lock": "3606468f81acaa4a09191e0f14c628084266a421",
-    "Cargo.toml": "bfcd38c179dd5e4ba10f6755aee284536735bc5c",
+    "Cargo.toml": "45b1abc0fc08725f08c7c3c5396accd4f8f4a272",
     "vendor": "9f050edaf4a4076b3447ecd80d8def2891ef0d5f"
   },
   "schema_version": 1,
