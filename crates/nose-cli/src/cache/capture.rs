@@ -37,7 +37,8 @@ impl AnalysisCaptureCache {
                 environment.insert(key.to_owned(), value.to_str()?.to_owned());
             }
         }
-        // Development binaries can have the same version but different semantics.
+        // Development binaries can have the same version but different semantics. The
+        // compiled-in version covers an upgrade that replaces the file before this read.
         let engine = ContentDigest::sha256(&std::fs::read(std::env::current_exe().ok()?).ok()?);
         let channels = settings.channels;
         let configuration = serde_json::to_vec(&(
@@ -63,7 +64,7 @@ impl AnalysisCaptureCache {
                 .map(|lock| lock.decision_digest().to_string()),
             crate::detect_pipeline::candidate_limit(args.max_candidate_pairs).ok()?,
             environment,
-            engine,
+            (env!("CARGO_PKG_VERSION"), engine),
         ))
         .ok()?;
         Some(Self {
