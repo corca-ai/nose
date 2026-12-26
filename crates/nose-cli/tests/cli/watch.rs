@@ -9,6 +9,8 @@ use std::time::Duration;
 mod inline_suppression;
 #[path = "watch/inputs.rs"]
 mod inputs;
+#[path = "watch/regions.rs"]
+mod regions;
 
 const FIRST: &str = "def first(items):\n    total = 0\n    for item in items:\n        if item > 0:\n            total = total + item * item\n    return total\n";
 const SECOND: &str = "def second(values):\n    total = 0\n    for value in values:\n        if value > 0:\n            total = total + value * value\n    return total\n";

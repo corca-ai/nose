@@ -6,6 +6,10 @@ break.
 
 ## [Unreleased]
 
+- Fix `nose query --watch` after an in-place edit when the tree holds an HTML, Vue
+  or Svelte file with more than one analyzed region (script, style, markup). The
+  session could panic or report stale and missing families, because it counted the
+  units of the whole file once per region.
 - Bind self-duplication approvals to region content and ownership instead of
   source positions. Unrelated line shifts retain approval; changed bodies need
   review even at unchanged positions. Keep new, missing and budget checks.

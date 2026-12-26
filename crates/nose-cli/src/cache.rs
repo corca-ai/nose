@@ -258,6 +258,7 @@ pub(crate) fn build_units_cached_with_context(
 struct CachedUnitsInner {
     public: CachedUnits,
     region_artifacts: Vec<[u8; 32]>,
+    region_unit_counts: Vec<usize>,
     unit_pack: Option<[u8; 32]>,
 }
 
@@ -417,7 +418,9 @@ fn assemble_cached_units(
     let mut all_units = Vec::new();
     let mut unit_keys = Vec::new();
     let mut all_streams = Vec::new();
+    let mut region_unit_counts = Vec::with_capacity(per_file.len());
     for region in per_file {
+        region_unit_counts.push(region.units.len());
         for index in 0..region.units.len() {
             let ordinal = (index as u64).to_be_bytes();
             unit_keys.push(
@@ -440,6 +443,7 @@ fn assemble_cached_units(
             stats,
         },
         region_artifacts,
+        region_unit_counts,
         unit_pack,
     }
 }
