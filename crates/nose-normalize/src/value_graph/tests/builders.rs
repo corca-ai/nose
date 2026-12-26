@@ -217,3 +217,51 @@ fn raw_sequence_tags_do_not_prove_value_graph_surfaces() {
         ValOp::Seq(SEQ_VALUE_COLLECTION)
     ));
 }
+
+#[test]
+fn reorder_safety_does_not_depend_on_query_order() {
+    // The rule without any cache: no node below `v` may carry an effect.
+    fn uncached(builder: &Builder, v: ValueId) -> bool {
+        let node = &builder.nodes[v as usize];
+        !matches!(
+            node.op,
+            ValOp::Call(_)
+                | ValOp::Hof(_)
+                | ValOp::Lambda(_)
+                | ValOp::Loop(_)
+                | ValOp::Recurrence(_)
+                | ValOp::Opaque(_)
+        ) && node.args.iter().all(|&arg| uncached(builder, arg))
+    }
+    let interner = Interner::new();
+    let mut b = IlBuilder::new(FileId(0));
+    let root = b.add(NodeKind::Block, Payload::None, sp(1), &[]);
+    let il = finish_test_il(b, root, Lang::Python);
+    // Safe and unsafe nodes that share operands, queried in every rotation both ways.
+    let build = || {
+        let mut builder = Builder::new(&il, &interner);
+        let seq = ValOp::Seq(SEQ_VALUE_COLLECTION);
+        let a = builder.mk(ValOp::Input(0), vec![]);
+        let c = builder.mk(ValOp::Input(1), vec![]);
+        let ac = builder.mk(seq.clone(), vec![a, c]);
+        let call = builder.mk(ValOp::Call(7), vec![ac]);
+        let mixed = builder.mk(seq.clone(), vec![ac, call, a]);
+        let safe = builder.mk(seq.clone(), vec![ac, ac, c]);
+        let top = builder.mk(seq.clone(), vec![safe, mixed]);
+        let opaque = builder.mk(ValOp::Opaque(1), vec![]);
+        builder.mk(seq, vec![opaque, top, safe]);
+        builder
+    };
+    let count = build().nodes.len() as ValueId;
+    for start in 0..count {
+        for reverse in [false, true] {
+            let mut builder = build();
+            for step in 0..count {
+                let step = if reverse { count - 1 - step } else { step };
+                let v = (start + step) % count;
+                let expected = uncached(&builder, v);
+                assert_eq!(builder.reorder_safe(v), expected, "node {v} from {start}");
+            }
+        }
+    }
+}

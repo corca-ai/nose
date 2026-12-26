@@ -51,6 +51,14 @@ impl<'a> Builder<'a> {
             if !seen.insert(n) {
                 continue;
             }
+            match self.reorder_safe_cache.get(&n) {
+                Some(true) => continue,
+                Some(false) => {
+                    safe = false;
+                    break;
+                }
+                None => {}
+            }
             match self.nodes[n as usize].op {
                 ValOp::Call(_)
                 | ValOp::Hof(_)
@@ -65,7 +73,13 @@ impl<'a> Builder<'a> {
             }
             stack.extend(self.nodes[n as usize].args.iter().copied());
         }
-        self.reorder_safe_cache.insert(v, safe);
+        if safe {
+            // The walk reached every descendant of each node it saw, so all are safe.
+            self.reorder_safe_cache
+                .extend(seen.into_iter().map(|n| (n, true)));
+        } else {
+            self.reorder_safe_cache.insert(v, false);
+        }
         safe
     }
 }
