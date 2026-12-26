@@ -38,6 +38,8 @@ CACHE_RE = re.compile(
     r"\[cache\]\s+files=(\d+)\s+hits=(\d+)\s+misses=(\d+)\s+"
     r"read_bytes=(\d+)\s+written_bytes=(\d+)"
 )
+# An unchanged query can restore one complete result without comparing layers.
+COMPLETE_REUSE = "[query-cache] hit=true"
 INVALIDATION_PREFIX = "[invalidation] "
 DARWIN_RSS_RE = re.compile(r"^\s*(\d+)\s+maximum resident set size\s*$", re.MULTILINE)
 LINUX_RSS_RE = re.compile(
@@ -422,7 +424,12 @@ def run_query(
     if cache is not None and require_cache_stats and cache_stats is None:
         raise SystemExit(f"{phase} replay {replay}: binary omitted NOSE_CACHE_STATS evidence")
     invalidation = parse_invalidation(stderr)
-    if cache is not None and require_cache_stats and invalidation is None:
+    if (
+        cache is not None
+        and require_cache_stats
+        and invalidation is None
+        and COMPLETE_REUSE not in stderr
+    ):
         raise SystemExit(f"{phase} replay {replay}: binary omitted invalidation evidence")
     comparable = comparable_output(payload, cache)
     row = {

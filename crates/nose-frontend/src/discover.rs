@@ -144,8 +144,17 @@ pub fn discover_source_inventory(roots: &[&Path], exclude: &[String]) -> SourceI
             .cmp(&b.root_index)
             .then_with(|| a.path.cmp(&b.path))
     });
+    // One root is walked once without following links, so it cannot reach a
+    // physical file twice. Resolving every path is only needed across roots.
+    let overlapping_roots = roots.len() > 1;
     let mut seen = BTreeSet::new();
-    paths.retain(|entry| seen.insert(discovered_path_identity(&entry.path)));
+    paths.retain(|entry| {
+        seen.insert(if overlapping_roots {
+            discovered_path_identity(&entry.path)
+        } else {
+            DiscoveredPathIdentity(StdPathBuf::from(&entry.path))
+        })
+    });
     let mut paths = paths
         .into_iter()
         .map(|entry| (entry.path, entry.lang))

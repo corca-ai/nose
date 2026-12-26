@@ -3,7 +3,7 @@ use nose_il::{UnitKind, UnitOrigin};
 use nose_semantics::ValueLaw;
 use serde::Serialize;
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, PartialEq)]
 pub struct EnclosingUnit {
     pub file: String,
     pub start_line: u32,
@@ -26,7 +26,7 @@ impl EnclosingUnit {
     }
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, PartialEq)]
 pub struct Loc {
     pub file: String,
     pub start_line: u32,

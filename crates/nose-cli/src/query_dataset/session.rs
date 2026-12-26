@@ -138,8 +138,15 @@ impl QueryAnalysisSession {
             Some(self.units.line_context()),
             None,
         );
-        let dataset =
-            finish_query_dataset(args, refs, settings, semantic_packs, opts, detection, false)?;
+        let dataset = finish_query_dataset(
+            args,
+            refs,
+            settings,
+            semantic_packs,
+            opts,
+            detection,
+            CacheCommit::Session,
+        )?;
         self.units.finish_revision(&opts);
         Ok(dataset)
     }

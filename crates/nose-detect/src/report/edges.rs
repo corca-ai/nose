@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 mod complete;
 mod incidence;
+pub(super) mod stored;
 mod uniform;
 pub(crate) use uniform::uniform_source_edges;
 
@@ -39,6 +40,8 @@ impl From<Vec<AcceptedEdge>> for AcceptedEdges {
 struct DeferredEdges {
     has_edges: bool,
     incident_sites: Option<usize>,
+    /// Restored from storage without the pairs that `build` would produce.
+    certificate_only: bool,
     edges: OnceLock<Arc<SiteEdges>>,
     build: Box<dyn Fn() -> Arc<SiteEdges> + Send + Sync>,
 }
@@ -73,6 +76,7 @@ impl AcceptedEdges {
             deferred: Some(Arc::new(DeferredEdges {
                 has_edges,
                 incident_sites,
+                certificate_only: false,
                 edges: OnceLock::new(),
                 build: Box::new(build),
             })),
@@ -298,23 +302,18 @@ impl SiteEdgeBuilder {
     }
 
     pub(crate) fn into_edges(self) -> Arc<SiteEdges> {
-        let count = self
+        let rows = self
             .rows
-            .iter()
-            .flat_map(|row| row.values())
-            .map(|block| block.mask.count_ones() as usize)
-            .sum();
+            .into_iter()
+            .map(|row| {
+                let mut blocks = row.into_iter().collect::<Vec<_>>();
+                blocks.sort_unstable_by_key(|&(index, _)| index);
+                blocks
+            })
+            .collect::<Vec<_>>();
         Arc::new(SiteEdges {
-            count,
-            rows: self
-                .rows
-                .into_iter()
-                .map(|row| {
-                    let mut blocks = row.into_iter().collect::<Vec<_>>();
-                    blocks.sort_unstable_by_key(|&(index, _)| index);
-                    blocks
-                })
-                .collect(),
+            count: SiteEdges::count_rows(&rows),
+            rows,
             values: self.values,
             complete: None,
         })
@@ -332,6 +331,13 @@ pub struct SiteEdges {
 }
 
 impl SiteEdges {
+    fn count_rows(rows: &[Vec<(u32, Block)>]) -> usize {
+        rows.iter()
+            .flatten()
+            .map(|(_, block)| block.mask.count_ones() as usize)
+            .sum()
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = AcceptedEdge> + '_ {
         self.complete
             .iter()

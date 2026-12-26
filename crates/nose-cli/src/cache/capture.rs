@@ -1,4 +1,5 @@
-//! Exact whole-input reuse for complete saved analyses, including large corpora.
+//! Exact whole-input reuse for complete saved analyses and unchanged query
+//! datasets, including large corpora.
 use super::{
     digest::ContentDigest, source, ArtifactKey, ArtifactStage, CacheRun, CachedSourceFile,
 };
@@ -17,7 +18,9 @@ pub(crate) struct AnalysisCaptureCache {
 }
 
 impl AnalysisCaptureCache {
+    /// `result` names what the caller stores, so different results never alias.
     pub(crate) fn prepare(
+        result: &str,
         args: &QueryArgs,
         settings: &QuerySettings,
         packs: &nose_semantics::SemanticPackSet,
@@ -38,7 +41,7 @@ impl AnalysisCaptureCache {
         let engine = ContentDigest::sha256(&std::fs::read(std::env::current_exe().ok()?).ok()?);
         let channels = settings.channels;
         let configuration = serde_json::to_vec(&(
-            &args.paths,
+            (result, &args.paths),
             std::env::current_dir().ok()?,
             settings.min_members,
             settings.min_value,
@@ -86,17 +89,31 @@ impl AnalysisCaptureCache {
     }
 
     pub(crate) fn store(&self, analyzed_sources: Option<ContentDigest>, bytes: &[u8]) {
+        let run = CacheRun::with_limit(&self.dir, self.max_bytes);
+        self.store_in(&run, analyzed_sources, || Some(bytes));
+        super::enforce_run_budget(run);
+    }
+
+    /// Store within an active `run`, whose owner enforces the storage budget.
+    /// Encoding overlaps the check that the analyzed sources are still unchanged.
+    pub(crate) fn store_in<B: AsRef<[u8]> + Send>(
+        &self,
+        run: &CacheRun,
+        analyzed_sources: Option<ContentDigest>,
+        encode: impl FnOnce() -> Option<B> + Send,
+    ) {
         let Some(sources) = analyzed_sources else {
             return;
         };
         // Do not publish a result under an inventory read before analysis if
         // the ordinary engine consumed different bytes, or sources changed later.
-        if self.current_sources() != Some(sources) {
+        let (current, bytes) = rayon::join(|| self.current_sources(), encode);
+        if current != Some(sources) {
             return;
         }
-        let run = CacheRun::with_limit(&self.dir, self.max_bytes);
-        let _ = run.cas().store(self.key(sources), bytes);
-        super::enforce_run_budget(run);
+        if let Some(bytes) = bytes {
+            let _ = run.cas().store(self.key(sources), bytes.as_ref());
+        }
     }
 
     fn current_sources(&self) -> Option<ContentDigest> {

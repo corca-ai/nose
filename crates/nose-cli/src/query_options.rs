@@ -341,7 +341,7 @@ pub(crate) struct QueryScope {
     pub(crate) capture_sources: Option<nose_il::ContentDigest>,
     pub(crate) skipped_sources: Vec<nose_il::SourceDiagnostic>,
     /// `(language name, file count)`, largest first.
-    pub(crate) langs: Vec<(&'static str, usize)>,
+    pub(crate) langs: Vec<(String, usize)>,
 }
 
 impl QueryScope {
@@ -359,9 +359,12 @@ impl QueryScope {
             files += 1;
             *counts.entry(lang.name()).or_insert(0) += 1;
         }
-        let mut langs: Vec<(&'static str, usize)> = counts.into_iter().collect();
+        let mut langs: Vec<(String, usize)> = counts
+            .into_iter()
+            .map(|(lang, files)| (lang.to_owned(), files))
+            .collect();
         // Largest language first; name as a stable tie-break for deterministic output.
-        langs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        langs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         QueryScope {
             files,
             capture_sources: None,

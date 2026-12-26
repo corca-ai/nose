@@ -14,7 +14,7 @@ use std::collections::HashMap;
 /// the same computation, not merely similar. Units that *call* a helper with this
 /// behavior (directly, or via a behaviorally-equal twin) are excluded — calling is the
 /// fix, not the smell.
-#[derive(Serialize, Clone)]
+#[derive(Serialize, serde::Deserialize, Clone)]
 pub struct ReinventedHelper {
     pub helper_file: String,
     pub helper_lang: nose_il::Lang,

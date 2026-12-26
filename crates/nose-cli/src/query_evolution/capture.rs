@@ -45,7 +45,7 @@ pub(crate) fn capture(args: &QueryArgs, path: &Path) -> Result<()> {
         path.display()
     );
     let (settings, packs) = resolve_query_settings(args, QUERY_DEFAULT_MODES)?;
-    let cache = AnalysisCaptureCache::prepare(args, &settings, &packs);
+    let cache = AnalysisCaptureCache::prepare("capture", args, &settings, &packs);
     let cached = crate::timing::time_stage("capture_cache", || {
         let bytes = cache.as_ref()?.load()?;
         if bytes.len() as u64 > MAX_BYTES {

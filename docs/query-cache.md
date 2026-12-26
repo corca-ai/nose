@@ -51,6 +51,39 @@ report analysis-stage hits/misses and invalidation reasons; `nose cache status`
 reports managed storage, not whether a particular query reused its contents.
 Use the same roots, settings and source when comparing cached and uncached results.
 
+### Unchanged queries
+
+When nothing that affects the analysis changed, a query with `--cache-dir`
+restores the complete ranked result instead of repeating candidate detection,
+scoring, ranking and line weighting. It still walks the roots and reads every
+source, because membership and exact contents are the identity of the result.
+
+The stored layer precedes everything that only selects or presents findings.
+`id=`, `group=`, `sort=`, `top=`, every `--format`, `--baseline`, `--fail-on`,
+the ignore file and its expiry dates, `generated-paths`, and Markdown analysis
+run on each invocation and share one entry. Changing them reuses the result and
+applies the new value.
+
+An entry is bound to the working directory, root spelling and order, source
+contents and membership (including skipped sources), excludes, inline
+suppression policy, modes and thresholds, size, member, value and sort settings,
+candidate limit, semantic packs and lock, `NOSE_*` variables, and the executable
+bytes. It is published only when a second inventory, taken after the analysis,
+still matches the sources that the analysis consumed.
+
+These queries always use the ordinary path:
+
+- corpora that contain C, because C lowering can read quoted headers outside the
+  inventory;
+- queries with external semantic-pack evidence, contracts or laws; and
+- `base=` queries, which read Git revisions.
+
+`NOSE_CACHE_STATS=1` reports `[query-cache] hit=true` when a complete result was
+restored. The per-layer invalidation, detection and line diagnostics are then
+absent because those layers did not run. A very large pair relation is stored as
+a summary. If folding needs its individual pairs, nose repeats the analysis for
+that query.
+
 ### Repeated complete captures
 
 `nose query . --save-analysis capture.json --cache-dir .nose-cache` also caches

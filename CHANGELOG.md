@@ -13,6 +13,10 @@ break.
 - Reuse complete `--save-analysis` results with `--cache-dir` when all source
   contents, membership, analysis settings and the engine binary are unchanged.
   Large captures can skip repeated feature loading and global comparison.
+- Restore the complete ranked result when a `nose query --cache-dir` run finds
+  unchanged sources, settings and engine binary. Views, formats, baselines,
+  ignores and Markdown still apply on every run. C corpora, external semantic
+  evidence and `base=` keep the ordinary path.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.

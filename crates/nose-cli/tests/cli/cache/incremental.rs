@@ -147,6 +147,7 @@ fn default_detection_state_matches_clean_across_warm_and_leaf_edit() {
 
     let clean = query_default(project.path(), None);
     let cold = query_default(project.path(), Some(&cache));
+    forget_complete_result(&cache);
     let warm = query_default(project.path(), Some(&cache));
     assert_same_analysis_output(&cold, &clean);
     assert_same_analysis_output(&warm, &clean);

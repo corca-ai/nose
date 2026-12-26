@@ -4,11 +4,15 @@ use std::sync::Arc;
 
 #[derive(Debug)]
 pub(super) struct Complete {
-    sites: u32,
-    evidence: Evidence,
+    pub(super) sites: u32,
+    pub(super) evidence: Evidence,
 }
 
 impl Complete {
+    pub(super) fn count(&self) -> usize {
+        self.sites as usize * self.sites.saturating_sub(1) as usize / 2
+    }
+
     pub(super) fn incident_sites(&self) -> usize {
         if self.sites < 2 {
             0
@@ -31,17 +35,18 @@ impl Complete {
 
 impl SiteEdges {
     pub(crate) fn complete(sites: u32, score: f64) -> Arc<Self> {
+        let complete = Complete {
+            sites,
+            evidence: Evidence {
+                score,
+                witness_kind: "exact-value-graph",
+            },
+        };
         Arc::new(Self {
-            count: sites as usize * sites.saturating_sub(1) as usize / 2,
+            count: complete.count(),
             rows: Vec::new(),
             values: Vec::new(),
-            complete: Some(Complete {
-                sites,
-                evidence: Evidence {
-                    score,
-                    witness_kind: "exact-value-graph",
-                },
-            }),
+            complete: Some(complete),
         })
     }
 }

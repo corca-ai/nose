@@ -18,6 +18,9 @@ The seed revision is also compared with a clean scan before a mutation is applie
 fixture, failed mutation, non-zero query, malformed JSON, absent measurement, or unequal output
 makes the replay fail; it never becomes a skipped success.
 
+An unchanged query can restore one complete result. The history-bearing phase then reports
+`[query-cache] hit=true` and has no invalidation closure; the byte-for-byte comparison is the same.
+
 Cross-version performance comparisons are different: version/schema fields may intentionally
 change, so stdout is not compared between releases. Instead, each binary must independently
 prove clean/empty-store/history-store equality on the same pinned checkout. The paired runner

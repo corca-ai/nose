@@ -15,6 +15,7 @@ mod paths;
 mod ranking;
 mod score;
 pub(crate) mod sites;
+mod stored;
 
 #[cfg(test)]
 mod tests;
@@ -24,5 +25,6 @@ pub use paths::{is_test_loc, is_test_path};
 #[cfg(test)]
 pub(crate) use ranking::collapsed_accepted_edges;
 pub use ranking::rank_families;
+pub use stored::{decode_ranked, encode_ranked};
 
 pub use edges::{AcceptedEdges, GroupEdges, SiteEdges};

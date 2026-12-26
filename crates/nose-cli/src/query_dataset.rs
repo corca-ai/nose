@@ -16,6 +16,7 @@ include!("query_dataset/annotations.rs");
 
 mod detection;
 mod divergence;
+mod reuse;
 mod session;
 mod settings;
 use detection::{
@@ -47,7 +48,7 @@ pub(super) fn build_query_dataset(
     recovery_terms: &[String],
 ) -> Result<QueryDataset> {
     let (settings, semantic_packs) = resolve_query_settings(args, QUERY_DEFAULT_MODES)?;
-    build_query_dataset_with_settings(args, refs, recovery_terms, settings, semantic_packs)
+    reuse::build(args, refs, recovery_terms, settings, semantic_packs)
 }
 
 pub(super) fn build_query_dataset_with_settings(
@@ -56,6 +57,18 @@ pub(super) fn build_query_dataset_with_settings(
     recovery_terms: &[String],
     settings: QuerySettings,
     semantic_packs: nose_semantics::SemanticPackSet,
+) -> Result<QueryDataset> {
+    analyze_foreground(args, refs, recovery_terms, settings, semantic_packs, None)
+}
+
+/// Run the ordinary pipeline, then publish the complete result through `reuse`.
+fn analyze_foreground(
+    args: &QueryArgs,
+    refs: &[&std::path::Path],
+    recovery_terms: &[String],
+    settings: QuerySettings,
+    semantic_packs: nose_semantics::SemanticPackSet,
+    reuse: Option<&cache::AnalysisCaptureCache>,
 ) -> Result<QueryDataset> {
     let opts = detection_options(settings.channels, settings.min_tokens, settings.min_lines)?;
     let detector = detection_engine(settings.channels, &opts);
@@ -72,7 +85,23 @@ pub(super) fn build_query_dataset_with_settings(
     .map_err(|error| {
         crate::query_recovery::explain(error, args, refs, &settings.exclude, recovery_terms)
     })?;
-    finish_query_dataset(args, refs, settings, semantic_packs, opts, detection, true)
+    let commit = CacheCommit::Foreground(reuse);
+    finish_query_dataset(
+        args,
+        refs,
+        settings,
+        semantic_packs,
+        opts,
+        detection,
+        commit,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum CacheCommit<'a> {
+    /// The watch session owns its cache transaction.
+    Session,
+    Foreground(Option<&'a cache::AnalysisCaptureCache>),
 }
 
 fn finish_query_dataset(
@@ -82,7 +111,7 @@ fn finish_query_dataset(
     semantic_packs: nose_semantics::SemanticPackSet,
     opts: nose_detect::DetectOptions,
     detection: DetectionReport,
-    finalize_cache: bool,
+    commit: CacheCommit<'_>,
 ) -> Result<QueryDataset> {
     let (
         mut report,
@@ -141,13 +170,11 @@ fn finish_query_dataset(
         // foreground scan costs more than the clean parallel implementation;
         // the line weighting itself remains identical in either path.
         let cached_lines = line_context.as_ref().filter(|context| {
-            !finalize_cache || context.source_files.len() <= cache::MAX_FOREGROUND_PORTABLE_IL_FILES
+            matches!(commit, CacheCommit::Session)
+                || context.source_files.len() <= cache::MAX_FOREGROUND_PORTABLE_IL_FILES
         });
         weight_shared_lines(&mut families, refs, &settings.exclude, cached_lines)
     });
-    if finalize_cache {
-        time_stage("cache_commit", || cache::finish_query_run(line_context));
-    }
     let sort = settings.sort;
     time_stage("query_rank_sort", || {
         families.sort_by(|a, b| {
@@ -168,7 +195,7 @@ fn finish_query_dataset(
             .iter()
             .flat_map(|family| family.semantic_pack_external_exact.iter()),
     );
-    Ok(QueryDataset {
+    let dataset = QueryDataset {
         families,
         scope,
         settings,
@@ -177,7 +204,16 @@ fn finish_query_dataset(
         semantic_pack_external_exact_report,
         reinvented,
         opts,
-    })
+    };
+    if let CacheCommit::Foreground(reuse) = commit {
+        if let (Some(reuse), Some(context)) = (reuse, &line_context) {
+            time_stage("query_store", || {
+                reuse::publish(reuse, &context.run, &dataset)
+            });
+        }
+        time_stage("cache_commit", || cache::finish_query_run(line_context));
+    }
+    Ok(dataset)
 }
 
 /// `direct_edges` is the richer representation needed by the `base=` divergence view.

@@ -6,6 +6,8 @@ use std::process::Output;
 mod incremental;
 #[path = "cache/transactional.rs"]
 mod transactional;
+#[path = "cache/whole_result.rs"]
+mod whole_result;
 
 #[derive(Debug, Eq, PartialEq)]
 struct CacheStats {
@@ -147,6 +149,11 @@ fn assert_warm_detection_reused(output: &Output) {
     assert!(stats.scores_reused > 0);
 }
 
+/// Drop the stored complete result, so an unchanged query exercises the layers below it.
+fn forget_complete_result(cache: &Path) {
+    fs::remove_dir_all(cache.join("cas-v2/analysis-capture")).expect("a stored complete result");
+}
+
 fn artifact_paths(path: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(path) else {
         return Vec::new();
@@ -179,6 +186,7 @@ fn large_cold_store_consolidates_units_and_restores_every_region() {
 
     let clean = query(project.path(), None);
     let cold = query(project.path(), Some(&cache));
+    forget_complete_result(&cache);
     let warm = query(project.path(), Some(&cache));
 
     assert_same_analysis_output(&cold, &clean);
@@ -201,6 +209,7 @@ fn large_cold_store_consolidates_units_and_restores_every_region() {
     let mut corrupted = fs::read(&packs[0]).unwrap();
     *corrupted.last_mut().unwrap() ^= 0xff;
     fs::write(&packs[0], corrupted).unwrap();
+    forget_complete_result(&cache);
     let recovered = query(project.path(), Some(&cache));
     assert_same_analysis_output(&recovered, &clean);
     assert_eq!(
@@ -212,6 +221,7 @@ fn large_cold_store_consolidates_units_and_restores_every_region() {
         },
         "a corrupt pack must be a miss and be regenerated"
     );
+    forget_complete_result(&cache);
     let warm_after_recovery = query(project.path(), Some(&cache));
     assert_same_analysis_output(&warm_after_recovery, &clean);
     assert_eq!(
@@ -239,6 +249,7 @@ fn clone_shaped_files_keep_their_own_names_on_a_warm_hit() {
 
     let clean = query(project.path(), None);
     let cold = query(project.path(), Some(&cache));
+    forget_complete_result(&cache);
     let warm = query(project.path(), Some(&cache));
 
     assert_same_analysis_output(&cold, &clean);
@@ -328,6 +339,7 @@ fn provider_edit_keeps_issue_275_output_equal_and_invalidates_the_importer() {
         "the unchanged local file should hit while the provider and resolved importer miss"
     );
 
+    forget_complete_result(&cache);
     let warm_after = query(project.path(), Some(&cache));
     assert_same_analysis_output(&warm_after, &clean_after);
     assert_eq!(

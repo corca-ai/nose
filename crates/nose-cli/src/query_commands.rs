@@ -126,9 +126,10 @@ pub(super) fn activate_query_families(
     dataset: &mut QueryDataset,
 ) -> Result<Option<BaselineComparison>> {
     let baseline_comparison = apply_query_baseline(args, &mut dataset.families)?;
-    let ignore_set = dataset.settings.ignore_set.take();
-    dataset.families =
-        partition_ignored(std::mem::take(&mut dataset.families), ignore_set.as_ref());
+    dataset.families = partition_ignored(
+        std::mem::take(&mut dataset.families),
+        dataset.settings.ignore_set.as_ref(),
+    );
     Ok(baseline_comparison)
 }
 
@@ -366,12 +367,29 @@ fn run_regular_query(args: QueryArgs, terms: &[String], q: &Query, path_arg: &st
         !args.write_baseline || terms.is_empty(),
         "--write-baseline records the complete analyzed population and does not accept query terms; remove terms to accept that population, or use a structured ignore for selected findings"
     );
-    let mut dataset = build_query_dataset(&args, &paths_as_refs(&args.paths), terms)?;
+    let refs = paths_as_refs(&args.paths);
+    let dataset = build_query_dataset(&args, &refs, terms)?;
     if args.write_baseline {
         return write_query_baseline(&args, &dataset.families);
     }
+    if let Some(restored) = present_query(&args, terms, q, path_arg, dataset)? {
+        let dataset = restored.recompute(&args, &refs, terms)?;
+        present_query(&args, terms, q, path_arg, dataset)?;
+    }
+    Ok(())
+}
+
+/// Select, fold and render `dataset`. Hands it back before writing anything when
+/// folding needed evidence that a restored result does not carry.
+fn present_query(
+    args: &QueryArgs,
+    terms: &[String],
+    q: &Query,
+    path_arg: &str,
+    mut dataset: QueryDataset,
+) -> Result<Option<QueryDataset>> {
     let baseline_comparison = time_stage("query_activate", || {
-        activate_query_families(&args, &mut dataset)
+        activate_query_families(args, &mut dataset)
     })?;
     let overrides = time_stage("query_surface", || query_surface_overrides(&mut dataset));
     if query_needs_spotclass(q) {
@@ -414,13 +432,16 @@ fn run_regular_query(args: QueryArgs, terms: &[String], q: &Query, path_arg: &st
     let opp = time_stage("query_opp", || {
         query_opportunities(&dataset.families, &overrides)
     });
+    if dataset.needs_recompute() {
+        return Ok(Some(dataset));
+    }
     // Accepted-edge graphs are needed only to decide the fold forest. Drop the
     // potentially large internal provenance before list selection and JSON
     // rendering; it is intentionally absent from the product schema.
     discard_accepted_coverage(&mut dataset.families);
     let semantic_packs_json = semantic_packs_for_output(args.format, &dataset);
     let output = QueryOutput {
-        args: &args,
+        args,
         terms,
         q,
         path_arg,
@@ -439,7 +460,7 @@ fn run_regular_query(args: QueryArgs, terms: &[String], q: &Query, path_arg: &st
         warn_no_files(&args.paths);
     }
     time_stage("query_gate", || enforce_query_fail_on(&output))?;
-    Ok(())
+    Ok(None)
 }
 
 pub(super) fn query_surface_overrides(dataset: &mut QueryDataset) -> SurfaceOverrides {
