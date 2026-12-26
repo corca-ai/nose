@@ -1,4 +1,5 @@
 use super::digest::ContentDigest;
+use super::engine;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -67,7 +68,16 @@ pub(super) struct ArtifactKey {
 }
 
 impl ArtifactKey {
+    /// Key of data that this engine computes from `components`.
     pub(super) fn derive(stage: ArtifactStage, schema: u32, components: &[&[u8]]) -> Self {
+        let mut bound = Vec::with_capacity(components.len() + 1);
+        bound.push(engine::DIGEST.as_bytes());
+        bound.extend_from_slice(components);
+        Self::for_all_engines(stage, schema, &bound)
+    }
+
+    /// Key of data that any version of nose must find, such as the state that pruning keeps.
+    pub(super) fn for_all_engines(stage: ArtifactStage, schema: u32, components: &[&[u8]]) -> Self {
         let stage_code = [stage as u8];
         let schema_bytes = schema.to_be_bytes();
         let mut framed = Vec::with_capacity(components.len() + 2);

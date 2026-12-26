@@ -64,7 +64,8 @@ Use a new output filename on every invocation; captures never overwrite files.
 
 Capture identities bind the working directory, root spelling, included paths,
 languages, content and skip diagnostics, resolved analysis settings, candidate
-budget, semantic packs and lock, scoring environment, and executable bytes.
+budget, semantic packs and lock, scoring environment, and the version of the
+engine.
 `NOSE_TIME` and `NOSE_CACHE_STATS` do not invalidate results. Changes to source content
 or membership run the existing analysis pipeline and publish a new capture only
 when its consumed source identity still matches the current inventory. External
@@ -85,6 +86,11 @@ generations. If a query is interrupted, two queries overlap, an entry is
 damaged, or an old format is encountered, nose ignores incomplete or invalid
 data and recalculates it. Source, configuration, and relevant semantic-pack
 changes invalidate the affected work.
+
+Every entry belongs to the engine that computed it: a digest of nose's own
+sources is part of each key. After an update the first query computes its
+results again. Several versions can share one directory. When it reaches the
+storage limit, the oldest entries are removed first.
 
 Unreadable included sources fail analysis even when an older cached result exists.
 Damaged entries are replaced with a complete checksummed record on every platform,

@@ -34,8 +34,6 @@ impl AnalysisCaptureCache {
                 environment.insert(key.to_owned(), value.to_str()?.to_owned());
             }
         }
-        // Development binaries can have the same version but different semantics.
-        let engine = ContentDigest::sha256(&std::fs::read(std::env::current_exe().ok()?).ok()?);
         let channels = settings.channels;
         let configuration = serde_json::to_vec(&(
             &args.paths,
@@ -60,7 +58,6 @@ impl AnalysisCaptureCache {
                 .map(|lock| lock.decision_digest().to_string()),
             crate::detect_pipeline::candidate_limit(args.max_candidate_pairs).ok()?,
             environment,
-            engine,
         ))
         .ok()?;
         Some(Self {

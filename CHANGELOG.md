@@ -13,8 +13,11 @@ break.
   review even at unchanged positions. Keep new, missing and budget checks.
 - Cross-compile an x86_64 Windows GNU release archive on Linux.
 - Reuse complete `--save-analysis` results with `--cache-dir` when all source
-  contents, membership, analysis settings and the engine binary are unchanged.
+  contents, membership, analysis settings and the engine are unchanged.
   Large captures can skip repeated feature loading and global comparison.
+- Never reuse cached results of another version of nose. Each cache key now holds a digest of the
+  sources nose is built from. Before, a number had to be raised by hand for each change of the
+  analysis, and a missed one brought back old results.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.

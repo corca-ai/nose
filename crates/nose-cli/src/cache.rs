@@ -11,6 +11,9 @@
 //! Paths and process-local ids stay outside portable keys and are rebound on a hit,
 //! so checkout moves and sorted `FileId` shifts do not fan out invalidation.
 //!
+//! Every key also holds a digest of the sources of nose itself. A change of the analysis
+//! therefore needs no new schema number, and one build never reads the results of another.
+//!
 //! Every stage uses the checksummed CAS envelope. Corrupt, truncated, or misplaced
 //! entries are misses. Immutable state records commit through one complete workspace
 //! generation; exact identities keep them acceleration-only, never correctness inputs.
@@ -24,6 +27,7 @@ pub(crate) use capture::{capture_source_digest, AnalysisCaptureCache};
 mod basic_tests;
 mod detection;
 mod digest;
+mod engine;
 mod fast_units;
 mod lines;
 mod markdown;

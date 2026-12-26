@@ -44,6 +44,9 @@ zstd = { workspace = true }
 fs2 = { workspace = true }
 notify = { workspace = true }
 
+[build-dependencies]
+sha2 = { workspace = true }
+
 [dev-dependencies]
 nose-il = { workspace = true }
 nose-frontend = { workspace = true }

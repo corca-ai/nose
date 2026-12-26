@@ -9,7 +9,11 @@ inside a bounded store.
 
 Every address is a SHA-256 digest over a domain separator, the stage id, that stage's schema, and
 length-framed semantic inputs. A stage cannot read another stage's entry, and a schema change lands
-at a different address. The six stable stage identities are:
+at a different address. The digest of nose's own sources, its vendored grammars and its lock file
+is one of these inputs, taken when nose is built (`crates/nose-cli/build/engine.rs`). A change of
+the analysis therefore needs no new schema, and a schema only describes the form of the data. The
+state of a workspace is kept once for each engine. Pruning reads the state of all of them. The six
+stable stage identities are:
 
 | Stage | 0.20 development state | Identity / consumer |
 | --- | --- | --- |

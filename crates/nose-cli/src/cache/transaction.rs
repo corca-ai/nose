@@ -5,6 +5,7 @@
 //! see either the previous complete generation or the new complete generation.
 
 use super::digest::ContentDigest;
+use super::engine;
 use super::store::{
     encode_envelope, publish, read_envelope_file, temporary_path, write_complete, ArtifactKey,
     ArtifactStage, LayeredCas,
@@ -124,6 +125,7 @@ impl CacheRun {
     }
 
     pub(crate) fn set_workspace(&self, workspace: [u8; 32]) {
+        let workspace = engine::workspace(workspace);
         let mut inner = self.inner.lock().expect("cache run mutex poisoned");
         if let Some(existing) = inner.workspace {
             debug_assert_eq!(existing, workspace);
@@ -428,7 +430,7 @@ fn write_current(
 }
 
 fn pointer_key(workspace: [u8; 32]) -> ArtifactKey {
-    ArtifactKey::derive(
+    ArtifactKey::for_all_engines(
         ArtifactStage::StateRecord,
         POINTER_SCHEMA,
         &[&workspace, b"CURRENT"],
