@@ -16,6 +16,8 @@ break.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.
+- Scan a JS/TS file once per global name when lowering checks for shadowing.
+  Large files that bind such a name no longer rescan their prefix at each use.
 
 ## [0.22.1] - 2026-11-22
 

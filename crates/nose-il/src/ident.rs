@@ -15,6 +15,11 @@ pub fn contains_js_identifier(text: &str, ident: &str) -> bool {
     contains_identifier(text, ident, is_js_identifier_continue)
 }
 
+/// Byte offset of the first occurrence that [`contains_js_identifier`] accepts.
+pub fn find_js_identifier(text: &str, ident: &str) -> Option<usize> {
+    find_identifier(text, ident, is_js_identifier_continue)
+}
+
 /// Current C identifier-continuation approximation used by source scans.
 pub fn is_c_identifier_continue(ch: char) -> bool {
     ch == '_' || ch.is_ascii_alphanumeric()
@@ -26,10 +31,14 @@ pub fn is_js_identifier_continue(ch: char) -> bool {
 }
 
 fn contains_identifier(text: &str, ident: &str, is_continue: fn(char) -> bool) -> bool {
+    find_identifier(text, ident, is_continue).is_some()
+}
+
+fn find_identifier(text: &str, ident: &str, is_continue: fn(char) -> bool) -> Option<usize> {
     if ident.is_empty() {
-        return false;
+        return None;
     }
-    text.match_indices(ident).any(|(idx, _)| {
+    text.match_indices(ident).map(|(idx, _)| idx).find(|&idx| {
         let before = text[..idx].chars().next_back();
         let after = text[idx + ident.len()..].chars().next();
         !before.is_some_and(is_continue) && !after.is_some_and(is_continue)

@@ -26,7 +26,7 @@ mod unit_facets;
 pub use builder::IlBuilder;
 pub use corpus::{Corpus, IncompleteCorpus, SourceDiagnostic};
 pub use ident::{
-    contains_c_identifier, contains_js_identifier, is_c_identifier_continue,
+    contains_c_identifier, contains_js_identifier, find_js_identifier, is_c_identifier_continue,
     is_js_identifier_continue,
 };
 pub use il::{EvidenceEdit, Il, IlContents};

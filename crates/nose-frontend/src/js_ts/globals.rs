@@ -2,8 +2,8 @@ use super::expressions::lower_expr;
 use super::syntax::compact_js_expr;
 use crate::lower::Lowering;
 use nose_il::{
-    contains_js_identifier, is_js_identifier_continue, stable_symbol_hash, EvidenceAnchor,
-    EvidenceKind, GuardEvidenceKind, NodeId, NodeKind, Payload,
+    contains_js_identifier, find_js_identifier, is_js_identifier_continue, stable_symbol_hash,
+    EvidenceAnchor, EvidenceKind, GuardEvidenceKind, NodeId, NodeKind, Payload,
 };
 use nose_semantics::{qualified_global_symbol_contract, static_global_symbol_contract};
 use tree_sitter::Node as TsNode;
@@ -50,25 +50,29 @@ pub(super) fn lower_own_property_guard_call(lo: &mut Lowering, node: TsNode) -> 
     Some(guard)
 }
 
-fn file_prefix_has_binding_ident(lo: &Lowering, prefix: &[u8], ident: &str) -> Option<bool> {
-    // Most static-global names are never rebound in a given file. Establish
-    // that once per name and turn every later source-position check into a
-    // hash lookup. If the file does contain a binding, retain the existing
-    // prefix scan so uses before and after that binding keep their semantics.
-    if let Ok(text) = std::str::from_utf8(lo.src) {
-        let symbol = lo.sym(ident);
-        let cached = lo.js_file_binding_cache.borrow().get(&symbol).copied();
-        let file_has_binding = cached.unwrap_or_else(|| {
-            let found = contains_js_binding_ident(text, ident);
-            lo.js_file_binding_cache.borrow_mut().insert(symbol, found);
-            found
-        });
-        if !file_has_binding {
-            return Some(false);
-        }
+/// Whether the source before byte `end` binds `ident`. `None` means that this
+/// prefix is not valid UTF-8.
+pub(super) fn file_prefix_has_binding_ident(
+    lo: &Lowering,
+    end: usize,
+    ident: &str,
+) -> Option<bool> {
+    let text = lo.valid_text;
+    let prefix = text.get(..end)?;
+    let symbol = lo.sym(ident);
+    let cached = lo.js_file_binding_cache.borrow().get(&symbol).copied();
+    let first_end = cached.unwrap_or_else(|| {
+        let found = first_js_binding_end(text, ident);
+        lo.js_file_binding_cache.borrow_mut().insert(symbol, found);
+        found
+    });
+    // A longer prefix keeps every match, with one exception: a prefix that cuts
+    // `PromiseLike` after `Promise` matches, and the longer one does not.
+    if prefix.ends_with(ident) && text[end..].starts_with(is_js_identifier_continue) {
+        let file_can_bind = first_end.is_some() || text.len() < lo.src.len();
+        return Some(file_can_bind && first_js_binding_end(prefix, ident).is_some());
     }
-    let prefix = std::str::from_utf8(prefix).ok()?;
-    Some(contains_js_binding_ident(prefix, ident))
+    Some(first_end.is_some_and(|first| first <= end))
 }
 
 pub(super) fn js_binding_shadows_at(lo: &Lowering, node: TsNode, ident: &str) -> bool {
@@ -76,7 +80,7 @@ pub(super) fn js_binding_shadows_at(lo: &Lowering, node: TsNode, ident: &str) ->
     let Some(file_prefix) = lo.src.get(..end) else {
         return false;
     };
-    let file_binding = file_prefix_has_binding_ident(lo, file_prefix, ident);
+    let file_binding = file_prefix_has_binding_ident(lo, end, ident);
     if file_binding == Some(true) {
         return true;
     }
@@ -92,10 +96,13 @@ pub(super) fn js_binding_shadows_at(lo: &Lowering, node: TsNode, ident: &str) ->
         ) {
             let start = parent.start_byte();
             if let Some(prefix) = file_prefix.get(start..) {
-                let prefix = std::str::from_utf8(prefix).unwrap_or("");
+                let prefix = lo
+                    .valid_text
+                    .get(start..end)
+                    .unwrap_or_else(|| std::str::from_utf8(prefix).unwrap_or(""));
                 let header = prefix.find('{').map(|idx| &prefix[..idx]).unwrap_or(prefix);
                 if contains_js_identifier(header, ident)
-                    || (scan_function_prefix && contains_js_binding_ident(prefix, ident))
+                    || (scan_function_prefix && first_js_binding_end(prefix, ident).is_some())
                 {
                     return true;
                 }
@@ -106,41 +113,50 @@ pub(super) fn js_binding_shadows_at(lo: &Lowering, node: TsNode, ident: &str) ->
     false
 }
 
-fn contains_js_binding_ident(text: &str, ident: &str) -> bool {
+/// End offset of the first binding of `ident`: the length of the shortest prefix
+/// that contains the whole match.
+fn first_js_binding_end(text: &str, ident: &str) -> Option<usize> {
     ["const", "let", "var", "function", "class"]
         .iter()
-        .any(|kw| contains_keyword_binding(text, kw, ident))
-        || contains_import_binding(text, ident)
+        .filter_map(|kw| keyword_binding_end(text, kw, ident))
+        .chain(import_binding_end(text, ident))
+        .min()
 }
 
-fn contains_keyword_binding(text: &str, keyword: &str, ident: &str) -> bool {
-    text.match_indices(keyword).any(|(idx, _)| {
+fn keyword_binding_end(text: &str, keyword: &str, ident: &str) -> Option<usize> {
+    // The first match also ends first: a destructuring pattern that runs past a
+    // later binding contains that binding's name.
+    text.match_indices(keyword).find_map(|(idx, _)| {
         let before = text[..idx].chars().next_back();
         if before.is_some_and(is_js_identifier_continue) {
-            return false;
+            return None;
         }
-        let mut rest = &text[idx + keyword.len()..];
-        let Some(next) = rest.chars().next() else {
-            return false;
+        let rest = &text[idx + keyword.len()..];
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let rest = rest.trim_start();
+        let name_start = if starts_with_js_ident(rest, ident) {
+            0
+        } else {
+            destructured_ident_start(rest, ident)?
         };
-        if !next.is_whitespace() {
-            return false;
-        }
-        rest = rest.trim_start();
-        starts_with_js_ident(rest, ident) || destructuring_pattern_binds_ident(rest, ident)
+        Some(text.len() - rest.len() + name_start + ident.len())
     })
 }
 
-fn destructuring_pattern_binds_ident(text: &str, ident: &str) -> bool {
-    if !matches!(text.chars().next(), Some('{') | Some('[')) {
-        return false;
+fn destructured_ident_start(text: &str, ident: &str) -> Option<usize> {
+    if !text.starts_with(['{', '[']) {
+        return None;
     }
     let pattern = text.split_once('=').map(|(lhs, _)| lhs).unwrap_or(text);
-    contains_js_identifier(pattern, ident)
+    find_js_identifier(pattern, ident)
 }
 
-fn contains_import_binding(text: &str, ident: &str) -> bool {
+fn import_binding_end(text: &str, ident: &str) -> Option<usize> {
+    let end_in = |rest: &str, start: usize| text.len() - rest.len() + start + ident.len();
     let mut earliest_rest = None;
+    let mut default_import = None;
     for (idx, _) in text.match_indices("import") {
         let before = text[..idx].chars().next_back();
         if before.is_some_and(is_js_identifier_continue) {
@@ -149,7 +165,8 @@ fn contains_import_binding(text: &str, ident: &str) -> bool {
         let rest = text[idx + "import".len()..].trim_start();
         earliest_rest.get_or_insert(rest);
         if starts_with_js_ident(rest, ident) {
-            return true;
+            default_import = Some(end_in(rest, 0));
+            break;
         }
     }
 
@@ -157,15 +174,17 @@ fn contains_import_binding(text: &str, ident: &str) -> bool {
     // after an import keyword as a binding. Search the largest such suffix
     // once instead of allocating four needles and rescanning a shrinking file
     // suffix for every import declaration.
-    earliest_rest.is_some_and(|rest| {
-        rest.match_indices(ident).any(|(idx, _)| {
+    let named_import = earliest_rest.and_then(|rest| {
+        rest.match_indices(ident).find_map(|(idx, _)| {
             let before = &rest[..idx];
-            before.ends_with("{ ")
+            let named = before.ends_with("{ ")
                 || before.ends_with('{')
                 || before.ends_with(", ")
-                || before.ends_with(" as ")
+                || before.ends_with(" as ");
+            named.then(|| end_in(rest, idx))
         })
-    })
+    });
+    default_import.into_iter().chain(named_import).min()
 }
 
 fn starts_with_js_ident(text: &str, ident: &str) -> bool {
@@ -242,7 +261,7 @@ fn js_static_global_unshadowed_at(lo: &Lowering, node: TsNode, name: &str) -> bo
 
 #[cfg(test)]
 mod tests {
-    use super::contains_import_binding;
+    use super::import_binding_end;
 
     #[test]
     fn import_binding_scan_preserves_supported_spellings() {
@@ -253,20 +272,21 @@ mod tests {
             "import { value, Promise } from 'pkg'",
             "import { value as Promise } from 'pkg'",
         ] {
-            assert!(contains_import_binding(source, "Promise"), "{source}");
+            assert!(import_binding_end(source, "Promise").is_some(), "{source}");
         }
     }
 
     #[test]
     fn import_binding_scan_checks_later_default_imports_and_boundaries() {
-        assert!(contains_import_binding(
-            "import value from 'a'; import Promise from 'b'",
-            "Promise"
-        ));
-        assert!(!contains_import_binding(
+        assert!(
+            import_binding_end("import value from 'a'; import Promise from 'b'", "Promise")
+                .is_some()
+        );
+        assert!(import_binding_end(
             "const reimport = true; import PromiseLike from 'b'",
             "Promise"
-        ));
-        assert!(!contains_import_binding("const Promise = 1", "Promise"));
+        )
+        .is_none());
+        assert!(import_binding_end("const Promise = 1", "Promise").is_none());
     }
 }
