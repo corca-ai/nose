@@ -39,7 +39,8 @@ pub use corpus::{
 pub use coverage::{coverage, raw_node_surface, CoverageReport, RawSurface};
 pub use declaration_facts::{declaration_facts, DeclarationFacts};
 pub use discover::{
-    discover_paths, discover_source_inventory, discover_unique_paths, SourceInventory,
+    discover_paths, discover_source_inventory, discover_unique_paths, discovery_reaches,
+    SourceInventory,
 };
 pub use inline_suppression::InlineSuppression;
 pub use module_imports::{

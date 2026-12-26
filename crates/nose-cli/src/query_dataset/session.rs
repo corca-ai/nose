@@ -3,6 +3,7 @@ use super::*;
 pub(crate) struct QueryAnalysisSession {
     units: cache::FastUnitSession,
     opts: nose_detect::DetectOptions,
+    exclude: Vec<String>,
     detection_state: Option<nose_detect::IncrementalDetectionState>,
     initial_invalidation: Option<cache::InvalidationReport>,
 }
@@ -44,6 +45,7 @@ impl QueryAnalysisSession {
         Ok(Some(Self {
             units,
             opts,
+            exclude: settings.exclude,
             detection_state,
             initial_invalidation,
         }))
@@ -157,5 +159,24 @@ impl QueryAnalysisSession {
         path: &std::path::Path,
     ) -> Option<std::path::PathBuf> {
         self.units.source_path_for_event(path)
+    }
+
+    pub(crate) fn source_is_unchanged(&self, path: &std::path::Path) -> bool {
+        self.units.source_is_unchanged(path)
+    }
+
+    /// Whether `paths`, none of them an analyzed source, can still affect this session.
+    /// Markdown discovery only adds excludes to the source walk, so one check covers both.
+    pub(crate) fn may_read(
+        &self,
+        refs: &[&std::path::Path],
+        paths: &BTreeSet<std::path::PathBuf>,
+    ) -> bool {
+        // C lowering reads quoted includes directly, without discovery's ignore rules.
+        (self.units.langs().contains(&nose_il::Lang::C)
+            && paths
+                .iter()
+                .any(|path| nose_il::Lang::from_file_path(path) == Some(nose_il::Lang::C)))
+            || nose_frontend::discovery_reaches(refs, &self.exclude, paths)
     }
 }

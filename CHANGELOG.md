@@ -6,6 +6,10 @@ break.
 
 ## [Unreleased]
 
+- Skip watch reconciliation when a save leaves analyzed source contents
+  unchanged, or when a change is hidden from discovery by ignore and exclude
+  rules. Ignore, configuration and semantic-pack edits still reconcile, as does
+  every change that cannot be ruled out.
 - Bind self-duplication approvals to region content and ownership instead of
   source positions. Unrelated line shifts retain approval; changed bodies need
   review even at unchanged positions. Keep new, missing and budget checks.

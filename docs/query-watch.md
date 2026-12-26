@@ -105,6 +105,15 @@ falls back to the ordinary query pipeline when an event is ambiguous, spans
 multiple sources, changes membership or configuration, or requests an overflow
 rescan. Atomic-save rename sequences and delete/recreate bursts converge on the
 final filesystem state after a short debounce.
+
+Two kinds of change do no analysis and emit nothing. A touch or save that leaves
+the contents of analyzed sources unchanged is skipped after hashing those files.
+A change below an ignored or excluded path is skipped after the discovery walk
+confirms, with its own ignore rules, that it does not visit the path. Everything
+else reconciles: ignore and configuration files, semantic packs, C headers when C
+is analyzed, atomic-save renames, any source event that arrived during an
+analysis, and the first event after an error.
+
 Truncating saves can expose a temporarily empty source and therefore require
 full reconciliation even when the final edit changes only one function body.
 Consumers must accept either reconciliation path for a successful revision.

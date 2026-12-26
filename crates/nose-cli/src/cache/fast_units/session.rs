@@ -195,6 +195,24 @@ impl FastUnitSession {
         let index = *self.source_path_indexes.get(&path_key(path))?;
         Some(self.source_files.get(index)?.path.as_str().into())
     }
+
+    /// Whether the regular file at `path` still holds the bytes this session analyzed.
+    pub(crate) fn source_is_unchanged(&self, path: &Path) -> bool {
+        // Discovery skips symlinks, so replacing a source with one is a change.
+        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+            && self
+                .source_path_indexes
+                .get(&path_key(path))
+                .is_some_and(|index| {
+                    let known = &self.source_files[*index];
+                    refreshed_source(known, self.snapshot.inline_suppression).is_some_and(
+                        |current| {
+                            current.digest == known.digest
+                                && current.source_kind == known.source_kind
+                        },
+                    )
+                })
+    }
 }
 
 fn refreshed_source(

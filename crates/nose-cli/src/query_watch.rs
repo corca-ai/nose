@@ -72,7 +72,7 @@ pub(crate) fn run(
         };
         let changed_paths = display_paths(&batch.paths);
         let recovering = session.is_none();
-        let action = classify(&batch, session.as_ref(), &cache_dir, &input_files);
+        let action = classify(&batch, session.as_ref(), &refs, &cache_dir, &input_files);
         let Some(action) = action else { continue };
         let result: Result<_> = (|| {
             input_files = inputs::register(&watch_args, watcher.as_mut(), &mut watched)?;
@@ -249,6 +249,8 @@ struct WatchBatch {
     paths: BTreeSet<PathBuf>,
     reconcile: bool,
     hierarchy_paths: BTreeSet<PathBuf>,
+    /// Events were already waiting, so the last analysis may have read mid-edit bytes.
+    overlapped: bool,
     first_seen: Instant,
 }
 
@@ -295,11 +297,17 @@ fn watch_roots(roots: &[PathBuf]) -> Result<WatchSubscription> {
 }
 
 fn receive_batch(receiver: &mpsc::Receiver<notify::Result<Event>>) -> Option<WatchBatch> {
-    let first = receiver.recv().ok()?;
+    let waiting = receiver.try_recv().ok();
+    let overlapped = waiting.is_some();
+    let first = match waiting {
+        Some(event) => event,
+        None => receiver.recv().ok()?,
+    };
     let mut batch = WatchBatch {
         paths: BTreeSet::new(),
         reconcile: false,
         hierarchy_paths: BTreeSet::new(),
+        overlapped,
         first_seen: Instant::now(),
     };
     batch.add(first);
@@ -331,6 +339,7 @@ enum WatchAction {
 fn classify(
     batch: &WatchBatch,
     session: Option<&QueryAnalysisSession>,
+    refs: &[&Path],
     cache_dir: &Path,
     input_files: &BTreeSet<PathBuf>,
 ) -> Option<WatchAction> {
@@ -339,19 +348,31 @@ fn classify(
     }
     let cache = absolute(cache_dir);
     let mut sources = BTreeSet::new();
+    let mut unknown = BTreeSet::new();
     let mut full = false;
     for path in &batch.paths {
-        if absolute(path).starts_with(&cache) {
+        let resolved = absolute(path);
+        if resolved.starts_with(&cache) {
             continue;
         }
-        if input_files.contains(&absolute(path)) || batch.hierarchy_paths.contains(path) {
+        let hierarchy = batch.hierarchy_paths.contains(path);
+        if is_ignore_or_config(path)
+            || input_files.iter().any(|input| {
+                resolved.starts_with(input) || (hierarchy && input.starts_with(&resolved))
+            })
+        {
             full = true;
+        } else if hierarchy {
+            unknown.insert(path.clone());
         } else if let Some(source) = session.and_then(|s| s.source_path_for_event(path)) {
-            sources.insert(source);
+            if batch.overlapped || !session.is_some_and(|s| s.source_is_unchanged(path)) {
+                sources.insert(source);
+            }
         } else if affects_query_inputs(path) {
-            full = true;
+            unknown.insert(path.clone());
         }
     }
+    full |= !unknown.is_empty() && session.is_none_or(|s| s.may_read(refs, &unknown));
     if full || sources.len() > 1 {
         Some(WatchAction::Full)
     } else {
@@ -360,20 +381,22 @@ fn classify(
 }
 
 fn affects_query_inputs(path: &Path) -> bool {
-    if nose_il::Lang::from_file_path(path).is_some() {
-        return true;
-    }
-    let name = path
-        .file_name()
+    nose_il::Lang::from_file_path(path).is_some()
+        || path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| matches!(extension, "md" | "markdown" | "json" | "toml"))
+}
+
+fn is_ignore_or_config(path: &Path) -> bool {
+    path.file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("");
-    matches!(
-        name,
-        ".gitignore" | ".ignore" | "nose.toml" | ".nose.toml" | "nose.ignore.json"
-    ) || path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension, "md" | "markdown" | "json" | "toml"))
+        .is_some_and(|name| {
+            matches!(
+                name,
+                ".gitignore" | ".ignore" | "nose.toml" | ".nose.toml" | "nose.ignore.json"
+            )
+        })
 }
 
 fn display_paths(paths: &BTreeSet<PathBuf>) -> Vec<String> {
@@ -446,18 +469,19 @@ mod tests {
             paths: BTreeSet::new(),
             reconcile: false,
             hierarchy_paths: BTreeSet::new(),
+            overlapped: false,
             first_seen: Instant::now(),
         };
         batch.add(Ok(Event::new(EventKind::Access(
             notify::event::AccessKind::Any,
         ))
         .add_path(PathBuf::from("source.ts"))));
-        assert!(classify(&batch, None, &cache, &inputs).is_none());
+        assert!(classify(&batch, None, &[], &cache, &inputs).is_none());
         batch.paths.insert(cache.join("state.json"));
-        assert!(classify(&batch, None, &cache, &inputs).is_none());
+        assert!(classify(&batch, None, &[], &cache, &inputs).is_none());
         batch.paths.insert(PathBuf::from("source.ts"));
         assert!(matches!(
-            classify(&batch, None, &cache, &inputs),
+            classify(&batch, None, &[], &cache, &inputs),
             Some(WatchAction::Full)
         ));
     }

@@ -19,8 +19,7 @@ pub struct SourceInventory {
 }
 
 fn discover_inventory(root: &Path, exclude: &[String]) -> SourceInventory {
-    use ignore::overrides::OverrideBuilder;
-    use ignore::{WalkBuilder, WalkState};
+    use ignore::WalkState;
     use std::sync::Mutex;
 
     // A file path on the command line does not need a directory walker. This keeps
@@ -35,29 +34,9 @@ fn discover_inventory(root: &Path, exclude: &[String]) -> SourceInventory {
         };
     }
 
-    // Honor .gitignore *within* the target tree (skips node_modules, build dirs)
-    // but not gitignores in parent directories outside it — pointing the tool at
-    // a path that happens to sit under an ignored dir should still analyze it.
-    // `require_git(false)` so a tree's .gitignore is respected even when it isn't a
-    // git checkout (extracted tarball, sub-tree, vendored copy) — otherwise `ignore`
-    // only activates gitignore rules under an actual `.git`, and generated/vendored
-    // files leak into the report (a real surprise the field eval hit).
-    let mut builder = WalkBuilder::new(root);
-    builder.parents(false).require_git(false);
-    if !exclude.is_empty() {
-        // `!glob` in an override means "ignore matches"; with only ignore globs,
-        // every non-matching file is still included.
-        let mut ob = OverrideBuilder::new(root);
-        for g in exclude {
-            let _ = ob.add(&format!("!{g}"));
-        }
-        if let Ok(ov) = ob.build() {
-            builder.overrides(ov);
-        }
-    }
     let out = Mutex::new(Vec::new());
     let errors = Mutex::new(Vec::new());
-    builder.build_parallel().run(|| {
+    source_walk(root, exclude).build_parallel().run(|| {
         let out = &out;
         let errors = &errors;
         Box::new(move |result| {
@@ -82,6 +61,85 @@ fn discover_inventory(root: &Path, exclude: &[String]) -> SourceInventory {
         paths: out.into_inner().unwrap(),
         errors: errors.into_inner().unwrap(),
     }
+}
+
+/// The one set of ignore rules behind discovery and [`discovery_reaches`].
+fn source_walk(root: &Path, exclude: &[String]) -> ignore::WalkBuilder {
+    use ignore::overrides::OverrideBuilder;
+    use ignore::WalkBuilder;
+
+    // Honor .gitignore *within* the target tree (skips node_modules, build dirs)
+    // but not gitignores in parent directories outside it — pointing the tool at
+    // a path that happens to sit under an ignored dir should still analyze it.
+    // `require_git(false)` so a tree's .gitignore is respected even when it isn't a
+    // git checkout (extracted tarball, sub-tree, vendored copy) — otherwise `ignore`
+    // only activates gitignore rules under an actual `.git`, and generated/vendored
+    // files leak into the report (a real surprise the field eval hit).
+    let mut builder = WalkBuilder::new(root);
+    builder.parents(false).require_git(false);
+    if !exclude.is_empty() {
+        // `!glob` in an override means "ignore matches"; with only ignore globs,
+        // every non-matching file is still included.
+        let mut ob = OverrideBuilder::new(root);
+        for g in exclude {
+            let _ = ob.add(&format!("!{g}"));
+        }
+        if let Ok(ov) = ob.build() {
+            builder.overrides(ov);
+        }
+    }
+    builder
+}
+
+/// Whether a discovery walk of `roots` would visit any of `paths` (absolute). A
+/// path that no longer exists, or is a symlink, counts as its nearest real parent.
+/// Every uncertain case answers `true`: `false` means the ignore rules hide them all.
+pub fn discovery_reaches(
+    roots: &[&Path],
+    exclude: &[String],
+    paths: &BTreeSet<StdPathBuf>,
+) -> bool {
+    let mut targets = vec![BTreeSet::new(); roots.len()];
+    for path in paths {
+        let Some(real) = path
+            .ancestors()
+            .find(|path| std::fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_symlink()))
+            .and_then(|path| std::fs::canonicalize(path).ok())
+        else {
+            return true;
+        };
+        let mut covered = false;
+        for (root, targets) in roots.iter().zip(&mut targets) {
+            let Ok(base) = std::fs::canonicalize(root) else {
+                return true;
+            };
+            if base.starts_with(&real) {
+                return true;
+            }
+            if let Ok(relative) = real.strip_prefix(&base) {
+                targets.insert(root.join(relative));
+                covered = true;
+            }
+        }
+        if !covered {
+            return true;
+        }
+    }
+    roots.iter().zip(targets).any(|(root, targets)| {
+        let on_the_way = targets
+            .iter()
+            .flat_map(|target| target.ancestors().map(Path::to_path_buf))
+            .collect::<BTreeSet<_>>();
+        !targets.is_empty()
+            && source_walk(root, exclude)
+                .filter_entry(move |entry| on_the_way.contains(entry.path()))
+                .build()
+                .any(|entry| {
+                    entry.map_or(true, |entry| {
+                        entry.error().is_some() || targets.contains(entry.path())
+                    })
+                })
+    })
 }
 
 fn clean_discovered_path(path: &Path) -> String {
@@ -154,4 +212,56 @@ pub fn discover_source_inventory(roots: &[&Path], exclude: &[String]) -> SourceI
     errors.sort();
     errors.dedup();
     SourceInventory { paths, errors }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn discovery_reach_follows_the_walk_rules() {
+        let dir = std::env::temp_dir().join(format!("nose_reach_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for sub in ["src/deep", "build/gen", "keep"] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        fs::write(dir.join(".gitignore"), "build/\n*.gen.py\n!keep.gen.py\n").unwrap();
+        for file in [
+            "src/a.py",
+            "src/a.gen.py",
+            "src/keep.gen.py",
+            "build/gen/b.py",
+            "build/c.py",
+        ] {
+            fs::write(dir.join(file), "x = 1\n").unwrap();
+        }
+        let build = dir.join("build/gen");
+        let exclude = ["src/deep".to_string()];
+        let reaches = |roots: &[&Path], path: &str| {
+            discovery_reaches(roots, &exclude, &BTreeSet::from([dir.join(path)]))
+        };
+        for (path, expected) in [
+            ("src/a.py", true),
+            ("src", true),
+            ("src/a.gen.py", false),
+            ("src/keep.gen.py", true),
+            ("src/deep", false),
+            ("src/deep/gone.py", false),
+            ("src/gone.py", true),
+            ("gone/gone.py", true),
+            ("build", false),
+            ("build/gen/b.py", false),
+            ("build/gone/gone.py", false),
+            ("../outside.py", true),
+        ] {
+            assert_eq!(reaches(&[&dir], path), expected, "{path}");
+        }
+        // An explicit root wins over the ignore rules above it, as in discovery.
+        for path in ["build", "build/gen", "build/gen/b.py"] {
+            assert!(reaches(&[&dir, &build], path), "{path}");
+        }
+        assert!(!reaches(&[&dir, &build], "build/c.py"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -9,6 +9,8 @@ use std::time::Duration;
 mod inline_suppression;
 #[path = "watch/inputs.rs"]
 mod inputs;
+#[path = "watch/noop.rs"]
+mod noop;
 
 const FIRST: &str = "def first(items):\n    total = 0\n    for item in items:\n        if item > 0:\n            total = total + item * item\n    return total\n";
 const SECOND: &str = "def second(values):\n    total = 0\n    for value in values:\n        if value > 0:\n            total = total + value * value\n    return total\n";
@@ -31,6 +33,16 @@ impl WatchProcess {
     }
 
     fn start_with_env(project: &Path, cache: &Path, extra: &[&str], env: &[(&str, &str)]) -> Self {
+        Self::spawn(project, cache, extra, env, Stdio::inherit())
+    }
+
+    fn spawn(
+        project: &Path,
+        cache: &Path,
+        extra: &[&str],
+        env: &[(&str, &str)],
+        stderr: Stdio,
+    ) -> Self {
         let mut child = Command::new(bin())
             .args([
                 "query",
@@ -50,7 +62,7 @@ impl WatchProcess {
             .args(extra)
             .envs(env.iter().copied())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(stderr)
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();

@@ -8,6 +8,9 @@ fn input_files(args: &QueryArgs) -> Result<BTreeSet<PathBuf>> {
     let cfg = crate::config::load_query(args.config.as_deref())?;
     let mut files = vec![PathBuf::from("nose.toml"), PathBuf::from(".nose.toml")];
     files.extend(args.config.iter().cloned());
+    files.extend(cfg.semantic_packs);
+    files.extend(args.semantic_pack.iter().cloned());
+    files.extend(args.semantic_pack_lock.clone().or(cfg.semantic_pack_lock));
     files.push(
         args.ignore_file
             .clone()
