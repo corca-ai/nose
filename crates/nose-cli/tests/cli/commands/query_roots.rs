@@ -151,3 +151,36 @@ fn query_second_path_suggests_explicit_roots() {
         "bare path after --root should explain that all roots need -r: {explicit_err}"
     );
 }
+
+/// Excludes and ignore rules prune what a walk finds; they never drop a file the user named.
+#[test]
+fn query_keeps_explicit_file_roots_that_excludes_and_ignores_match() {
+    let project = TempProject::new("excluded_file_roots");
+    let source = "def f(items):\n    total = 0\n    for item in items:\n        total += item.value * 2\n    return total\n";
+    let prose = "# Shared root guide\n\nThis section explains how operators should review repeated helper logic before merging a risky change.\n\nIt keeps a stable paragraph with enough repeated prose for the Markdown detector to align separate query roots.\n";
+    let names = ["ignored.py", ".hidden.py", "ignored.md", ".hidden.md"];
+    for name in names {
+        project.write(name, if name.ends_with(".py") { source } else { prose });
+    }
+    project.write(".gitignore", "ignored.*\n");
+    let files = names.map(|name| project.path().join(name));
+    let query = |roots: &[&Path]| {
+        let mut args = vec!["query", "--exclude", "*.py", "--exclude", "*.md"];
+        for root in roots {
+            args.extend(["-r", root.to_str().unwrap()]);
+        }
+        args.extend(["--format", "json"]);
+        query_json(&run_raw(&args))
+    };
+
+    let explicit = query(&files.each_ref().map(|file| file.as_path()));
+    assert_eq!(explicit["summary"]["scanned_files"], 2);
+    assert_eq!(
+        explicit["markdown"][0]["members"].as_array().unwrap().len(),
+        2
+    );
+
+    let walked = query(&[project.path()]);
+    assert_eq!(walked["summary"]["scanned_files"], 0);
+    assert!(walked["markdown"].as_array().is_none_or(Vec::is_empty));
+}

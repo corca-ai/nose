@@ -34,10 +34,24 @@ const DEFAULT_EXCLUDE_DIRS: &[&str] = &[
     ".git",
 ];
 
+fn is_markdown(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("md" | "markdown")
+    )
+}
+
 /// Discover `.md`/`.markdown` files under `root`, respecting `.gitignore`, default vendor-dir
 /// excludes, and the query's `exclude` globs (config + `--exclude`).
 fn discover(root: &Path, excludes: &[String]) -> Result<Vec<PathBuf>> {
     use ignore::overrides::OverrideBuilder;
+    // The walker never applies ignore rules or excludes to its root entry.
+    if root.is_file() {
+        return Ok(is_markdown(root)
+            .then(|| root.to_path_buf())
+            .into_iter()
+            .collect());
+    }
     let mut builder = ignore::WalkBuilder::new(root);
     builder.parents(false).require_git(false);
     let mut ob = OverrideBuilder::new(root);
@@ -59,10 +73,6 @@ fn discover(root: &Path, excludes: &[String]) -> Result<Vec<PathBuf>> {
             anyhow::bail!("discovering Markdown under {}: {error}", root.display());
         }
         let p = dent.path();
-        let is_md = matches!(
-            p.extension().and_then(|e| e.to_str()),
-            Some("md") | Some("markdown")
-        );
         // Safety net: never report files under a vendor dir even if the override missed it.
         let relative = p.strip_prefix(root).unwrap_or(p);
         let vendored = relative.components().any(|c| {
@@ -70,7 +80,7 @@ fn discover(root: &Path, excludes: &[String]) -> Result<Vec<PathBuf>> {
                 .to_str()
                 .is_some_and(|s| DEFAULT_EXCLUDE_DIRS.contains(&s))
         });
-        if dent.file_type().is_some_and(|t| t.is_file()) && is_md && !vendored {
+        if dent.file_type().is_some_and(|t| t.is_file()) && is_markdown(p) && !vendored {
             out.push(p.to_path_buf());
         }
     }

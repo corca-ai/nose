@@ -16,6 +16,8 @@ break.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.
+- Stop starting a directory walker for every explicit file root in `nose query`.
+  Queries that name many files and set an exclude no longer slow down per file.
 
 ## [0.22.1] - 2026-11-22
 

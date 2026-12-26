@@ -23,10 +23,9 @@ fn discover_inventory(root: &Path, exclude: &[String]) -> SourceInventory {
     use ignore::{WalkBuilder, WalkState};
     use std::sync::Mutex;
 
-    // A file path on the command line does not need a directory walker. This keeps
-    // explicit fixture/file discovery cheap while leaving configured excludes on the
-    // existing walker path, where their gitignore semantics are already defined.
-    if exclude.is_empty() && root.is_file() {
+    // The walker never applies ignore rules or excludes to its root entry, so an
+    // explicit file root needs no walker (which would start a thread pool per file).
+    if root.is_file() {
         return SourceInventory {
             paths: Lang::from_file_path(root)
                 .map(|lang| vec![(root.to_string_lossy().to_string(), lang)])
