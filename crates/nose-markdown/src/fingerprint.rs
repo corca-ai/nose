@@ -10,8 +10,9 @@
 //! Deterministic by construction: fixed hash (FNV-1a), fixed permutation seeds, sorted/dedup'd
 //! sets, and candidate pairs accumulated into an ordered set.
 
+use crate::postings::Postings;
 use crate::unit::Unit;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 pub const NUM_PERM: usize = 128;
 const LSH_ROWS: usize = 4; // bands = NUM_PERM/ROWS = 32; S-curve threshold ~0.42 (recall-favoring)
@@ -212,84 +213,76 @@ pub fn minhash_est(a: &[u64], b: &[u64]) -> f64 {
     eq as f64 / a.len() as f64
 }
 
-/// Generate candidate pairs sub-quadratically: union of MinHash-LSH buckets (resemblance) and
-/// the winnowing inverted index (shared-span / small-in-large). Returns ordered unique pairs.
-pub fn candidate_pairs(fps: &[Fingerprint]) -> Vec<(usize, usize)> {
-    let mut pairs: FxHashSet<(usize, usize)> = FxHashSet::default();
-    let bands = NUM_PERM / LSH_ROWS;
+/// Shared winnowing fingerprints a pair needs. A single shared 5-gram is weak evidence; a real
+/// partial/contained overlap shares many fingerprints.
+const WINNOW_MIN_SHARED: u32 = 3;
 
-    // Stop-bucket guard: ubiquitous boilerplate bands/fingerprints otherwise flood
-    // candidate generation with near-zero-similarity pairs on doc-heavy repos.
-    let stop_df = (fps.len() / 25).max(8);
+/// Candidate generation: the union of MinHash-LSH bands (resemblance) and shared winnowing
+/// fingerprints (shared-span / small-in-large), counted one unit at a time.
+pub(crate) struct CandidateIndex(Postings<u32>);
 
-    // MinHash-LSH: bucket by (band index, hash of the band's rows).
-    let mut buckets: FxHashMap<(usize, u64), Vec<usize>> = FxHashMap::default();
-    for (idx, fp) in fps.iter().enumerate() {
-        if fp.shingles.is_empty() {
-            continue;
-        }
-        for band in 0..bands {
-            let mut h: u64 = 0xcbf29ce484222325 ^ (band as u64).wrapping_mul(0x100000001b3);
-            for r in 0..LSH_ROWS {
-                h ^= fp.minhash[band * LSH_ROWS + r];
-                h = h.wrapping_mul(0x100000001b3);
+impl CandidateIndex {
+    pub(crate) fn new(fps: &[Fingerprint]) -> Self {
+        let mut buckets: FxHashMap<(usize, u64), Vec<u32>> = FxHashMap::default();
+        let mut winv: FxHashMap<u64, Vec<u32>> = FxHashMap::default();
+        for (idx, fp) in (0u32..).zip(fps) {
+            for &w in &fp.winnow {
+                winv.entry(w).or_default().push(idx);
             }
-            buckets.entry((band, h)).or_default().push(idx);
-        }
-    }
-    for members in buckets.values() {
-        if members.len() < 2 || members.len() > stop_df {
-            continue;
-        }
-        for a in 0..members.len() {
-            for b in a + 1..members.len() {
-                pairs.insert(order(members[a], members[b]));
+            if fp.shingles.is_empty() {
+                continue;
+            }
+            for (band, rows) in fp.minhash.chunks_exact(LSH_ROWS).enumerate() {
+                let mut h: u64 = 0xcbf29ce484222325 ^ (band as u64).wrapping_mul(0x100000001b3);
+                for r in rows {
+                    h ^= r;
+                    h = h.wrapping_mul(0x100000001b3);
+                }
+                buckets.entry((band, h)).or_default().push(idx);
             }
         }
-    }
 
-    // Winnowing inverted index: any two units sharing a fingerprint are span candidates.
-    // Stop-shingle guard: drop fingerprints whose document frequency exceeds a small fraction of
-    // the corpus — these are ubiquitous boilerplate grams that otherwise flood candidates with
-    // near-zero-similarity pairs (the survey's boilerplate failure mode).
-    let mut winv: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
-    for (idx, fp) in fps.iter().enumerate() {
-        for &w in &fp.winnow {
-            winv.entry(w).or_default().push(idx);
-        }
-    }
-    // Require ≥WINNOW_MIN_SHARED shared fingerprints for a winnow candidate: a single shared
-    // 5-gram is weak evidence and floods candidates with near-zero-similarity pairs; a real
-    // partial/contained overlap shares many fingerprints.
-    const WINNOW_MIN_SHARED: u32 = 3;
-    let mut shared: FxHashMap<(usize, usize), u32> = FxHashMap::default();
-    for members in winv.values() {
-        if members.len() < 2 || members.len() > stop_df {
-            continue;
-        }
-        for a in 0..members.len() {
-            for b in a + 1..members.len() {
-                *shared.entry(order(members[a], members[b])).or_default() += 1;
+        // Stop-bucket guard: ubiquitous boilerplate bands/fingerprints otherwise flood
+        // candidate generation with near-zero-similarity pairs on doc-heavy repos.
+        let stop_df = (fps.len() / 25).max(8);
+        let mut postings = Postings::new(fps.len());
+        // One shared band is enough on its own, so it carries the whole winnowing minimum.
+        let bands = buckets.into_values().map(|m| (m, WINNOW_MIN_SHARED));
+        for (members, evidence) in bands.chain(winv.into_values().map(|m| (m, 1))) {
+            if (2..=stop_df).contains(&members.len()) {
+                postings.add(members, evidence);
             }
         }
-    }
-    for (pair, c) in shared {
-        if c >= WINNOW_MIN_SHARED {
-            pairs.insert(pair);
-        }
+        CandidateIndex(postings)
     }
 
-    let mut pairs: Vec<_> = pairs.into_iter().collect();
-    pairs.sort_unstable();
-    pairs
+    /// Candidate partners `j > i` of unit `i`, ascending. `counts` is scratch space: one zero per
+    /// unit, zeroed again on return.
+    pub(crate) fn partners(&self, i: usize, counts: &mut [u32]) -> Vec<usize> {
+        let mut touched = Vec::new();
+        self.0.for_each_later(i, |j, evidence| {
+            if counts[j] == 0 {
+                touched.push(j);
+            }
+            counts[j] += evidence;
+        });
+        touched.retain(|&j| std::mem::take(&mut counts[j]) >= WINNOW_MIN_SHARED);
+        touched.sort_unstable();
+        touched
+    }
 }
 
-fn order(a: usize, b: usize) -> (usize, usize) {
-    if a < b {
-        (a, b)
-    } else {
-        (b, a)
-    }
+/// Generate candidate pairs: union of MinHash-LSH buckets and the winnowing inverted index.
+/// Returns ordered unique pairs.
+pub fn candidate_pairs(fps: &[Fingerprint]) -> Vec<(usize, usize)> {
+    let index = CandidateIndex::new(fps);
+    let mut counts = vec![0; fps.len()];
+    (0..fps.len())
+        .flat_map(|i| {
+            let partners = index.partners(i, &mut counts);
+            partners.into_iter().map(move |j| (i, j))
+        })
+        .collect()
 }
 
 #[cfg(test)]

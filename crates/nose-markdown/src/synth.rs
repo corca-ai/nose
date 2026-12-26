@@ -6,7 +6,8 @@
 //! Deterministic (seeded), self-contained (committed base corpus embedded at compile time), and
 //! wired into a test floor so a future change that silently sacrifices recall fails CI.
 
-use crate::detect::{accept_pair, Options};
+use crate::accept::accept_pair;
+use crate::detect::Options;
 use crate::fingerprint::{self, Fingerprint};
 use crate::unit::{self, Unit};
 use crate::verify::CorpusModel;

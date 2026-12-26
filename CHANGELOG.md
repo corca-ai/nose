@@ -16,6 +16,9 @@ break.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.
+- Reduce Markdown near-duplicate time and peak memory on documentation-heavy
+  trees. Count candidates one unit at a time and skip pairs that a rare-gram
+  bound proves unacceptable. Families, scores and order are unchanged.
 
 ## [0.22.1] - 2026-11-22
 

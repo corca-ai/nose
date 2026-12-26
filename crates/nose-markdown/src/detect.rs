@@ -5,14 +5,15 @@
 //! orthogonal evidence the user filters on (commonness, removable, files). It never asserts
 //! "same meaning" or "worth removing".
 
-use crate::fingerprint::{self, Fingerprint};
+use crate::accept::accepted_pairs;
+use crate::fingerprint::Fingerprint;
 use crate::unit::{self, Unit, UnitKind};
 use crate::verify::CorpusModel;
 use crate::witness::{self, Span};
 use rayon::prelude::*;
 use std::time::Instant;
 
-fn time_stage<T>(label: &str, f: impl FnOnce() -> T) -> T {
+pub(crate) fn time_stage<T>(label: &str, f: impl FnOnce() -> T) -> T {
     let on = std::env::var_os("NOSE_TIME").is_some();
     let start = on.then(Instant::now);
     let out = f();
@@ -150,42 +151,6 @@ impl UnionFind {
     }
 }
 
-/// Stage-2 acceptance for one candidate pair: returns the relation score if the pair clears the
-/// threshold, the match-substance floor, and (for size-disparate containment matches) the
-/// contiguous-witness gate — `None` otherwise. Shared by `detect` and the synthetic recall
-/// benchmark so they can never drift apart.
-pub(crate) fn accept_pair(
-    units: &[Unit],
-    fps: &[Fingerprint],
-    model: &CorpusModel,
-    i: usize,
-    j: usize,
-    opts: &Options,
-) -> Option<f64> {
-    let stats = model.pair_stats_at(fps, i, j);
-    let cos = stats.cosine;
-    let cont = stats.containment;
-    // TF-IDF is the primary relation score; containment rescues small-in-large.
-    let rel = if cont >= 0.8 && cont > cos { cont } else { cos };
-    if rel < opts.threshold || stats.shared < opts.min_shared_grams {
-        return None;
-    }
-    // Genuine SMALL-IN-LARGE (a real size disparity) only: a small unit's grams are "contained"
-    // in a large one even by mere common-morpheme coincidence between unrelated docs. Require a
-    // real CONTIGUOUS shared block (line witness) before trusting it. Same-size high-overlap pairs
-    // are left to the score above, so reworded near-dups are unaffected.
-    let (la, lb) = (fps[i].shingles.len(), fps[j].shingles.len());
-    let small_in_large = la.min(lb) * 2 < la.max(lb) && cont >= 0.8 && cont > cos;
-    if small_in_large {
-        let has_block = witness::witness(&units[i], &units[j])
-            .is_some_and(|w| w.matched_lines >= opts.min_containment_witness);
-        if !has_block {
-            return None;
-        }
-    }
-    Some(rel)
-}
-
 /// Run the full pipeline over `(path, source)` documents.
 pub fn detect(docs: &[(String, String)], opts: &Options) -> Vec<Family> {
     let prepared = docs
@@ -211,31 +176,7 @@ pub fn detect_prepared(docs: &[PreparedDocument], opts: &Options) -> Vec<Family>
     }
     let model = time_stage("md_model", || CorpusModel::fit(&fps));
 
-    // Stage 1 → Stage 2: score every candidate pair, accept above threshold.
-    let cands = time_stage("md_candidates", || {
-        let mut pairs = fingerprint::candidate_pairs(&fps);
-        // Frequency caps bound fuzzy search cost; they must not suppress exact
-        // content. A star preserves every copy with only n-1 additional edges.
-        let mut first = rustc_hash::FxHashMap::default();
-        for (index, unit) in units.iter().enumerate() {
-            let representative = first.entry(unit.norm.as_str()).or_insert(index);
-            if *representative != index {
-                pairs.push((*representative, index));
-            }
-        }
-        pairs.sort_unstable();
-        pairs.dedup();
-        pairs
-    });
-    let accepted: Vec<(usize, usize, f64)> = time_stage("md_accept", || {
-        cands
-            .par_iter()
-            .map(|&(i, j)| accept_pair(&units, &fps, &model, i, j, opts).map(|rel| (i, j, rel)))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .flatten()
-            .collect()
-    });
+    let accepted = accepted_pairs(&units, &fps, &model, opts);
     if accepted.is_empty() {
         return Vec::new();
     }

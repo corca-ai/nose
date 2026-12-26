@@ -8,6 +8,7 @@
 //! commonness). See epic #435 design-principle alignment.
 
 use crate::fingerprint::Fingerprint;
+use crate::postings::Postings;
 use rustc_hash::FxHashMap;
 
 struct WeightedFingerprint {
@@ -19,6 +20,90 @@ pub(crate) struct PairStats {
     pub(crate) cosine: f64,
     pub(crate) containment: f64,
     pub(crate) shared: usize,
+}
+
+/// Containment at or above this rescues a small-in-large pair whose cosine is low.
+pub(crate) const CONTAINMENT_RESCUE: f64 = 0.8;
+
+/// Exact pre-filter for pair scoring. It sums the shared weight of rare grams only and bounds the
+/// rest: Cauchy-Schwarz over the common grams for cosine, the smaller common-gram count for
+/// containment. Common grams hold most of the posting work and little of the weight.
+pub(crate) struct PairBound<'a> {
+    model: &'a CorpusModel,
+    rare: Postings<f64>,
+    /// Per unit: weight norm and number of its common grams.
+    common: Vec<(f64, usize)>,
+}
+
+impl<'a> PairBound<'a> {
+    pub(crate) fn new(fps: &[Fingerprint], model: &'a CorpusModel) -> Self {
+        // Any cutoff is exact. This one balances posting work against surviving pairs.
+        let rare_df = (fps.len() / 50).max(8);
+        let mut members: FxHashMap<u64, Vec<u32>> = FxHashMap::default();
+        let mut common = Vec::with_capacity(fps.len());
+        for (idx, fp) in (0u32..).zip(fps) {
+            let (mut squares, mut count) = (0.0, 0);
+            for (g, w) in fp
+                .shingles
+                .iter()
+                .zip(&model.weighted[idx as usize].weights)
+            {
+                if model.df[g] as usize > rare_df {
+                    squares += w * w;
+                    count += 1;
+                } else if model.df[g] > 1 {
+                    members.entry(*g).or_default().push(idx);
+                }
+            }
+            common.push((f64::sqrt(squares), count));
+        }
+        let mut rare = Postings::new(fps.len());
+        for (g, members) in members {
+            rare.add(members, model.idf(g).powi(2));
+        }
+        PairBound {
+            model,
+            rare,
+            common,
+        }
+    }
+
+    /// Drop the partners of `i` that can reach neither `min_cosine` nor the containment rescue.
+    /// `sums` is scratch space: one zero per unit, zeroed again on return.
+    pub(crate) fn retain(
+        &self,
+        fps: &[Fingerprint],
+        i: usize,
+        partners: &mut Vec<usize>,
+        min_cosine: f64,
+        sums: &mut [(f64, usize)],
+    ) {
+        if partners.is_empty() {
+            return;
+        }
+        let mut touched = Vec::new();
+        self.rare.for_each_later(i, |j, weight| {
+            let (dot, shared) = &mut sums[j];
+            if *shared == 0 {
+                touched.push(j);
+            }
+            *dot += weight;
+            *shared += 1;
+        });
+        let norms = |j: usize| self.model.weighted[i].norm * self.model.weighted[j].norm;
+        partners.retain(|&j| {
+            let (dot, shared) = sums[j];
+            let dot = dot + self.common[i].0 * self.common[j].0;
+            let shared = shared + self.common[i].1.min(self.common[j].1);
+            let smaller = fps[i].shingles.len().min(fps[j].shingles.len());
+            // The slack covers rounding: this sum adds the terms in another order.
+            dot * (1.0 + 1e-9) >= min_cosine * norms(j)
+                || shared as f64 / smaller as f64 >= CONTAINMENT_RESCUE
+        });
+        for j in touched {
+            sums[j] = (0.0, 0);
+        }
+    }
 }
 
 /// Corpus document-frequency model over the char-gram shingle space.
