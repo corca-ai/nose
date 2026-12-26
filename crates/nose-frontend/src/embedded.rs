@@ -155,7 +155,7 @@ fn extract_styles(src: &[u8]) -> Vec<(usize, usize)> {
 fn find_style_open(src: &[u8], mut pos: usize) -> Option<usize> {
     loop {
         let open = find_ci(src, b"<style", pos)?;
-        if let Some(c) = find_ci(src, b"<!--", pos) {
+        if let Some(c) = find_ci(&src[..open], b"<!--", pos) {
             if c < open {
                 let end = find_ci(src, b"-->", c + 4)
                     .map(|e| e + 3)
@@ -277,7 +277,7 @@ fn find_script_open(src: &[u8], mut pos: usize) -> Option<usize> {
     loop {
         let open = find_ci(src, b"<script", pos)?;
         // Skip if it sits inside a comment that began before `pos`.
-        if let Some(c) = find_ci(src, b"<!--", pos) {
+        if let Some(c) = find_ci(&src[..open], b"<!--", pos) {
             if c < open {
                 let end = find_ci(src, b"-->", c + 4)
                     .map(|e| e + 3)
@@ -525,6 +525,32 @@ mod style_region_tests {
                 .any(|il| matches!(il.meta.lang, Lang::JavaScript | Lang::TypeScript)),
             "script region",
         );
+    }
+
+    #[test]
+    fn comments_hide_only_the_tags_they_cover() {
+        // (markup, contents of the blocks that stay visible); T is the tag name.
+        let cases: &[(&str, &[&str])] = &[
+            ("<T>a</T><!-- <T>b</T> -->", &["a"]),
+            ("<T>a</T>x<!-- <T>b</T> --><T>c</T>", &["a", "c"]),
+            ("x<!-- y --><T>a</T><T>b</T><!-- z -->", &["a", "b"]),
+            ("x<!-- <T>a</T> <T>b</T> -->x<T>c</T>", &["c"]),
+            ("x<!-- <T>a</T>", &[]),
+            ("<T>a</T>x<!-- open", &["a"]),
+            ("<!-<T>a</T>", &["a"]),
+            ("<Tx>a</Tx><!-- <T>b</T> --><T>c</T>", &["c"]),
+        ];
+        for (markup, expected) in cases {
+            for tag in ["script", "style"] {
+                let src = markup.replace('T', tag);
+                let ranges = match tag {
+                    "script" => extract_scripts(src.as_bytes()).0,
+                    _ => extract_styles(src.as_bytes()),
+                };
+                let found: Vec<&str> = ranges.iter().map(|&(s, e)| &src[s..e]).collect();
+                assert_eq!(&found, expected, "{src}");
+            }
+        }
     }
 
     #[test]
