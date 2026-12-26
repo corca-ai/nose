@@ -10,6 +10,7 @@ use nose_il::{
     TypeEvidenceKind, Unit, UnitKind,
 };
 
+mod binding_lookup;
 mod call_targets;
 mod effects_and_places;
 mod guard_evidence;

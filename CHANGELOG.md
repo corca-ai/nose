@@ -16,6 +16,10 @@ break.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.
+- Fix analysis stalls on large files with long import lists, such as a copy of
+  the TypeScript compiler's `checker.ts`. Resolve binding evidence once per
+  reference instead of rescanning an import statement's evidence per binding.
+  Reported families are unchanged.
 
 ## [0.22.1] - 2026-11-22
 

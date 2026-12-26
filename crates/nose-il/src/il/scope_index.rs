@@ -1,5 +1,5 @@
 use super::Il;
-use crate::intern::Symbol;
+use crate::intern::{Interner, Symbol};
 use crate::node::{LoopKind, NodeId, NodeKind, Payload};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
@@ -54,14 +54,46 @@ impl Il {
                     continue;
                 }
                 let id = NodeId(idx as u32);
-                let key = self.nearest_scope(id).map_or(0, |scope| scope.0 + 1);
+                let key = scope_key(self.nearest_scope(id));
                 by_scope.entry(key).or_default().push(id);
             }
             by_scope
         });
-        let key = scope.map_or(0, |scope| scope.0 + 1);
         index
-            .get(&key)
+            .get(&scope_key(scope))
+            .map(|ids| ids.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// The [`Il::assigns_in_scope`] entries whose target is a `Var` with this
+    /// [`Interner::symbol_hash`], including names behind canonical ids. Keyed by
+    /// hash, not [`Symbol`], because evidence identifies bindings by hash.
+    pub fn assigns_in_scope_named(
+        &self,
+        interner: &Interner,
+        scope: Option<NodeId>,
+        name_hash: u64,
+    ) -> &[NodeId] {
+        let index = self.assign_name_index.get_or_init(|| {
+            let mut by_name: HashMap<(u32, u64), Vec<NodeId>> = HashMap::default();
+            for (idx, node) in self.nodes.iter().enumerate() {
+                if node.kind != NodeKind::Assign {
+                    continue;
+                }
+                let id = NodeId(idx as u32);
+                let target = self.children(id).first();
+                if let Some(name) = target.and_then(|&lhs| self.var_binding_name(lhs)) {
+                    let key = (
+                        scope_key(self.nearest_scope(id)),
+                        interner.symbol_hash(name),
+                    );
+                    by_name.entry(key).or_default().push(id);
+                }
+            }
+            by_name
+        });
+        index
+            .get(&(scope_key(scope), name_hash))
             .map(|ids| ids.as_slice())
             .unwrap_or_default()
     }
@@ -347,6 +379,11 @@ impl Il {
         }
         parent_by_scope
     }
+}
+
+/// Index key of a scope: its node id + 1, with `0` for module level.
+fn scope_key(scope: Option<NodeId>) -> u32 {
+    scope.map_or(0, |scope| scope.0 + 1)
 }
 
 fn collect_binding_target(il: &Il, target: NodeId, bindings: &mut ScopeBindings) {

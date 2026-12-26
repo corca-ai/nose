@@ -1,4 +1,6 @@
 use super::*;
+use nose_il::FileId;
+use rustc_hash::FxHashSet;
 
 #[derive(Default)]
 pub struct ImportedOccurrenceValidationCache {
@@ -6,6 +8,8 @@ pub struct ImportedOccurrenceValidationCache {
     function_span_by_span: FxHashMap<Span, Option<Span>>,
     var_cid_by_span: FxHashMap<Span, Option<u32>>,
     local_shadows_by_function: Option<FxHashMap<Span, LocalShadowIndex>>,
+    unit_names: Option<FxHashSet<(FileId, u64)>>,
+    top_level_assigns_by_hash: Option<FxHashMap<u64, Vec<Span>>>,
 }
 
 #[derive(Default)]
@@ -63,7 +67,7 @@ pub fn imported_occurrence_symbol_dependencies_valid_with_cache(
     else {
         return false;
     };
-    if unit_defines_hash_visible_at(il, interner, local_hash, occurrence_span) {
+    if unit_defines_hash_visible_at_with_cache(il, interner, local_hash, occurrence_span, cache) {
         return false;
     }
     if !matches!(
@@ -72,7 +76,8 @@ pub fn imported_occurrence_symbol_dependencies_valid_with_cache(
     ) {
         return false;
     }
-    if !binding_has_no_visible_conflicting_assignment(il, interner, local_hash, binding_span) {
+    if !binding_has_no_visible_conflicting_assignment(il, interner, local_hash, binding_span, cache)
+    {
         return false;
     }
     if !binding_has_no_visible_local_shadow_with_cache(
@@ -88,16 +93,48 @@ pub fn imported_occurrence_symbol_dependencies_valid_with_cache(
     binding_symbol_evidence_consistent_for_local(il, local_hash, expected)
 }
 
-pub(in crate::library_api) fn binding_has_no_visible_conflicting_assignment(
+/// Indexed form of [`crate::symbol_identity::unit_defines_hash_visible_at`].
+fn unit_defines_hash_visible_at_with_cache(
+    il: &Il,
+    interner: &Interner,
+    name_hash: u64,
+    occurrence_span: Span,
+    cache: &mut ImportedOccurrenceValidationCache,
+) -> bool {
+    cache
+        .unit_names
+        .get_or_insert_with(|| {
+            il.units
+                .iter()
+                .filter_map(|unit| {
+                    let name = interner.symbol_hash(unit.name?);
+                    Some((il.node(unit.root).span.file, name))
+                })
+                .collect()
+        })
+        .contains(&(occurrence_span.file, name_hash))
+}
+
+fn binding_has_no_visible_conflicting_assignment(
     il: &Il,
     interner: &Interner,
     local_hash: u64,
     binding_span: Span,
+    cache: &mut ImportedOccurrenceValidationCache,
 ) -> bool {
-    top_level_statements(il)
-        .into_iter()
-        .filter(|&stmt| assignment_alias_hash(il, interner, stmt) == Some(local_hash))
-        .all(|stmt| il.node(stmt).span == binding_span)
+    cache
+        .top_level_assigns_by_hash
+        .get_or_insert_with(|| {
+            let mut spans: FxHashMap<u64, Vec<Span>> = FxHashMap::default();
+            for stmt in top_level_statements(il) {
+                if let Some(hash) = assignment_alias_hash(il, interner, stmt) {
+                    spans.entry(hash).or_default().push(il.node(stmt).span);
+                }
+            }
+            spans
+        })
+        .get(&local_hash)
+        .is_none_or(|spans| spans.iter().all(|&span| span == binding_span))
 }
 
 pub(in crate::library_api) fn binding_has_no_visible_local_shadow_with_cache(

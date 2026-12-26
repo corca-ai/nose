@@ -318,58 +318,71 @@ fn domain_evidence_at_binding_lhs(
     )
 }
 
+/// The one assignment target visible at `node` that binds the same variable.
+///
+/// Only assignments in the reference's own scope can match, plus module-level
+/// assignments for a free (pre-alpha) name. A free name matches by name hash or by
+/// live binding-domain evidence at the target's span. That evidence is looked up
+/// once per reference, never per assignment: all names of one import statement
+/// share a span, so a per-assignment span lookup rescans the same large bucket.
 pub(crate) fn unique_binding_lhs_for_var_reference(
     il: &Il,
     interner: &Interner,
     node: NodeId,
 ) -> EvidenceResolution<NodeId> {
     let scope = nearest_scope(il, node);
-    let reference_is_free_name = matches!(il.node(node).payload, Payload::Name(_));
-    let mut found = None;
-    // Only assignments in the reference's own scope can match — plus, for a
-    // free (pre-alpha) name, module-level assignments. The scope-bucketed
-    // index replaces the whole-arena pass this did per reference.
-    let module_level: &[NodeId] = if reference_is_free_name && scope.is_some() {
-        il.assigns_in_scope(None)
-    } else {
-        &[]
+    let mut unique = UniqueVisibleLhs {
+        il,
+        reference: node,
+        found: EvidenceResolution::Missing,
     };
-    for &assign in il.assigns_in_scope(scope).iter().chain(module_level) {
-        if !assignment_is_visible_at_reference(il, assign, node) {
-            continue;
-        }
-        let Some(&lhs) = il.children(assign).first() else {
-            continue;
-        };
-        if !var_references_same_binding(il, lhs, node)
-            && !free_name_reference_matches_binding_domain(il, interner, lhs, node)
-        {
-            continue;
-        }
-        match found {
-            None => found = Some(lhs),
-            Some(existing) if existing == lhs => {}
-            Some(_) => return EvidenceResolution::Ambiguous,
+    let Payload::Name(name) = il.node(node).payload else {
+        unique.scan(il.assigns_in_scope(scope), |lhs| {
+            var_references_same_binding(il, lhs, node)
+        });
+        return unique.found;
+    };
+    let hash = interner.symbol_hash(name);
+    let evidence_spans: Vec<Span> = live_binding_domain_spans(il, hash).collect();
+    for scope in std::iter::once(scope).chain(scope.map(|_| None)) {
+        unique.scan(il.assigns_in_scope_named(interner, scope, hash), |_| true);
+        if !evidence_spans.is_empty() {
+            unique.scan(il.assigns_in_scope(scope), |lhs| {
+                evidence_spans.contains(&il.node(lhs).span)
+            });
         }
     }
-    found.map_or(EvidenceResolution::Missing, EvidenceResolution::Found)
+    unique.found
 }
 
-pub(crate) fn free_name_reference_matches_binding_domain(
-    il: &Il,
-    interner: &Interner,
-    lhs: NodeId,
+struct UniqueVisibleLhs<'a> {
+    il: &'a Il,
     reference: NodeId,
-) -> bool {
-    let Payload::Name(name) = il.node(reference).payload else {
-        return false;
-    };
-    binding_lhs_matches_local_hash(
-        il,
-        interner,
-        lhs,
-        stable_symbol_hash(interner.resolve(name)),
-    )
+    found: EvidenceResolution<NodeId>,
+}
+
+impl UniqueVisibleLhs<'_> {
+    fn scan(&mut self, assigns: &[NodeId], matches: impl Fn(NodeId) -> bool) {
+        for &assign in assigns {
+            if !assignment_is_visible_at_reference(self.il, assign, self.reference) {
+                continue;
+            }
+            let Some(&lhs) = self.il.children(assign).first() else {
+                continue;
+            };
+            if !matches(lhs) {
+                continue;
+            }
+            self.found = match self.found {
+                EvidenceResolution::Missing => EvidenceResolution::Found(lhs),
+                EvidenceResolution::Found(existing) if existing == lhs => self.found,
+                _ => EvidenceResolution::Ambiguous,
+            };
+            if self.found == EvidenceResolution::Ambiguous {
+                return;
+            }
+        }
+    }
 }
 
 pub(crate) fn binding_lhs_matches_local_hash(
@@ -379,22 +392,18 @@ pub(crate) fn binding_lhs_matches_local_hash(
     local_hash: u64,
 ) -> bool {
     node_name_hash(il, interner, lhs) == Some(local_hash)
-        || binding_lhs_has_live_domain_hash(il, lhs, local_hash)
+        || live_binding_domain_spans(il, local_hash).any(|span| span == il.node(lhs).span)
 }
 
-fn binding_lhs_has_live_domain_hash(il: &Il, lhs: NodeId, local_hash: u64) -> bool {
-    let span = il.node(lhs).span;
-    il.evidence_anchored_at(span).any(|record| {
-        matches!(
-            record.anchor,
-            EvidenceAnchor::Binding {
-                span: anchor_span,
-                local_hash: anchor_hash,
-            } if anchor_span == span && anchor_hash == local_hash
-        ) && matches!(record.kind, EvidenceKind::Domain(_))
-            && record.status == EvidenceStatus::Asserted
-            && il.evidence_dependencies_asserted(record)
-    })
+/// Spans of asserted binding-domain evidence recorded under `local_hash`.
+fn live_binding_domain_spans(il: &Il, local_hash: u64) -> impl Iterator<Item = Span> + '_ {
+    il.evidence_binding_anchored(local_hash)
+        .filter(|record| {
+            matches!(record.kind, EvidenceKind::Domain(_))
+                && record.status == EvidenceStatus::Asserted
+                && il.evidence_dependencies_asserted(record)
+        })
+        .map(|record| record.anchor.span())
 }
 
 pub(crate) fn assignment_is_visible_at_reference(

@@ -43,6 +43,10 @@ pub struct Il {
     /// in arena order. Invalidated alongside `scope_index`.
     #[serde(skip)]
     assign_scope_index: std::sync::OnceLock<rustc_hash::FxHashMap<u32, Vec<NodeId>>>,
+    /// Lazy (scope, target-name hash) → assign-node-ids index (see
+    /// [`Il::assigns_in_scope_named`]). Same scope key and order as above.
+    #[serde(skip)]
+    assign_name_index: std::sync::OnceLock<rustc_hash::FxHashMap<(u32, u64), Vec<NodeId>>>,
     /// Lazy canonical-id → parameter-node index (see [`Il::params_with_cid`]).
     /// Used by the synthetic/no-source-scope fallback without a per-reference
     /// arena walk.
@@ -111,6 +115,7 @@ impl Clone for Il {
             unique_parent_index: std::sync::OnceLock::new(),
             span_index: std::sync::OnceLock::new(),
             assign_scope_index: std::sync::OnceLock::new(),
+            assign_name_index: std::sync::OnceLock::new(),
             param_cid_index: std::sync::OnceLock::new(),
             scope_binding_index: std::sync::OnceLock::new(),
             evidence_index: std::sync::RwLock::new(None),
@@ -146,6 +151,7 @@ impl Il {
             unique_parent_index: std::sync::OnceLock::new(),
             span_index: std::sync::OnceLock::new(),
             assign_scope_index: std::sync::OnceLock::new(),
+            assign_name_index: std::sync::OnceLock::new(),
             param_cid_index: std::sync::OnceLock::new(),
             scope_binding_index: std::sync::OnceLock::new(),
             evidence_index: std::sync::RwLock::new(None),
@@ -161,6 +167,7 @@ impl Il {
         self.unique_parent_index.take();
         self.span_index.take();
         self.assign_scope_index.take();
+        self.assign_name_index.take();
         self.param_cid_index.take();
         self.scope_binding_index.take();
         self.invalidate_evidence_index();

@@ -236,10 +236,14 @@ fn upsert(
     // assignments and calls) narrows to one bucket. `rule_hash`/`dependencies`
     // are read live by the index, so in-place updates need no invalidation.
     for idx in il.evidence_indices_anchored_at(anchor.span()) {
+        // Screen immutably: one import statement's bindings share a span, so most
+        // records in a bucket belong to other nodes.
+        let candidate = &il.evidence[idx as usize];
+        if candidate.anchor != anchor || candidate.kind != kind {
+            continue;
+        }
         let mut record = il.evidence_record_mut(idx as usize);
-        if record.anchor == anchor
-            && record.kind == kind
-            && record.status == EvidenceStatus::Asserted
+        if record.status == EvidenceStatus::Asserted
             && record.provenance.emitter == EvidenceEmitter::Builtin
             && (record.provenance.pack_hash == provenance.current.pack_hash
                 || record.provenance.pack_hash == Some(provenance.legacy_pack_hash))
