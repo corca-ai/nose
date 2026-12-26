@@ -2462,3 +2462,13 @@ default surface and budget twenty stay unchanged. New, missing and over-budget
 relations still fail. The checker regression tests cover line/byte movement,
 same-span content edits, owner/witness/scope changes, reordered and added copies,
 incomplete provenance, ambiguity, baseline tampering and legacy compatibility.
+
+## Import resolution indexes (2026-12-26)
+
+The accepted assignment-name counting family keeps its three members:
+`collect_statement_exports`, `assignment_name_counts` and the module-binding
+seed in `value_graph/context.rs`. `collect_statement_exports` now reads shared
+per-file indexes, so its content key changed and its review fingerprint moved
+from `ede0090b4a9f2b60` to `90ba56987431957d`. The shared counting loop did not
+change. Keep the earlier cross-crate judgment. The family count stays at
+eighteen and the budget stays at twenty.

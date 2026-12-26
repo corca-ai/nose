@@ -502,13 +502,13 @@
       "witness": "subdag"
     },
     {
-      "display_family_id": "9f4c7edd3f5ece8d",
-      "fingerprint": "ede0090b4a9f2b60245e46dc5fe1fd57ccadd2c541db5e1f4987d3b7d0ab2a34",
+      "display_family_id": "52dfbd01a7a0ce17",
+      "fingerprint": "90ba56987431957dfc6357ad8542f7600910b010caf31ec46e79658f88afcfc2",
       "members": [
         {
           "enclosing": null,
           "file": "crates/nose-frontend/src/module_imports/exports.rs",
-          "region_key": "d426b2ebb5807e5deeeba13aa58c17cf405cd2e1099941df53265c7b6821720e",
+          "region_key": "f9229b131d3ccba2e7f5c98a29fe24ced299ce45681297086a019da5c0a9e34c",
           "shared_subdag_offsets": null,
           "symbol": "collect_statement_exports"
         },

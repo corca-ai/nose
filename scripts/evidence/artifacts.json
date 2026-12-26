@@ -45,7 +45,7 @@
       "consumers": ["local and hosted quality-gate orchestration"],
       "retention_policy": "Keep current policy plus any receipt required to interpret a checked release or gate result.",
       "artifact_count": 7,
-      "inventory_sha256": "36c1f98a963d854e03d0a7a1aff937be9298db20d3db25ca1893dde81ac49089"
+      "inventory_sha256": "79a704ec17e5a4c82c6918d479082686517c36e548fc5afa03776070c203ee1e"
     },
     {
       "id": "benchmark-root",
