@@ -188,7 +188,7 @@
       "consumers": ["Type-4 frontier, query-regression, and adversarial gates"],
       "retention_policy": "Preserve current gold/frontier inputs and any sealed or closeout evidence.",
       "artifact_count": 29,
-      "inventory_sha256": "7160bc03b176d34673f8a234f19cbad1c2f03861faf254a7644c24716bb6d6f3"
+      "inventory_sha256": "beaf421b730a3bc7a9a0de7f10268689825423ce361261d5137f5a66a86859c2"
     },
     {
       "id": "documentation-policy",
