@@ -19,7 +19,7 @@ use crate::contiguous::IncrementalContiguousState;
 use crate::orchestration::ScoredCandidate;
 use serde::{Deserialize, Serialize};
 
-const STATE_SCHEMA: u32 = 8;
+const STATE_SCHEMA: u32 = 9;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub(crate) struct UnitKey([u8; 32]);
@@ -61,7 +61,6 @@ struct CandidateBucket {
 struct StoredScore {
     left: u32,
     right: u32,
-    bucket_count: u16,
     ordinary_score: Option<f64>,
 }
 
@@ -174,7 +173,6 @@ impl IncrementalDetectionStats {
 pub(crate) struct PreparedDetection {
     pub(crate) unit_keys: Vec<UnitKey>,
     pub(crate) candidates: Vec<(usize, usize)>,
-    candidate_counts: Vec<u16>,
     buckets: Vec<CandidateBucket>,
     previous_scores: Vec<StoredScore>,
     previous_unit_keys: Vec<UnitKey>,
@@ -202,11 +200,9 @@ pub(crate) fn finish_state(
 ) -> IncrementalDetectionState {
     let scores = scored
         .iter()
-        .zip(prepared.candidate_counts)
-        .map(|(candidate, bucket_count)| StoredScore {
+        .map(|candidate| StoredScore {
             left: candidate.left as u32,
             right: candidate.right as u32,
-            bucket_count,
             ordinary_score: candidate.ordinary_score,
         })
         .collect();

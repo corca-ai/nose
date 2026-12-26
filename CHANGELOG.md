@@ -13,6 +13,9 @@ break.
 - Reuse complete `--save-analysis` results with `--cache-dir` when all source
   contents, membership, analysis settings and the engine binary are unchanged.
   Large captures can skip repeated feature loading and global comparison.
+- Speed up the first `nose query --cache-dir` run on an empty store. Candidate
+  generation now costs about the same as without a cache; it no longer counts
+  every repeated pair across buckets. Older detection state is rebuilt once.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.

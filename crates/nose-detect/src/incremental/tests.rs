@@ -2,6 +2,7 @@ use super::*;
 use crate::candidates::structural_candidates;
 use crate::{DetectOptions, StructuralDetector, UnitFeat};
 use nose_il::{Corpus, FileId, Interner, Lang};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn features(source: &[(&str, &str)], opts: &DetectOptions) -> Vec<UnitFeat> {
     features_in_lang(source, Lang::Python, opts)
@@ -256,4 +257,155 @@ fn equal_span_candidates_are_unreportable_but_cross_file_and_nested_pairs_surviv
     let second = prepare(&units, None, &opts, Some(state), &mut stats);
     assert_eq!(second.candidates, vec![(0, 1), (0, 2), (1, 2)]);
     assert_eq!(second.candidates, structural_candidates(&units, &opts));
+}
+
+/// The retired schema-8 rule: one count per pair per shared bucket, adjusted
+/// only for buckets whose membership changed.
+#[derive(Default)]
+struct PairCounts {
+    buckets: BTreeMap<BucketKey, Vec<(UnitKey, usize)>>,
+    counts: BTreeMap<UnitPairKey, usize>,
+}
+
+impl PairCounts {
+    fn update(&mut self, prepared: &PreparedDetection, spans: &[usize]) -> Vec<(usize, usize)> {
+        let next = prepared
+            .buckets
+            .iter()
+            .map(|bucket| {
+                let members = bucket.members.iter().map(|&member| member as usize);
+                let members = members.map(|index| (prepared.unit_keys[index], spans[index]));
+                (bucket.key, members.collect::<Vec<_>>())
+            })
+            .collect::<BTreeMap<_, _>>();
+        let previous = std::mem::replace(&mut self.buckets, next.clone());
+        for (key, members) in &previous {
+            if next.get(key) != Some(members) {
+                for pair in counted_pairs(*key, members) {
+                    *self.counts.get_mut(&pair).unwrap() -= 1;
+                }
+            }
+        }
+        for (key, members) in &next {
+            if previous.get(key) != Some(members) {
+                for pair in counted_pairs(*key, members) {
+                    *self.counts.entry(pair).or_default() += 1;
+                }
+            }
+        }
+        let index = |key| prepared.unit_keys.iter().position(|unit| *unit == key);
+        let mut pairs = self
+            .counts
+            .iter()
+            .filter(|(_, &count)| count > 0)
+            .map(|(pair, _)| (index(pair.left).unwrap(), index(pair.right).unwrap()))
+            .map(|(left, right)| (left.min(right), left.max(right)))
+            .collect::<Vec<_>>();
+        pairs.sort_unstable();
+        pairs
+    }
+}
+
+fn counted_pairs(key: BucketKey, members: &[(UnitKey, usize)]) -> Vec<UnitPairKey> {
+    if matches!(key, BucketKey::Anchor(_)) && members.len() > crate::candidates::anchor_max_df() {
+        return Vec::new();
+    }
+    crate::lsh::bucket_pairs(members)
+        .filter(|(left, right)| left.1 != right.1)
+        .map(|(left, right)| UnitPairKey::new(left.0, right.0))
+        .collect()
+}
+
+#[test]
+fn random_edits_match_the_old_pair_counting_rule() {
+    let opts = DetectOptions {
+        shape_candidates: true,
+        min_lines: 1,
+        min_tokens: 1,
+        bands: 4,
+        ..Default::default()
+    };
+    let template = features(&[("t.py", "def f(x):\n    return x + 1\n")], &opts).remove(0);
+    let template = rmp_serde::to_vec(&template).unwrap();
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut random = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % bound
+    };
+    // Small alphabets force pairs to share several buckets, equal spans, and
+    // anchors that cross the frequency ceiling in both directions.
+    let mut make = |id: u64| {
+        let mut unit: UnitFeat = rmp_serde::from_slice(&template).unwrap();
+        unit.name = Some(format!("unit{id}"));
+        unit.path = format!("{}.py", random(6));
+        unit.start_line = 1 + random(3) as u32;
+        unit.end_line = 10;
+        unit.value = vec![id];
+        unit.minhash = (0..4).map(|_| random(5)).collect();
+        unit.shape_minhash = (0..4).map(|_| random(5)).collect();
+        unit.anchors = (0..12)
+            .filter(|_| random(3) == 0)
+            .map(|hash| nose_normalize::Anchor {
+                hash,
+                weight: 1_000,
+                line_start: 0,
+                line_end: 0,
+                source_is_local: false,
+            })
+            .collect();
+        (unit, random(4), random(1 << 32) as usize)
+    };
+
+    let mut units = Vec::<UnitFeat>::new();
+    let mut state = None;
+    let mut oracle = PairCounts::default();
+    let (mut appeared, mut vanished) = (0, 0);
+    let mut before = BTreeSet::new();
+    for step in 0..300 {
+        let (unit, action, position) = make(step);
+        match action {
+            _ if units.len() < 4 => units.push(unit),
+            0 if units.len() < 24 => units.insert(position % (units.len() + 1), unit),
+            0 | 1 => drop(units.remove(position % units.len())),
+            2 => {
+                let index = position % units.len();
+                units[index] = unit;
+            }
+            _ => {
+                let index = position % units.len();
+                units.rotate_left(index);
+            }
+        }
+        let mut stats = IncrementalDetectionStats::new();
+        let prepared = prepare(&units, None, &opts, state.take(), &mut stats);
+        assert_eq!(stats.state_hit, step > 0);
+        let clean = structural_candidates(&units, &opts);
+        assert_eq!(prepared.candidates, clean, "clean rule at step {step}");
+        let spans = crate::candidates::source_span_groups(&units);
+        let counted = oracle.update(&prepared, &spans);
+        assert_eq!(prepared.candidates, counted, "counting rule at step {step}");
+
+        let pairs = counted
+            .iter()
+            .map(|&(left, right)| (prepared.unit_keys[left], prepared.unit_keys[right]))
+            .map(|(left, right)| UnitPairKey::new(left, right))
+            .collect::<BTreeSet<_>>();
+        appeared += pairs.difference(&before).count();
+        vanished += before.difference(&pairs).count();
+        before = pairs;
+        let scored = prepared
+            .candidates
+            .iter()
+            .map(|&(left, right)| ScoredCandidate {
+                left,
+                right,
+                ordinary_score: None,
+            })
+            .collect::<Vec<_>>();
+        let connected = IncrementalConnected::default();
+        state = Some(finish_state(prepared, &scored, &[], connected, None));
+    }
+    assert!(appeared > 100 && vanished > 100);
 }
