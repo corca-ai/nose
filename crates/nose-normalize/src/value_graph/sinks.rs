@@ -14,6 +14,7 @@ impl<'a> Builder<'a> {
         // all outstanding indexed-element read-forwards (#337). The just-emitted indexed write
         // re-installs its own forward AFTER this, via `record_index_write`.
         self.index_env.clear();
+        self.settle_past_loops(v);
         self.settle_calls(Some(v));
         self.pass_effect();
         let ord = self.next_effect_ordinal();

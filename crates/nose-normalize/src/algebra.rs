@@ -28,7 +28,7 @@
 
 use crate::combine;
 use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Op, Payload, Span};
-use nose_semantics::{js_like_lang, semantics, ComparisonLaw};
+use nose_semantics::{js_like_lang, semantics, source_operator_at_node, ComparisonLaw};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod operand_order;
@@ -315,7 +315,7 @@ impl Rewriter<'_> {
                     .comparison_law(ComparisonLaw::EqualityCommutativity)
                     .is_some() =>
             {
-                self.emit_commutative_cmp(op, span, kids[0], kids[1])
+                self.emit_commutative_cmp(old_id, op)
             }
             _ => {
                 let (l, lh) = self.rewrite(kids[0]);
@@ -329,21 +329,22 @@ impl Rewriter<'_> {
     /// then order them by structural hash (ties keep source order) so `a == b` and `b == a`
     /// converge. Shared by the direct `Eq`/`Ne` arm and the De-Morgan'd `!(a == b)` →
     /// `a != b` arm, which differ only in the target opcode.
-    fn emit_commutative_cmp(
-        &mut self,
-        op: Op,
-        span: Span,
-        k0: NodeId,
-        k1: NodeId,
-    ) -> (NodeId, u64) {
+    fn emit_commutative_cmp(&mut self, old: NodeId, op: Op) -> (NodeId, u64) {
+        let span = self.old.node(old).span;
+        let (k0, k1) = (self.old.children(old)[0], self.old.children(old)[1]);
+        // JavaScript's `a instanceof B` has the same operator.
+        let is_type_test = source_operator_at_node(self.old, old)
+            == Some(nose_il::SourceOperatorKind::TypeMembership);
         let (l, lh) = self.rewrite(k0);
         let (r, rh) = self.rewrite(k1);
-        let (a, ah, bb, bh) =
-            if lh <= rh || !operand_order::any_order(self.old, self.interner, &[k0, k1]) {
-                (l, lh, r, rh)
-            } else {
-                (r, rh, l, lh)
-            };
+        let (a, ah, bb, bh) = if lh <= rh
+            || is_type_test
+            || !operand_order::any_order(self.old, self.interner, &[k0, k1])
+        {
+            (l, lh, r, rh)
+        } else {
+            (r, rh, l, lh)
+        };
         self.emit(NodeKind::BinOp, Payload::Op(op), span, &[a, bb], &[ah, bh])
     }
 
@@ -487,12 +488,7 @@ impl Rewriter<'_> {
                                 .comparison_law(ComparisonLaw::EqualityCommutativity)
                                 .is_some()
                         {
-                            return self.emit_commutative_cmp(
-                                contract.output,
-                                span,
-                                kids[0],
-                                kids[1],
-                            );
+                            return self.emit_commutative_cmp(old, contract.output);
                         }
                         let (first, second) = if contract.swap_operands {
                             (kids[1], kids[0])

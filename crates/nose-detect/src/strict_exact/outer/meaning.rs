@@ -139,8 +139,12 @@ impl<'a> Lookup<'a> {
             let definitions = scope.definitions(hash);
             if !definitions.is_empty() {
                 let found = self.defined(scope, definitions)?;
+                let is_import = |it: &Definition| matches!(it.kind, DefinitionKind::Import(_));
                 let around = if is_type {
                     0
+                } else if definitions.iter().all(is_import) {
+                    // It is the same member from any depth, unless a parent hides it.
+                    hidden
                 } else {
                     unread_hash(hidden, depth)
                 };

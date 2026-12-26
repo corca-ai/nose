@@ -9,6 +9,11 @@
 
 use super::*;
 
+mod conditions;
+mod loops;
+
+use conditions::are_conditions;
+
 /// Nodes one search for a call's position may visit; a call it misses gets its marker.
 const PLACE_BUDGET: usize = 1 << 10;
 
@@ -34,6 +39,20 @@ pub(super) struct CallHistory {
     /// Whether a call makes a known collection, as far as it was asked.
     collections: FxHashMap<ValueId, bool>,
     markers: Vec<ValueId>,
+    /// Calls in conditions and loops, which nothing may show in the end.
+    tested: Vec<TestedCall>,
+    /// What decides whether the bodies of the current loops run.
+    loops: Vec<ValueId>,
+    /// What calls read from an earlier iteration, and what that variable holds in the end.
+    operands: Vec<(ValueId, ValueId)>,
+}
+
+struct TestedCall {
+    value: ValueId,
+    /// The effects before it.
+    position: u32,
+    /// The branches and loops around it.
+    around: Vec<ValueId>,
 }
 
 struct WaitingCall {
@@ -47,6 +66,10 @@ struct WaitingCall {
     guard: Option<ValueId>,
     conditions: Vec<ValueId>,
     loop_depth: u32,
+    /// What decides whether the bodies of the loops around it run.
+    loops: Vec<ValueId>,
+    /// It ran in a loop that has ended. Only what happens after the loop needs its place.
+    in_past_loop: bool,
 }
 
 /// A point in the history, where two branches part.
@@ -200,20 +223,25 @@ impl<'a> Builder<'a> {
                 guard,
                 conditions: conditions.clone(),
                 loop_depth: self.loop_depth,
+                loops: self.calls.loops.clone(),
+                in_past_loop: false,
             });
         }
     }
 
     /// `value` is evaluated here. A held call that sits in it unconditionally could as well
-    /// have been written in place.
-    pub(super) fn use_calls(&mut self, value: ValueId) {
+    /// have been written in place. Returns those calls.
+    pub(super) fn use_calls(&mut self, value: ValueId) -> Vec<ValueId> {
         if self.calls.waiting.is_empty() {
-            return;
+            return Vec::new();
         }
         let waiting = std::mem::take(&mut self.calls.waiting);
         let conditions = self.conjuncts(&self.path);
         let placed = self.calls_in_place(value, conditions, self.loop_depth, &waiting);
+        let used = waiting.iter().zip(&placed).filter(|(_, &placed)| placed);
+        let used = used.map(|(call, _)| call.value).collect();
         self.calls.waiting = keep_unplaced(waiting, &placed);
+        used
     }
 
     /// `for x in xs` evaluates `xs` once, before the first iteration.
@@ -229,7 +257,8 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Something observable happens here: a held call that it does not use ran before it.
+    /// The function can end here, or something else observable happens: a held call that it does
+    /// not use ran before it.
     pub(super) fn settle_calls(&mut self, used_by: Option<ValueId>) {
         if let Some(value) = used_by {
             self.use_calls(value);
@@ -238,36 +267,14 @@ impl<'a> Builder<'a> {
         self.mark_calls(waiting);
     }
 
-    /// At the end of a loop body: a call held inside it is used by what the iteration leaves
-    /// behind, or marked.
-    pub(super) fn settle_loop_calls(&mut self, carried: &[u32], env: &FxHashMap<u32, ValueId>) {
-        let depth = self.loop_depth;
-        let waiting = std::mem::take(&mut self.calls.waiting);
-        let (mut inside, outside) = waiting
-            .into_iter()
-            .partition::<Vec<_>, _>(|call| call.loop_depth == depth);
-        self.calls.waiting = outside;
-        for cid in carried {
-            let Some(&value) = env.get(cid) else {
-                continue;
-            };
-            // The variable that holds the call is not a use of it.
-            if inside.is_empty() || inside.iter().any(|call| call.value == value) {
-                continue;
-            }
-            let conditions = self.conjuncts(&self.path);
-            let placed = self.calls_in_place(value, conditions, depth, &inside);
-            inside = keep_unplaced(inside, &placed);
-        }
-        self.mark_calls(inside);
-    }
-
     /// At the end of a unit: a call is used by a sink pushed since `from`, or marked.
     pub(super) fn finish_calls(&mut self, from: usize) {
         for at in from..self.sinks.len() {
             self.use_calls(self.sinks[at].value);
         }
+        self.forget_past_loops();
         self.settle_calls(None);
+        self.mark_lost_calls();
     }
 
     fn mark_calls(&mut self, mut waiting: Vec<WaitingCall>) {
@@ -283,6 +290,7 @@ impl<'a> Builder<'a> {
                 self.call_marker(sentinel::CALL_ORDER, marker, last.order)
             };
             let marker = self.guarded_by(last.guard, marker);
+            let marker = self.marked_with(marker, &last.loops);
             self.calls.markers.push(marker);
             if waiting.is_empty() {
                 break;
@@ -446,6 +454,7 @@ impl<'a> Builder<'a> {
             waiting: std::mem::take(&mut self.calls.waiting),
             made: self.calls.made.len(),
             markers: self.calls.markers.len(),
+            tested: self.calls.tested.len(),
         }
     }
 
@@ -455,6 +464,7 @@ impl<'a> Builder<'a> {
         if !inlined {
             self.rewind_calls(scope.made);
             self.calls.markers.truncate(scope.markers);
+            self.calls.tested.truncate(scope.tested);
         }
     }
 
@@ -468,6 +478,15 @@ impl<'a> Builder<'a> {
             let marker = self.calls.markers[at];
             self.calls.markers[at] = self.rewrite_indices(marker, index_vals, memo);
         }
+        for at in 0..self.calls.waiting.len() {
+            let value = self.calls.waiting[at].value;
+            self.calls.waiting[at].value = self.rewrite_indices(value, index_vals, memo);
+        }
+    }
+
+    /// Add a marker about the operand after its kind.
+    pub(super) fn mark_call(&mut self, marker: ValueId) {
+        self.calls.markers.push(marker);
     }
 
     pub(super) fn call_markers(&self) -> &[ValueId] {
@@ -544,6 +563,7 @@ pub(super) struct CallScope {
     waiting: Vec<WaitingCall>,
     made: usize,
     markers: usize,
+    tested: usize,
 }
 
 /// The conditions a node is evaluated under: those of the path `around` it and `added` ones. A
@@ -551,31 +571,6 @@ pub(super) struct CallScope {
 struct Conditions {
     around: Option<usize>,
     added: Vec<ValueId>,
-}
-
-/// Whether the conditions of `paths[at]` are exactly `wanted`, which is sorted.
-fn are_conditions(paths: &[Conditions], at: usize, wanted: &[ValueId]) -> bool {
-    let mut met = Vec::new();
-    let mut next = Some(at);
-    while let Some(at) = next {
-        // The outermost list has no condition twice and can be long.
-        if paths[at].added.len() > wanted.len() {
-            return false;
-        }
-        if paths[at].around.is_none() && met.is_empty() {
-            return paths[at].added == wanted;
-        }
-        for condition in &paths[at].added {
-            if wanted.binary_search(condition).is_err() {
-                return false;
-            }
-            met.push(*condition);
-        }
-        next = paths[at].around;
-    }
-    met.sort_unstable();
-    met.dedup();
-    met.len() == wanted.len()
 }
 
 fn keep_unplaced(waiting: Vec<WaitingCall>, placed: &[bool]) -> Vec<WaitingCall> {

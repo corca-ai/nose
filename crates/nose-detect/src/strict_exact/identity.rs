@@ -20,6 +20,11 @@ pub(super) fn strict_exact_callee_identity(
     callee: NodeId,
 ) -> bool {
     let target_status = call_target_evidence_status_at_call(il, interner, call);
+    // A method that the class inherits hides a static import.
+    let is_hidden = |name| facts::is_hidden_import(il, interner, name);
+    if il.var_name(callee).is_some_and(is_hidden) {
+        return outer_callee(il, facts, callee);
+    }
     match il.kind(callee) {
         NodeKind::Var => match target_status {
             CallTargetEvidenceStatus::Rejected => false,

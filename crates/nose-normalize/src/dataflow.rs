@@ -210,6 +210,10 @@ fn find_inlines(il: &Il, node: NodeId, is_root: bool, scope: &Scope, a: &mut Ana
                 Some(&j) if j > idx => j,
                 _ => continue, // use is nested elsewhere / before — skip conservatively
             };
+            // `n = p.len; if (!p) return 0; return n` reads `p` before its test.
+            if can_fail(il, rhs) && (idx + 1..use_idx).any(|j| il.kind(stmts[j]) == NodeKind::If) {
+                continue;
+            }
             // Hazard: no intervening statement may write a variable the RHS reads, and neither
             // may another part of the expression that holds the use.
             if (idx + 1..use_idx).any(|j| writes[j].change(il, rhs))
@@ -288,6 +292,13 @@ fn mark_owner(
             || reference_argument(il, interner, node).is_some();
         mark_owner(il, interner, c, idx, child_lazy, owner, lazy);
     }
+}
+
+/// Whether evaluating `node` may fail for some operands.
+fn can_fail(il: &Il, node: NodeId) -> bool {
+    matches!(il.kind(node), NodeKind::Field | NodeKind::Index)
+        || may_fail(il, node)
+        || il.children(node).iter().any(|&kid| can_fail(il, kid))
 }
 
 /// Whether something in `node` calls the function that `variable` holds.

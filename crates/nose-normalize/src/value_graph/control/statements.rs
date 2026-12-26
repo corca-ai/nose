@@ -44,6 +44,7 @@ impl<'a> Builder<'a> {
                     Some(&e) => self.eval(e, env),
                     None => self.sentinel_const(sentinel::VOID_RETURN),
                 };
+                self.forget_past_loops();
                 self.settle_calls(Some(v));
                 self.emit_return(v);
             }
@@ -59,6 +60,7 @@ impl<'a> Builder<'a> {
                     }
                     None => v,
                 };
+                self.forget_past_loops();
                 self.settle_calls(Some(v));
                 self.emit_throw(v);
             }
@@ -132,6 +134,7 @@ impl<'a> Builder<'a> {
         }
         let calls = self.call_point();
         let rhs = self.eval(kids[1], env);
+        self.note_early_reads(rhs);
         if self.il.kind(kids[0]) == NodeKind::Var {
             if let Payload::Cid(c) = self.il.node(kids[0]).payload {
                 self.apply_nested_writes(kids[1], env);
@@ -219,9 +222,12 @@ impl<'a> Builder<'a> {
         // statement-`if` that updates a variable (`if c { x = a }`) diverge from the
         // equivalent ternary (`x = a if c else x`), which has no such sink. (`cond` is
         // still evaluated — for the path stack and so its sub-values are interned.)
+        let calls = self.call_point();
         let cond = self.eval(kids[0], env);
         self.apply_condition_writes(kids[0], cond, env);
-        self.use_calls(cond);
+        let tested = self.test_calls(calls, cond);
+        self.mark_early_reads(cond);
+        let early_reads = self.early_reads.len();
         let calls = self.call_point();
         let reads = self.reads.clone();
         let effect_slot_base = self.effect_slot;
@@ -248,6 +254,7 @@ impl<'a> Builder<'a> {
         let then_leaves = kids.len() >= 2 && self.branch_exits(kids[1]);
         let then_calls = self.take_branch_calls(calls, then_leaves);
         let then_reads = std::mem::replace(&mut self.reads, reads);
+        self.early_reads.truncate(early_reads);
         let else_exits = self.iteration_exit_count();
         let mut env_else = env.clone();
         let else_effect_slot = if kids.len() >= 3 {
@@ -269,22 +276,40 @@ impl<'a> Builder<'a> {
             effect_slot_base
         };
         self.effect_slot = then_effect_slot.max(else_effect_slot);
+        self.early_reads.truncate(early_reads);
         let else_leaves = kids.len() >= 3 && self.branch_exits(kids[2]);
         let else_calls = self.take_branch_calls(calls, else_leaves);
         self.join_branch_calls(calls, then_calls);
         self.join_branch_calls(calls, else_calls);
+        let mut then_reads = then_reads;
+        self.show_reads_of_branches(&mut then_reads, &mut env_then, &mut env_else);
         self.join_reads(then_reads, then_leaves, else_leaves);
+        if self.effect_slot == effect_slot_base {
+            self.hold_tested_calls(&tested);
+        }
 
-        // A branch that ends the iteration does not reach the code after the `if`.
-        if else_exits > then_exits && self.branch_exits(kids[1]) {
+        // A branch that returns or ends the iteration does not reach the code after the `if`.
+        if then_leaves && !else_leaves {
             *env = env_else;
             return;
         }
-        if self.iteration_exit_count() > else_exits && self.branch_exits(kids[2]) {
+        if else_leaves && !then_leaves {
             *env = env_then;
             return;
         }
+        let leaves = (then_leaves, else_leaves);
+        self.join_variables(cond, &env_then, &env_else, leaves, env);
+    }
 
+    /// The variables after an `if` whose branches ended with `env_then` and `env_else`.
+    fn join_variables(
+        &mut self,
+        cond: ValueId,
+        env_then: &FxHashMap<u32, ValueId>,
+        env_else: &FxHashMap<u32, ValueId>,
+        (then_leaves, else_leaves): (bool, bool),
+        env: &mut FxHashMap<u32, ValueId>,
+    ) {
         // Merge: for each var that differs across branches, insert a Phi.
         let mut keys: Vec<u32> = env_then.keys().chain(env_else.keys()).copied().collect();
         keys.sort_unstable();

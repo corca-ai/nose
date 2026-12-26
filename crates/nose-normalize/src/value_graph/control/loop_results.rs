@@ -16,11 +16,71 @@ pub(super) const INDEX_EXIT_KEY: u64 = 0x4C4F_4F50_4958;
 /// One source of a loop: the value its variable is bound to, and the element that stands for it.
 /// They differ for `for i in range(len(xs))`, which converges with `for x in xs`.
 pub(in crate::value_graph) struct IteratedSource {
-    bound: ValueId,
-    element: ValueId,
+    pub(super) bound: ValueId,
+    pub(super) element: ValueId,
 }
 
 impl<'a> Builder<'a> {
+    /// Whether `value` depends on an element. What an earlier loop left behind, as in
+    /// `for x in xs { last = x }`, does not.
+    fn shows_element(&self, value: ValueId) -> bool {
+        let mut seen = FxHashSet::default();
+        let mut stack = vec![value];
+        while let Some(v) = stack.pop() {
+            let node = &self.nodes[v as usize];
+            match node.op {
+                ValOp::Elem(_) => return true,
+                ValOp::Recurrence(_) => {}
+                _ if seen.insert(v) => stack.extend(&node.args),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// An ELEMENT-FREE effect under a loop is keyed by WHAT is iterated: wrap it
+    /// with the loop's canonical element source (`Elem(iterable)` — already
+    /// canonical across loop shapes, so `while i < len(xs)` and `for x in xs`
+    /// still converge; a bare `while cond` keys by its condition). Without this,
+    /// `for k in obj.keys(): log(MSG)` and `for v of arr: log(MSG)` fingerprint
+    /// identically — same effect, different iteration — the #210 for-in/for-of
+    /// false merge. Element-REFERENCING effects already differ via `Elem`, and
+    /// builder contributions never reach raw effect sinks, so the celebrated
+    /// builder ↔ comprehension convergences are untouched.
+    /// A loop with a condition has no element, so all its effects get the guard.
+    pub(super) fn guard_element_free_loop_effects(
+        &mut self,
+        guard: Option<ValueId>,
+        sink_start: usize,
+        bound: &[ValueId],
+        calls: CallPoint,
+    ) {
+        let Some(guard) = guard else { return };
+        let bot = self.sentinel_const(sentinel::BOTTOM);
+        let has_element = !bound.is_empty();
+        let calls: Vec<ValueId> = self.calls_made_since(calls).collect();
+        for i in sink_start..self.sinks.len() {
+            let sink = self.sinks[i];
+            let is_guarded = match sink.kind {
+                SinkKind::Effect => !has_element || !self.shows_element(sink.value),
+                // `for x in xs { return 1 }` returns only if there is an element.
+                SinkKind::Return | SinkKind::Throw => {
+                    self.shown_of(sink.value, bound.iter().copied()).is_empty()
+                }
+                // The test of an inner loop that makes a call.
+                SinkKind::Cond => {
+                    let has_call = !self.shown_of(sink.value, calls.iter().copied()).is_empty();
+                    has_call && (!has_element || !self.shows_element(sink.value))
+                }
+                SinkKind::Break => false,
+            };
+            if !is_guarded {
+                continue;
+            }
+            self.sinks[i].value = self.mk(ValOp::Phi, vec![guard, sink.value, bot]);
+        }
+    }
+
     /// The sources behind a loop's variables. Call it before the loop's sources are left.
     pub(super) fn iterated_sources(&mut self, bindings: &[(u32, ValueId)]) -> Vec<IteratedSource> {
         let values: Vec<ValueId> = bindings.iter().map(|&(_, value)| value).collect();
@@ -57,6 +117,9 @@ impl<'a> Builder<'a> {
                 missing.push(source.element);
             }
         }
+        if missing.is_empty() && !self.nested_elements.is_empty() {
+            missing = self.outer_elements(value, sources);
+        }
         self.per_iteration(value, missing)
     }
 
@@ -71,6 +134,9 @@ impl<'a> Builder<'a> {
         cache: &mut ReductionCache,
     ) -> (ValueId, ValueId) {
         let context: Vec<ValueId> = bindings.iter().map(|&(_, value)| value).collect();
+        if seed.is_some_and(|seed| self.proven_numeric(seed)) {
+            cache.numeric.insert(placeholder);
+        }
         let step = self.as_loop_reduction_step(body_value, placeholder, &context, cache);
         let Some(seed) = seed else {
             return (body_value, self.show_sources(body_value, sources));
@@ -83,6 +149,13 @@ impl<'a> Builder<'a> {
             // must reach the fingerprint. The builtins build a seedless
             // 1-arg `Reduce`, so they can never merge with a seeded loop.
             let fold = self.mk(ValOp::Reduce(op), vec![seed, contribution]);
+            let numeric = cache.numeric.contains(&placeholder);
+            if self.accumulation_commutes(op, &[contribution], numeric) {
+                let nested = std::mem::take(&mut self.nested_elements);
+                let exit = self.show_reduced_sources(fold, sources);
+                self.nested_elements = nested;
+                return (fold, exit);
+            }
             return (fold, self.show_reduced_sources(fold, sources));
         }
         if body_value == seed {
@@ -90,8 +163,10 @@ impl<'a> Builder<'a> {
         }
         // The compact `Recurrence` key is the per-iteration update expression ONLY, so
         // `acc = a` (a parameter seed) collapsed onto `acc = 0`. Re-key it on the seed.
-        if let ValOp::Recurrence(key) = self.nodes[body_value as usize].op {
-            let update = self.mk(ValOp::Recurrence(key), vec![seed]);
+        // The result of an inner loop already has its own seed.
+        let node = &self.nodes[body_value as usize];
+        if let (ValOp::Recurrence(key), []) = (&node.op, &node.args[..]) {
+            let update = self.mk(ValOp::Recurrence(*key), vec![seed]);
             return (update, self.show_sources(update, sources));
         }
         let shown = self.show_sources(body_value, sources);
@@ -179,33 +254,33 @@ impl<'a> Builder<'a> {
     }
 
     /// `return k` in a loop runs only when there is an element, unlike the same statement after
-    /// it. Effects have `guard_element_free_loop_effects`.
-    pub(super) fn show_sources_of_exits(&mut self, from: usize, sources: &[IteratedSource]) {
+    /// it. An effect of an inner loop shows only the elements of that loop, as it would after this
+    /// one.
+    pub(super) fn show_sources_of_sinks(
+        &mut self,
+        from: usize,
+        sources: &[IteratedSource],
+        calls: CallPoint,
+    ) {
+        let nested = std::mem::take(&mut self.nested_elements);
+        let any_order = !nested.is_empty() && self.only_finds_something(from, calls);
+        if !any_order {
+            self.nested_elements.clone_from(&nested);
+        }
         for index in from..self.sinks.len() {
             let sink = self.sinks[index];
-            if matches!(sink.kind, SinkKind::Return | SinkKind::Throw) {
+            if matches!(
+                sink.kind,
+                SinkKind::Return | SinkKind::Throw | SinkKind::Effect
+            ) {
                 self.sinks[index].value = self.show_sources(sink.value, sources);
             }
         }
+        self.nested_elements = nested;
     }
 
     /// Whether `target` is part of `value`, also inside a compact recurrence.
     fn mentions(&self, value: ValueId, target: ValueId) -> bool {
-        let mut seen = FxHashSet::default();
-        let mut stack = vec![value];
-        while let Some(v) = stack.pop() {
-            if v == target {
-                return true;
-            }
-            if !seen.insert(v) {
-                continue;
-            }
-            let node = &self.nodes[v as usize];
-            if let ValOp::Recurrence(key) = node.op {
-                stack.extend(self.recurrence_updates.get(&key).copied());
-            }
-            stack.extend(node.args.iter().copied());
-        }
-        false
+        value == target || !self.shown_of(value, std::iter::once(target)).is_empty()
     }
 }

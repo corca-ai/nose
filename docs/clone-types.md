@@ -77,9 +77,11 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   a name could be hidden, such as by `use a::*` of a relative path, nose does not know it, and the
   function is `exact` only to others in its scope.
   This rests on two assumptions: the same qualified name or absolute import path is the same thing
-  in the whole analyzed tree, also if it holds two versions of a library; and types and annotations
-  that are spelled the same are the same. A Java method that a parent class of
-  another file defines can hide a static import; nose does not see that.
+  in the whole analyzed tree, also if it holds two versions of a library; and types that are spelled
+  the same are the same. Annotations of Java and attributes of Rust are compared with what their
+  names are imported from. Those that only inform, such as `@Nullable`, `#[inline]` and `#[test]`,
+  do not count, and `@Test` or `@Before` is the same from every test library. A Java method that a
+  parent class of another file defines can hide a static import; nose does not see that.
   In Ruby nose knows classes that the file does not define, as names of the language, and calls on
   the object itself within one class; `super`, class variables and `eval` are not known.
 - **Tables** such as `const known = new Set(["a", "b"])` count with their contents if the file sets

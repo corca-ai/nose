@@ -294,6 +294,7 @@ impl<'a> Builder<'a> {
         });
 
         self.inline_process_body(body, fenv);
+        self.forget_past_loops();
         self.settle_calls(None);
 
         let frame = self

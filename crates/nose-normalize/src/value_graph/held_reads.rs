@@ -44,6 +44,36 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// At the end of an `if`: a variable that the branches leave with different values shows in
+    /// each when it was bound there. The code after it cannot tell which one ran.
+    pub(super) fn show_reads_of_branches(
+        &mut self,
+        then: &mut HeldReads,
+        env_then: &mut FxHashMap<u32, ValueId>,
+        env_else: &mut FxHashMap<u32, ValueId>,
+    ) {
+        if then.bound.is_empty() && self.reads.bound.is_empty() {
+            return;
+        }
+        let effects = then.effects.max(self.reads.effects);
+        for (cid, in_then) in env_then {
+            let Some(in_else) = env_else.get_mut(cid).filter(|value| *value != in_then) else {
+                continue;
+            };
+            if let Some(at) = then
+                .bound
+                .insert(*cid, effects)
+                .filter(|&at| at < then.effects)
+            {
+                *in_then = self.read_earlier(*in_then, at);
+            }
+            let bound = self.reads.bound.insert(*cid, effects);
+            if let Some(at) = bound.filter(|&at| at < self.reads.effects) {
+                *in_else = self.read_earlier(*in_else, at);
+            }
+        }
+    }
+
     pub(super) fn pass_effect(&mut self) {
         self.reads.effects += 1;
     }

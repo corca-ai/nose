@@ -1,4 +1,5 @@
 use super::*;
+use nose_il::{Definition, DefinitionKind};
 
 mod defaults;
 
@@ -183,6 +184,10 @@ impl<'a> StrictFacts<'a> {
             if mutated_bindings.contains(&name) {
                 continue;
             }
+            // `import static a.B.go`, which a class can hide with a member that it inherits.
+            if is_hidden_import(il, interner, name) {
+                continue;
+            }
             let safe_literal = !is_c_prototype(il, interner, kids[1])
                 && immutable_binding_safe(il, &env, &self.immutable_names, kids[1]);
             if safe_literal {
@@ -207,6 +212,23 @@ impl<'a> StrictFacts<'a> {
             }
         }
     }
+}
+
+/// Whether `name` is a static import of Java that a class of the file may hide with its own
+/// member. A parent in another file is not suspected: the import would be of no use then.
+pub(super) fn is_hidden_import(il: &Il, interner: &Interner, name: Symbol) -> bool {
+    if il.meta.lang != Lang::Java {
+        return false;
+    }
+    let Some((of_file, classes)) = il.name_scopes.split_first() else {
+        return false;
+    };
+    let name = interner.symbol_hash(name);
+    let is_static = |it: &Definition| matches!(it.kind, DefinitionKind::Import(_));
+    of_file.definitions(name).iter().any(is_static)
+        && classes
+            .iter()
+            .any(|class| !class.definitions(name).is_empty())
 }
 
 /// `int f(int);`, which says nothing about what the function does

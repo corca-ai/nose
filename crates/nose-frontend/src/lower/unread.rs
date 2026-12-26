@@ -24,7 +24,8 @@ use words::{is_inert_word, is_parameter_marker, is_structure_word};
 const NAME_REACH: usize = 6;
 
 /// Annotations that only inform the compiler or the reader.
-const INERT_ANNOTATIONS: &str = " Override Deprecated SuppressWarnings SafeVarargs \
+pub(super) const INERT_ANNOTATIONS: &str = " Override Deprecated SuppressWarnings SafeVarargs \
+     Nullable NonNull NotNull Nonnull CheckForNull Null ParametricNullness \
      FunctionalInterface inline allow warn deny expect must_use doc cold track_caller inlinable \
      usableFromInline discardableResult available ";
 

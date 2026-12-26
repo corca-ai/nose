@@ -35,6 +35,7 @@ mod collection_operators;
 mod collections;
 mod context;
 mod control;
+mod early_reads;
 mod eval;
 mod field_state;
 mod held_reads;

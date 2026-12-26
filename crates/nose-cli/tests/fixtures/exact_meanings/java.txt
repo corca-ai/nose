@@ -817,3 +817,85 @@ static final Set<String> tab = two();
   return b - 2;
  }
 }
+=== different: parents of the file hide a static import
+package p;
+import static x.U.helper;
+class A extends S {
+  int aa(int by) {
+    int next = helper(by) + 3;
+    if (next > 10) { return next - by; }
+    return next;
+  }
+}
+class S { int helper(int x) { return x + 1; } }
+---
+package p;
+import static x.U.helper;
+class B extends T {
+  int bb(int by) {
+    int next = helper(by) + 3;
+    if (next > 10) { return next - by; }
+    return next;
+  }
+}
+class T { int helper(int x) { return x + 2; } }
+=== same: a static import
+package p;
+import static x.U.helper;
+class A extends S {
+  int aa(int by) {
+    int next = helper(by) + 3;
+    if (next > 10) { return next - by; }
+    return next;
+  }
+}
+---
+package p;
+import static x.U.helper;
+class B extends T {
+  int bb(int by) {
+    int next = helper(by) + 3;
+    if (next > 10) { return next - by; }
+    return next;
+  }
+}
+=== different: imports of an annotation
+package p;
+import x.D;
+class A {
+  @D int aa(int by) {
+    int next = by * 3;
+    if (next > 10) { return next - by; }
+    return next;
+  }
+}
+---
+package p;
+import y.D;
+class B {
+  @D int bb(int by) {
+    int next = by * 3;
+    if (next > 10) { return next - by; }
+    return next;
+  }
+}
+=== same: an annotation
+package p;
+import x.D;
+class A {
+  @D int aa(int by) {
+    int next = by * 3;
+    if (next > 10) { return next - by; }
+    return next;
+  }
+}
+---
+package p;
+import x.D;
+class B {
+  @D int bb(int by) {
+    int next = by * 3;
+    if (next > 10) { return next - by; }
+    return next;
+  }
+}

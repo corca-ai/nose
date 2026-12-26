@@ -127,20 +127,33 @@ impl<'a> Builder<'a> {
     // synthesized here). Sound: any operand permutation of an AC chain is denotation-
     // preserving (`normalize.value_graph.algebra`). String/list `+` is NOT reordered
     // (it is ordered concat); `* & | ^` Err on non-numeric regardless of order.
-    /// A `Reduce(Add)` (a `sum`) forces its elements numeric — `sum` of non-numbers Errs
-    /// in every order — so the per-element contribution's direct `+` operands may commute.
-    /// For JS-family and possibly-float reductions, this recovers operand-order convergence
-    /// without flattening nested additions or changing their observable source grouping.
+    /// A `Reduce(Add)` that starts from a number (a `sum`) forces its elements numeric — adding
+    /// others Errs in every order — so the per-element contribution's direct `+` operands may
+    /// commute. In JavaScript the sum turns into text instead. For possibly-float reductions, this
+    /// recovers operand-order convergence without flattening nested additions or changing their
+    /// observable source grouping.
     pub(super) fn commute_numeric_reduce_contrib(&mut self, op: &ValOp, args: &mut [ValueId]) {
         let ValOp::Reduce(o) = *op else { return };
-        if o != Op::Add as u32 || args.is_empty() {
+        if o != Op::Add as u32 {
             return;
         }
-        // The element contribution is the last arg (`[init, contrib]` or `[contrib]`); the
-        // optional seed in slot 0 is left alone.
-        let idx = args.len() - 1;
-        let preserve_grouping = self.is_js_like_lang() || self.possibly_float(args[idx]);
-        args[idx] = self.commute_add_in_numeric_context(args[idx], preserve_grouping);
+        let [seed, contribution] = *args else { return };
+        let js = self.is_js_like_lang();
+        if self.proven_numeric(seed) && (!js || self.adds_numbers(contribution)) {
+            let preserve_grouping = js || self.possibly_float(contribution);
+            args[1] = self.commute_add_in_numeric_context(contribution, preserve_grouping);
+        }
+    }
+    /// Whether every operand of the sum `v` is a number, counting elements of a `number[]`.
+    pub(in crate::value_graph) fn adds_numbers(&mut self, v: ValueId) -> bool {
+        let node = &self.nodes[v as usize];
+        let args = node.args.clone();
+        match node.op {
+            ValOp::Elem(_) => args.iter().all(|array| self.number_arrays.contains(array)),
+            ValOp::Bin(op) if op == Op::Add as u32 => args.iter().all(|&v| self.adds_numbers(v)),
+            ValOp::Phi => args.iter().skip(1).all(|&v| self.adds_numbers(v)),
+            _ => self.proven_non_concat(v),
+        }
     }
     /// Sort the operands of a top-level `+` known numeric by its enclosing `Reduce(Add)`,
     /// recursing through the `Phi(cond, contrib, identity)` a FILTERED reduction builds

@@ -223,7 +223,7 @@ impl<'a> Builder<'a> {
             NodeKind::HtmlElement | NodeKind::HtmlControl
                 if crate::markup_reads_names(self.il, self.interner, expr) =>
             {
-                self.source_salted_opaque(expr, MARKUP_TAG)
+                self.source_salted_opaque(expr, MARKUP_TAG, env)
             }
             // A statement-like node in value position (a Rust `loop` that breaks with a value, a
             // JS `f(y = x)`) can still be exact-safe, so its literals and the values it reads
@@ -238,7 +238,11 @@ impl<'a> Builder<'a> {
 
     /// The values that an unevaluated construct reads from its surroundings, once per variable in
     /// source order. Variables bound inside the construct are absent from `env`.
-    fn captured_values(&self, expr: NodeId, env: &FxHashMap<u32, ValueId>) -> Vec<ValueId> {
+    pub(in crate::value_graph) fn captured_values(
+        &self,
+        expr: NodeId,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> Vec<ValueId> {
         let mut seen = FxHashSet::default();
         let mut values = Vec::new();
         let mut stack = vec![expr];

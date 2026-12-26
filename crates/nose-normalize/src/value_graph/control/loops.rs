@@ -9,27 +9,6 @@ pub(super) const NO_LOOP_VARIABLE: u32 = u32::MAX;
 type LoopBindings = (Vec<(u32, ValueId)>, FxHashSet<ValueId>, FxHashSet<u32>);
 
 impl<'a> Builder<'a> {
-    /// An ELEMENT-FREE effect under a loop is keyed by WHAT is iterated: wrap it
-    /// with the loop's canonical element source (`Elem(iterable)` — already
-    /// canonical across loop shapes, so `while i < len(xs)` and `for x in xs`
-    /// still converge; a bare `while cond` keys by its condition). Without this,
-    /// `for k in obj.keys(): log(MSG)` and `for v of arr: log(MSG)` fingerprint
-    /// identically — same effect, different iteration — the #210 for-in/for-of
-    /// false merge. Element-REFERENCING effects already differ via `Elem`, and
-    /// builder contributions never reach raw effect sinks, so the celebrated
-    /// builder ↔ comprehension convergences are untouched.
-    fn guard_element_free_loop_effects(&mut self, guard: Option<ValueId>, sink_start: usize) {
-        let Some(guard) = guard else { return };
-        let bot = self.sentinel_const(sentinel::BOTTOM);
-        for i in sink_start..self.sinks.len() {
-            let sink = self.sinks[i];
-            if !matches!(sink.kind, SinkKind::Effect) || self.refs_elem(sink.value) {
-                continue;
-            }
-            self.sinks[i].value = self.mk(ValOp::Phi, vec![guard, sink.value, bot]);
-        }
-    }
-
     pub(in crate::value_graph) fn process_loop(
         &mut self,
         stmt: NodeId,
@@ -44,7 +23,17 @@ impl<'a> Builder<'a> {
         self.index_env.clear();
         self.loop_depth += 1;
         let before = env.clone();
+        let (entry_sinks, entry_slot) = (self.sinks.len(), self.effect_slot);
         self.process_loop_inner(stmt, env);
+        let new = self.sinks.get(entry_sinks..).unwrap_or_default();
+        let mut leaves = new.iter().map(|sink| sink.kind);
+        if self.effect_slot != entry_slot
+            || leaves.any(|kind| matches!(kind, SinkKind::Return | SinkKind::Throw))
+        {
+            // What follows happens after all iterations, and only if the loop did not leave the
+            // function.
+            self.effect_slot = self.effect_slot.saturating_add(1);
+        }
         self.hold_changed_reads(&before, env);
         self.loop_depth -= 1;
         self.index_env.clear();
@@ -65,23 +54,28 @@ impl<'a> Builder<'a> {
         (kind != LoopKind::ForEach && kids.len() >= 2).then(|| self.eval(kids[0], env))
     }
 
-    fn process_loop_inner(&mut self, stmt: NodeId, env: &mut FxHashMap<u32, ValueId>) {
+    /// The kind, the parts and the body of a loop, unless it never runs.
+    fn loop_parts(
+        &self,
+        stmt: NodeId,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> Option<(LoopKind, Vec<NodeId>, NodeId)> {
         let kids = self.il.children(stmt).to_vec();
         let kind = match self.il.node(stmt).payload {
-            Payload::Loop(k) => k,
+            Payload::Loop(kind) => kind,
             _ => LoopKind::While,
         };
-        let body = match kids.last() {
-            Some(&b) => b,
-            None => return,
-        };
-        if kind == LoopKind::While
+        let body = *kids.last()?;
+        let never_runs = kind == LoopKind::While
             && kids.len() == 2
-            && self.loop_entry_condition_is_proven_false(kids[0], env)
-        {
-            return;
-        }
+            && self.loop_entry_condition_is_proven_false(kids[0], env);
+        (!never_runs).then_some((kind, kids, body))
+    }
 
+    fn process_loop_inner(&mut self, stmt: NodeId, env: &mut FxHashMap<u32, ValueId>) {
+        let Some((kind, kids, body)) = self.loop_parts(stmt, env) else {
+            return;
+        };
         // Discover the loop's *element source* so per-element computations converge
         // across loop shapes (the §AH representation axis):
         //   • `for pat in iterable`        → element is the pattern variable;
@@ -94,6 +88,7 @@ impl<'a> Builder<'a> {
         // `idx` is the element of `C`, so indexed iteration converges with value
         // iteration. Iteration variables are not accumulators.
         let entry_sinks = self.sinks.len();
+        let calls = self.call_point();
         let (pattern_bindings, index_vals, induction) =
             self.bind_loop_variables(kind, &kids, body, env);
 
@@ -118,16 +113,19 @@ impl<'a> Builder<'a> {
         let sink_start = self.sinks.len();
         let outer_recurrence = self.loop_recurrence.replace(recurrence);
         let pre_body_env = body_env.clone();
+        let outer_elements = std::mem::take(&mut self.nested_elements);
         let ran = self.loop_ran(kind, &kids, &pattern_bindings, env);
         let fields = self.enter_loop_fields(body);
+        self.enter_loop_calls(ran);
         self.process_iteration(body, &builder_cands, &mut body_env);
         self.leave_loop_fields(ran, fields);
         let scope = std::mem::replace(&mut self.loop_recurrence, outer_recurrence);
         self.join_iteration_exits(scope.map_or_else(Vec::new, |s| s.exits), &mut body_env);
-        self.guard_element_free_loop_effects(ran, sink_start);
+        self.guard_element_free_loop_effects(ran, sink_start, &bound, calls);
         self.rewrite_loop_index_sinks(sink_start, &index_vals, &carried, &mut body_env);
+        self.leave_loop_calls();
         let sources = self.iterated_sources(&pattern_bindings);
-        self.show_sources_of_exits(sink_start, &sources);
+        self.show_sources_of_sinks(sink_start, &sources, calls);
         let flag_break_reduction = self.detect_flag_break_reduction(
             body,
             &carried,
@@ -177,6 +175,8 @@ impl<'a> Builder<'a> {
             let Some(&newv) = body_env.get(&cid) else {
                 continue;
             };
+            // A place read before an effect of the same iteration.
+            let newv = self.held_value(cid, newv);
             let loopv = loop_vals[&cid];
             let (update, exit) = self.carried_values(
                 init,
@@ -191,13 +191,20 @@ impl<'a> Builder<'a> {
                 placeholder: loopv,
                 seed: init,
                 value: update,
+                exit,
             });
             env.insert(cid, exit);
         }
+        if let Some(test) = ran.filter(|_| kind != LoopKind::ForEach && pattern_bindings.is_empty())
+        {
+            self.hold_condition_calls(calls, test);
+        }
         self.leave_loop_variables(kind, &pattern_bindings, env);
+        self.leave_nested_loop(outer_elements, &sources);
         self.leave_sources(outer_sources);
         self.loop_sources_from = outer_loop_sources;
-        self.emit_live_loop_updates(&updates, &tested, entry_sinks, &builder_cands, env);
+        let entry = (entry_sinks, calls);
+        self.emit_live_loop_updates(&updates, &tested, entry, &builder_cands, env);
     }
 
     /// The loop's pattern and index variables with their values, the values that act as an
@@ -274,7 +281,8 @@ impl<'a> Builder<'a> {
         // Seed each loop-carried variable with a symbolic "previous iteration" value
         // so the body expresses its update as a *recurrence* over `Loop(cid)`.
         let mut body_env = env.clone();
-        let (loop_values, loop_keys, loop_key_set) = self.seed_loop_carried(carried, &mut body_env);
+        let (loop_values, loop_keys, loop_key_set) =
+            self.seed_loop_carried(kids, carried, &mut body_env);
         // Pattern/index bindings override the `Loop` placeholder for iteration vars.
         body_env.extend(pattern_bindings.iter().copied());
         if kind != LoopKind::ForEach && kids.len() >= 2 {
@@ -287,30 +295,6 @@ impl<'a> Builder<'a> {
             exits: Vec::new(),
         };
         (body_env, recurrence)
-    }
-
-    fn seed_loop_carried(
-        &mut self,
-        carried: &[u32],
-        body_env: &mut FxHashMap<u32, ValueId>,
-    ) -> (FxHashMap<u32, ValueId>, FxHashMap<u32, u32>, FxHashSet<u32>) {
-        let mut loop_vals: FxHashMap<u32, ValueId> = FxHashMap::default();
-        let loop_key_base = self.next_loop_key_base;
-        let loop_key_count = u32::try_from(carried.len()).unwrap_or(u32::MAX);
-        self.next_loop_key_base = self
-            .next_loop_key_base
-            .wrapping_add(loop_key_count.saturating_add(1));
-        let mut loop_keys: FxHashMap<u32, u32> = FxHashMap::default();
-        let mut loop_key_set: FxHashSet<u32> = FxHashSet::default();
-        for (slot, &cid) in carried.iter().enumerate() {
-            let key = loop_key_base.wrapping_add(slot as u32);
-            loop_keys.insert(cid, key);
-            loop_key_set.insert(key);
-            let lv = self.mk(ValOp::Loop(key), vec![]);
-            loop_vals.insert(cid, lv);
-            body_env.insert(cid, lv);
-        }
-        (loop_vals, loop_keys, loop_key_set)
     }
 
     fn bind_foreach_loop_elements(
@@ -474,7 +458,11 @@ impl<'a> Builder<'a> {
             _ => {
                 induction.clear();
                 if let Some(&c) = cond {
-                    let cv = self.eval(c, env);
+                    let calls = self.call_point();
+                    let mut cv = self.eval(c, env);
+                    if self.calls_made_since(calls).next().is_some() {
+                        cv = self.guarded(cv);
+                    }
                     self.sinks.push(Sink::new(SinkKind::Cond, cv));
                 }
             }

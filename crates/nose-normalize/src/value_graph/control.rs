@@ -11,6 +11,7 @@ mod guards;
 mod iteration_exits;
 mod live_out;
 mod loop_idioms;
+mod loop_order;
 mod loop_results;
 mod loop_updates;
 mod loops;

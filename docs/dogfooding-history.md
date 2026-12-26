@@ -2573,3 +2573,11 @@ Five others show up in their place:
 The collectors of bound names are the first candidate for one shared walk. The budget moves from
 forty-four down to forty-three to match the reviewed set. New, missing and over-budget relations
 still fail.
+
+## Effects by their place in exact claims (2026-12-26)
+
+The search for values inside another value now looks only where they can be, so its loop differs from
+the other walks over the value graph. That ends one reviewed relation of product code. The four
+lines that read the name of a variable in the exact check keep their members and get another content
+fingerprint. The budget moves from forty-three down to forty-two to match the reviewed set. New,
+missing and over-budget relations still fail.

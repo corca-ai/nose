@@ -79,7 +79,10 @@ impl<'a> Builder<'a> {
     ///
     /// `xs[0] > 0 and xs[1] > 0` may commute although a one-element list tells the orders
     /// apart: guards over fixed positions are taken to describe one record shape.
-    fn own_failure_point(&self, v: ValueId) -> Option<Option<FailurePoint>> {
+    pub(in crate::value_graph) fn own_failure_point(
+        &self,
+        v: ValueId,
+    ) -> Option<Option<FailurePoint>> {
         let node = &self.nodes[v as usize];
         let receiver = node.args.first().map(|&receiver| (receiver, false));
         // JS reads fail only on a nullish receiver, never on a missing member. Elsewhere a

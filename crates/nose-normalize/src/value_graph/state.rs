@@ -282,9 +282,11 @@ impl<'a> Builder<'a> {
                         // is — so non-concat iff every operand is. `Mul(x, x)` is special:
                         // `str * str` errors (you cannot repeat by a string), so a squared
                         // value is never a string regardless of `x`.
+                        // JavaScript and Java have no repetition.
                         Op::Add => args.iter().all(|&a| self.proven_non_concat(a)),
                         Op::Mul => {
-                            (args.len() == 2 && args[0] == args[1])
+                            self.plus_has_mixed_string_coercion()
+                                || (args.len() == 2 && args[0] == args[1])
                                 || args.iter().all(|&a| self.proven_non_concat(a))
                         }
                         // Short-circuit `&&`/`||` yield an operand's VALUE, so non-concat iff
@@ -400,6 +402,14 @@ impl<'a> Builder<'a> {
                 (self.il.node(k).payload, self.domain_evidence_for_param(k))
             {
                 self.param_domain.insert(cid, domain);
+            }
+            let element = nose_semantics::array_element_domain_for_param(self.il, k);
+            if element.is_some_and(|element| element.is_integer_or_number() || element.is_boolean())
+            {
+                if let Payload::Cid(cid) = self.il.node(k).payload {
+                    let array = self.mk(ValOp::Input(cid), vec![]);
+                    self.number_arrays.insert(array);
+                }
             }
         }
     }

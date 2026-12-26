@@ -488,3 +488,116 @@ fn bb(by: &str, y: usize, x: usize) -> i32 {
  println!("{:>y$}", 3);
  n
 }
+=== different: imports of an attribute
+use a::d;
+#[d]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+use b::d;
+#[d]
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+=== different: arguments of an attribute
+#[retry(3)]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+#[retry(4)]
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+=== same: attributes of the language
+#[inline]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+#[must_use]
+// text
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+=== same: an attribute
+use a::d;
+#[d]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+use a::d;
+#[d]
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+=== same: an attribute of the language under a condition
+#[cfg_attr(all(a, b), inline(always), cold)]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+=== different: another attribute under a condition
+#[cfg_attr(all(a, b), inline(always), retry)]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}

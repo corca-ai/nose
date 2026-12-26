@@ -41,6 +41,7 @@ impl<'a> Builder<'a> {
                     if let Some(&body) = kids.last() {
                         self.process_stmt(body, &mut menv);
                     }
+                    self.forget_past_loops();
                     self.settle_calls(None);
                     self.is_fragment = is_fragment;
                     self.calls = calls;

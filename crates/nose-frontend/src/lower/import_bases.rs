@@ -2,6 +2,7 @@
 //! `use crate::go`. The same words in another directory can name another function, so each use of
 //! such a name is recorded beside the unread source, which exact claims compare.
 use super::flat_tree::FlatTree;
+mod annotations;
 use super::*;
 use nose_il::{stable_symbol_hash, ImportBase, UnreadKind, UnreadSource};
 use rustc_hash::FxHashMap;
@@ -20,6 +21,7 @@ pub(super) fn record_import_bases(il: &mut Il, tree: &FlatTree, src: &[u8]) {
         src,
         names: FxHashMap::default(),
         path: &il.meta.path,
+        lang: il.meta.lang,
     };
     match il.meta.lang {
         Lang::Python => imports.python(),
@@ -27,9 +29,14 @@ pub(super) fn record_import_bases(il: &mut Il, tree: &FlatTree, src: &[u8]) {
             imports.js();
         }
         Lang::Rust => imports.rust(),
+        Lang::Java => imports.java(),
         _ => return,
     }
-    let mut uses = imports.uses();
+    let mut uses = match il.meta.lang {
+        Lang::Java => imports.annotations(),
+        Lang::Rust => [imports.uses(), imports.attributes()].concat(),
+        _ => imports.uses(),
+    };
     if il.meta.lang == Lang::Python {
         imports.defaults(&il.global_names, &mut uses);
     }
@@ -46,6 +53,7 @@ struct Imports<'a, 't> {
     src: &'a [u8],
     names: FxHashMap<&'a str, Import>,
     path: &'a str,
+    lang: Lang,
 }
 
 impl<'a> Imports<'a, '_> {
@@ -239,6 +247,14 @@ impl<'a> Imports<'a, '_> {
         self.add(name, base, Some(stable_symbol_hash(&path)));
     }
 
+    fn is_in_attribute(&self, node: TsNode) -> bool {
+        self.lang == Lang::Rust
+            && self
+                .tree
+                .parents(node)
+                .any(|it| it.kind() == "attribute_item")
+    }
+
     /// Whether `super` of the file is what `super` of its neighbours is.
     fn is_module_of_directory(&self, is_inside: bool) -> bool {
         let file = self.path.rsplit(['/', '\\']).next().unwrap_or_default();
@@ -277,7 +293,9 @@ impl<'a> Imports<'a, '_> {
             if let Some(base) = import.base {
                 push(UnreadKind::Place, base.code());
             }
-            let is_scope = above.kind().starts_with("scoped_");
+            // `#[test]` says as little as `m::go`.
+            let is_scope = above.kind().starts_with("scoped_")
+                || matches!(above.kind(), "attribute" | "token_tree") && self.is_in_attribute(node);
             if let Some(path) = import.path.filter(|_| is_scope) {
                 push(UnreadKind::Meaning, path);
             }

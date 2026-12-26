@@ -30,9 +30,17 @@ impl<'a> Builder<'a> {
         h
     }
 
-    pub(super) fn source_salted_opaque(&mut self, expr: NodeId, tag: u64) -> ValueId {
+    /// An operation that nose does not know, over the values that it reads: the source alone names
+    /// variables, not what they hold.
+    pub(super) fn source_salted_opaque(
+        &mut self,
+        expr: NodeId,
+        tag: u64,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> ValueId {
         let salt = self.source_salted_hash(expr, tag);
-        self.mk(ValOp::Opaque(salt), vec![])
+        let read = self.captured_values(expr, env);
+        self.mk(ValOp::Opaque(salt), read)
     }
 }
 

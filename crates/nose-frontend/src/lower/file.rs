@@ -3,6 +3,7 @@ use super::global_names::record_global_names;
 use super::import_bases::record_import_bases;
 use super::library_api_post_lower::record_post_lower_library_api_evidence;
 use super::name_scopes::record_name_scopes;
+use super::named_in_text::show_locals_named_in_text;
 use super::post_lower_evidence::record_post_lower_bound_order_guard_evidence;
 use super::python_binding::record_python_binding;
 use super::suppression::record_suppressed_units;
@@ -85,6 +86,7 @@ pub(crate) fn lower_file_with_setup(
     record_suppressed_units(&mut il, root, src);
     if let Some(flat) = &flat {
         record_unread_source(&mut il, flat, src, interner, &aliases);
+        show_locals_named_in_text(&mut il, interner);
         record_global_names(&mut il, flat, src);
         record_import_bases(&mut il, flat, src);
         record_python_binding(&mut il, flat, src);

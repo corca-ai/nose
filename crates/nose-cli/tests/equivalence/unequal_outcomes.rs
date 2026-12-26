@@ -7,6 +7,8 @@ use super::*;
 mod callbacks;
 #[path = "unequal_outcomes/derived_values.rs"]
 mod derived_values;
+#[path = "unequal_outcomes/evaluation.rs"]
+mod evaluation;
 #[path = "unequal_outcomes/loop_sources.rs"]
 mod loop_sources;
 #[path = "unequal_outcomes/operands.rs"]

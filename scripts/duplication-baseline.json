@@ -524,28 +524,6 @@
       ]
     },
     {
-      "fingerprint": "65c5a8c7675f0ea2db289a95ecc2fcdfe3d4b66db647f7335e8a384af06ac54d",
-      "display_family_id": "a33d118e363ea66b",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-detect/src/strict_exact/facts.rs",
-          "symbol": null,
-          "region_key": "369fcc3aeab9d32fa4989bbc45222f20e83f484464d2a3a4bd695d7e3f3fe6a5",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-detect/src/strict_exact/primitives.rs",
-          "symbol": "strict_exact_nullish_global_safe",
-          "region_key": "101be264ea067ca98dcb39f41e94ce609078711ae9c7ffebe13a14d26639a486",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        }
-      ]
-    },
-    {
       "fingerprint": "6cf9adcf26258c8150e050e05c65c48de39916eb385e04826f9b61b8304c6f10",
       "display_family_id": "aeb1bfeca478c4d4",
       "scope": "test",
@@ -1313,49 +1291,6 @@
       ]
     },
     {
-      "fingerprint": "f09ad7c075278288737fc2d4b329f7c60e43acef8d8f3f292345aece4324d0ea",
-      "display_family_id": "6824f40449d5931e",
-      "scope": "prod",
-      "witness": "similar",
-      "members": [
-        {
-          "file": "crates/nose-normalize/src/value_graph/canonicalize/ordering.rs",
-          "symbol": "any_in_value",
-          "region_key": "e3a4ae9ba40be3528657fa689f4cae96dd014de817006791d4085b5c468ca250",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/canonicalize/references.rs",
-          "symbol": null,
-          "region_key": "957220ceaeda1d309185054bbf2b8f2f32b627c82894eb11cc9fae07bc7ac11c",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/control/loop_results.rs",
-          "symbol": "mentions",
-          "region_key": "f13194def0f8f9301bd783c52f5dd7dd699cdc82082dbe92f101864c007ce34b",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/control/returns.rs",
-          "symbol": "refs_elem",
-          "region_key": "4d9391e53210dd71e58e3a536abad59b6bd195eed4842b3ca33697d8db678069",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/inline.rs",
-          "symbol": null,
-          "region_key": "d547b117240ecab0d2252b62a7ecc4e1ccd42e133a260dda8da253346b8d8a7a",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        }
-      ]
-    },
-    {
       "fingerprint": "f22ae11706a62e3fe951c8c513a7c3934810191885d3b22e73b2d8fc756ff9ab",
       "display_family_id": "b126d3b1c5dabee8",
       "scope": "test",
@@ -1520,9 +1455,31 @@
           "shared_subdag_offsets": null
         }
       ]
+    },
+    {
+      "fingerprint": "41ec0366796000dea1a77dea9e2c9788cf633487385c9e58b0b3e9f3650c2d54",
+      "display_family_id": "9ad71946f0f0ee01",
+      "scope": "prod",
+      "witness": "subdag",
+      "members": [
+        {
+          "file": "crates/nose-detect/src/strict_exact/facts.rs",
+          "symbol": null,
+          "region_key": "e1a49be380fa37f6cc8f696c1f388280cbfb639b70db277c529e1386cd7d0e77",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-detect/src/strict_exact/primitives.rs",
+          "symbol": "strict_exact_nullish_global_safe",
+          "region_key": "101be264ea067ca98dcb39f41e94ce609078711ae9c7ffebe13a14d26639a486",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        }
+      ]
     }
   ],
-  "budget": 43,
+  "budget": 42,
   "fingerprint_schema": "nose.duplication-review.v1",
   "generated_by": "target/release/nose query crates all top=0 --mode near --min-value 40 --format json",
   "min_value": 40,

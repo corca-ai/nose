@@ -27,12 +27,16 @@ pub(super) mod sentinel {
     pub(crate) const LOOP_UPDATE: u64 = 0x1009_0DA7;
     /// A held call result that ran before the next observable step.
     pub(crate) const CALL_ORDER: u64 = 0xCA11_0D32;
+    /// A call that no other value shows.
+    pub(crate) const CALL_LOST: u64 = 0xCA11_1057;
     /// The unit in which a length counts.
     pub(crate) const BYTES: u64 = 0xB17E_5000;
     /// The second and later runs of one call.
     pub(crate) const CALL_AGAIN: u64 = 0xCA11_A6A1;
     /// What a variable holds of a place since before some effect.
     pub(crate) const READ_EARLIER: u64 = 0x5EAD_0A1D;
+    /// A read that can fail before the test of its operand.
+    pub(crate) const READ_BEFORE_TEST: u64 = 0x5EAD_7E57;
     /// Rust `Result::Ok` discriminant channel.
     pub(crate) const RUST_RESULT_OK: u64 = 0x052E_5A17;
     /// Rust `Result::Err` discriminant channel.
@@ -277,6 +281,8 @@ pub(super) struct Builder<'a> {
     pub(super) param_ty: Vec<ValueDomain>,
     /// Kernel domain evidence keyed by the alpha-renamed cid currently in scope.
     pub(super) param_domain: FxHashMap<u32, DomainEvidence>,
+    /// Parameters like `xs: number[]`.
+    pub(super) number_arrays: FxHashSet<ValueId>,
     /// The branch conditions currently in effect (each a `cond` or `Not(cond)`). A
     /// `return`/`throw` reached under a non-empty path is tagged with that condition,
     /// so `if c {return A} else {return B}` and the branch-swapped `if c {return B}
@@ -336,7 +342,9 @@ pub(super) struct Builder<'a> {
     /// compact coupled recurrences such as `s1 += f(s2); s2 += g(s1)`, which otherwise
     /// expand into a large raw expression DAG even though they are not clean reductions.
     pub(super) loop_recurrence: Option<LoopRecurrenceScope>,
-    pub(super) next_loop_key_base: u32,
+    pub(super) next_loop_key: u32,
+    /// The same for variables that nothing else in their loop reads.
+    pub(super) next_unread_loop_key: u32,
     /// The update each compact `Recurrence` key stands for, so liveness can look inside one.
     pub(super) recurrence_updates: FxHashMap<u64, ValueId>,
     /// Variables that a closure assigns, so that any later call may change them; see
@@ -369,6 +377,10 @@ pub(super) struct Builder<'a> {
     pub(super) calls: CallHistory,
     /// The unit is a piece of a function, so its variables may have a value already.
     pub(super) is_fragment: bool,
+    /// The elements of the loops inside the current one, see `control/loop_order.rs`.
+    pub(super) nested_elements: Vec<ValueId>,
+    /// See `early_reads.rs`.
+    pub(super) early_reads: Vec<(ValueId, ValueId)>,
     /// When each variable was bound; see `held_reads.rs`.
     pub(super) reads: HeldReads,
     pub(super) earlier_reads: FxHashMap<(ValueId, u32), ValueId>,
@@ -409,6 +421,8 @@ pub(super) struct SignedExprOperand {
 pub(super) struct ReductionCache {
     pub(super) reductions: FxHashMap<(ValueId, ValueId), Option<(u32, ValueId)>>,
     pub(super) references: FxHashMap<(ValueId, ValueId), bool>,
+    /// Accumulators that start from a number.
+    pub(super) numeric: FxHashSet<ValueId>,
 }
 
 #[derive(Clone, Copy)]

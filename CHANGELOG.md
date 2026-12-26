@@ -250,6 +250,19 @@ break.
   it cannot reach the threshold, each file is walked once for most checks, surfaces are
   classified once, and to find runs of JS and TS imports only the start of a file is parsed again.
   The results are the same.
+- Fix `exact` claims for functions that differ in what runs or when: a call whose result nothing
+  uses, in a condition or a loop; a call before or after a loop, `break` or `if`; what ends the inner
+  and what the outer of two loops; the order of nested loops over two sources; a read before or after
+  a store in the same iteration or branch; and text joined in another order.
+- Fix `exact` claims for functions whose local variable only unread text names, such as a variable
+  that a Java anonymous class uses or a Go constant in an array type.
+- Fix `exact` claims for functions that differ in a Rust attribute the language does not define
+  (`#[retry(3)]`, `#[tokio::test(flavor = "multi_thread")]`), or in where the name of a Java
+  annotation or Rust attribute comes from, and for a Java static import that a class of the file
+  hides. `@Nullable` and the like say nothing about what a method does and no longer count.
+- Report functions as `exact` that differ only in a variable that nothing reads, and in an early
+  `return` in one or the other branch of an `if`.
+- Lower the type of a C declaration such as `item_t *a = b;` as a type, not as a second variable.
 
 ## [0.22.1] - 2026-11-22
 

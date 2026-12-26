@@ -11,9 +11,70 @@ pub(in crate::value_graph) struct CarriedUpdate {
     pub(in crate::value_graph) placeholder: ValueId,
     pub(in crate::value_graph) seed: Option<ValueId>,
     pub(in crate::value_graph) value: ValueId,
+    /// What the variable holds after the loop.
+    pub(in crate::value_graph) exit: ValueId,
 }
 
 impl<'a> Builder<'a> {
+    /// Give each carried variable a value that stands for what it holds from the iteration
+    /// before. A variable that only its own updates read has no part in the numbering, so the
+    /// others keep their numbers without it.
+    pub(super) fn seed_loop_carried(
+        &mut self,
+        parts: &[NodeId],
+        carried: &[u32],
+        body_env: &mut FxHashMap<u32, ValueId>,
+    ) -> (FxHashMap<u32, ValueId>, FxHashMap<u32, u32>, FxHashSet<u32>) {
+        const UNREAD: u32 = 1 << 31;
+        let mut read = FxHashSet::default();
+        for &part in parts {
+            self.add_variables_read(part, None, &mut read);
+        }
+        let mut loop_vals: FxHashMap<u32, ValueId> = FxHashMap::default();
+        let mut loop_keys: FxHashMap<u32, u32> = FxHashMap::default();
+        let mut loop_key_set: FxHashSet<u32> = FxHashSet::default();
+        for &cid in carried {
+            let next = match read.contains(&cid) {
+                true => &mut self.next_loop_key,
+                false => &mut self.next_unread_loop_key,
+            };
+            let key = *next | if read.contains(&cid) { 0 } else { UNREAD };
+            *next += 1;
+            loop_keys.insert(cid, key);
+            loop_key_set.insert(key);
+            let lv = self.mk(ValOp::Loop(key), vec![]);
+            loop_vals.insert(cid, lv);
+            body_env.insert(cid, lv);
+        }
+        self.next_loop_key += 1;
+        (loop_vals, loop_keys, loop_key_set)
+    }
+
+    /// The variables that `node` reads, but not `x` in `x = x + 1`, where `own` is `x`.
+    fn add_variables_read(&self, node: NodeId, own: Option<u32>, read: &mut FxHashSet<u32>) {
+        let variable = |node: NodeId| match (self.il.kind(node), self.il.node(node).payload) {
+            (NodeKind::Var, Payload::Cid(cid)) => Some(cid),
+            _ => None,
+        };
+        if let Some(cid) = variable(node) {
+            if own != Some(cid) {
+                read.insert(cid);
+            }
+            return;
+        }
+        let kids = self.il.children(node);
+        match (self.il.kind(node), kids) {
+            (NodeKind::Assign, &[target, value]) if variable(target).is_some() => {
+                self.add_variables_read(value, variable(target), read);
+            }
+            _ => {
+                for &kid in kids {
+                    self.add_variables_read(kid, own, read);
+                }
+            }
+        }
+    }
+
     /// A carried variable reaches the loop's guards, effects, and other carried values only
     /// as its `Loop` placeholder; its update reaches the fingerprint only when the variable
     /// is read after the loop. Without a sink of its own, `node = node.next` equalled
@@ -27,7 +88,7 @@ impl<'a> Builder<'a> {
         &mut self,
         updates: &[CarriedUpdate],
         tested: &FxHashSet<ValueId>,
-        entry_sinks: usize,
+        (entry_sinks, entry_calls): (usize, CallPoint),
         builders: &[BuilderCandidate],
         env: &FxHashMap<u32, ValueId>,
     ) {
@@ -57,8 +118,12 @@ impl<'a> Builder<'a> {
             read.remove(&update.placeholder);
             live.extend(read);
         }
+        let has_calls = self.calls_made_since(entry_calls).next().is_some();
         for update in updates {
             if !update.in_guard && !live.contains(&update.placeholder) {
+                if has_calls {
+                    self.note_call_operand(update.placeholder, update.exit);
+                }
                 continue;
             }
             let marker = self.sentinel_const(sentinel::LOOP_UPDATE);

@@ -9,10 +9,10 @@ impl<'a> Builder<'a> {
     ) -> ValueId {
         let kind = match payload {
             Payload::HoF(h) => h,
-            _ => return self.source_salted_opaque(expr, 0x484F_465F),
+            _ => return self.source_salted_opaque(expr, 0x484F_465F, env),
         };
         let Some(admission) = self.hof_value_admission(expr, kind) else {
-            return self.source_salted_opaque(expr, 0x484F_465F);
+            return self.source_salted_opaque(expr, 0x484F_465F, env);
         };
         self.eval_hof_value(
             expr,

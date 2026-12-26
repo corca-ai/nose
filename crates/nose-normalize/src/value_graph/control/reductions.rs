@@ -9,8 +9,12 @@ impl<'a> Builder<'a> {
         &mut self,
         val: ValueId,
         loopv: ValueId,
+        starts_numeric: bool,
     ) -> Option<(u32, ValueId)> {
         let mut cache = ReductionCache::default();
+        if starts_numeric {
+            cache.numeric.insert(loopv);
+        }
         self.as_reduction_cached(val, loopv, &mut cache)
     }
 
@@ -84,8 +88,11 @@ impl<'a> Builder<'a> {
         // associativity claim. For JS-family or otherwise possibly-float `+`/`*`, accept only
         // the direct `acc op contribution` shape and carry the contribution's source grouping
         // intact into Reduce. Nested accumulator shapes stay as recurrences.
+        let numeric = cache.numeric.contains(&loopv);
         if (op == Op::Add as u32 || op == Op::Mul as u32)
-            && (self.is_js_like_lang() || self.possibly_float(val))
+            && (self.is_js_like_lang()
+                || self.possibly_float(val)
+                || (!numeric && self.plus_has_mixed_string_coercion()))
         {
             let args = self.nodes[val as usize].args.clone();
             if args.len() != 2 {
@@ -93,7 +100,7 @@ impl<'a> Builder<'a> {
             }
             let contribution = if args[0] == loopv {
                 args[1]
-            } else if args[1] == loopv {
+            } else if args[1] == loopv && self.accumulation_commutes(op, &args[..1], numeric) {
                 args[0]
             } else {
                 return None;
@@ -111,7 +118,12 @@ impl<'a> Builder<'a> {
             return None;
         }
         let pos = operands.iter().position(|&o| o == loopv)?;
+        // `s = x + s` builds a text the other way round than `s = s + x`.
         operands.remove(pos);
+        let commutes = self.accumulation_commutes(op, &operands, numeric);
+        if !commutes && pos != 0 {
+            return None;
+        }
         if operands.is_empty() {
             return None;
         }
@@ -120,12 +132,29 @@ impl<'a> Builder<'a> {
                 return None;
             }
         }
-        operands.sort_by_key(|&v| self.vhash[v as usize]);
+        if commutes {
+            operands.sort_by_key(|&v| self.vhash[v as usize]);
+        }
         let mut acc = operands[0];
         for &o in &operands[1..] {
             acc = self.mk(ValOp::Bin(op), vec![acc, o]);
         }
         Some((op, acc))
+    }
+
+    /// Whether the `operands` of one step may be combined with the accumulator in any order. A sum
+    /// that starts from a number stays one or fails, except where `+` turns numbers into text.
+    pub(super) fn accumulation_commutes(
+        &mut self,
+        op: u32,
+        operands: &[ValueId],
+        numeric: bool,
+    ) -> bool {
+        if op == Op::Add as u32 && numeric {
+            return !self.is_js_like_lang() || operands.iter().all(|&v| self.adds_numbers(v));
+        }
+        self.ac_chain_commutes(op, operands, ValueLaw::AddCommutativity)
+            && (op != Op::Add as u32 || !self.plus_has_mixed_string_coercion())
     }
 
     fn phi_reduction_step(

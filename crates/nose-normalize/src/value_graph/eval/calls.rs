@@ -24,7 +24,7 @@ impl<'a> Builder<'a> {
         }
         if let Payload::Builtin(builtin) = payload {
             if !self.admitted_builtin_call(expr, builtin) {
-                return self.source_salted_opaque(expr, 0x4255_494C);
+                return self.source_salted_opaque(expr, 0x4255_494C, env);
             }
         }
         if let Some(v) = self.eval_builtin_predicate_call(expr, payload, &kids, env) {
@@ -193,7 +193,7 @@ impl<'a> Builder<'a> {
                 SourceFactKind::Cast(SourceCastKind::CUnsigned32),
             )
         {
-            return Some(self.source_salted_opaque(expr, 0x5543_3332));
+            return Some(self.source_salted_opaque(expr, 0x5543_3332, env));
         }
         None
     }
@@ -266,12 +266,10 @@ impl<'a> Builder<'a> {
             return Some(r);
         }
         if self.is_unproven_membership_like_call(expr, kids) {
-            let salt = self.source_salted_hash(expr, 0x4D45_4D42_4552);
-            return Some(self.mk(ValOp::Opaque(salt), vec![]));
+            return Some(self.source_salted_opaque(expr, 0x4D45_4D42_4552, env));
         }
         if self.is_unproven_sequence_hof_like_call(expr, kids) {
-            let salt = self.source_salted_hash(expr, 0x5345_5148_4F46);
-            return Some(self.mk(ValOp::Opaque(salt), vec![]));
+            return Some(self.source_salted_opaque(expr, 0x5345_5148_4F46, env));
         }
         None
     }

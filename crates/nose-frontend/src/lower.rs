@@ -170,6 +170,7 @@ mod imports;
 mod library_api_evidence;
 mod library_api_post_lower;
 mod name_scopes;
+mod named_in_text;
 mod number_types;
 mod outer_names;
 mod parse;
