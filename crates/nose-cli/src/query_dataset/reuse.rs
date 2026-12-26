@@ -70,12 +70,18 @@ pub(super) fn publish(
     run: &cache::CacheRun,
     dataset: &QueryDataset,
 ) {
-    let scope = &dataset.scope;
+    // The encoder runs on another thread, so it borrows only what it stores.
+    let QueryDataset {
+        scope,
+        families,
+        reinvented,
+        ..
+    } = dataset;
     cache.store_in(run, scope.capture_sources, || {
         nose_detect::encode_ranked(
             &(scope.files, &scope.langs, &scope.skipped_sources),
-            &dataset.families,
-            &dataset.reinvented,
+            families,
+            reinvented,
         )
     });
 }
