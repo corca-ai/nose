@@ -1,5 +1,6 @@
 mod binding_use;
 mod collection_snapshots;
+mod export_lookup;
 mod go_namespace;
 mod import_proof;
 mod java_snapshots;

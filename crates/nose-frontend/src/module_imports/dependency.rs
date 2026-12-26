@@ -154,13 +154,9 @@ fn binding_graph(
             );
             let refs = components.iter().map(Vec::as_slice).collect::<Vec<_>>();
             let base = derive(b"nose.export-surface.base.v1", &refs);
-            let dependency_keys = contexts[binding.file_idx]
-                .top_level
-                .as_deref()
-                .map(|top_level| {
-                    import_dependency_keys(&files[binding.file_idx], binding.rhs, top_level)
-                })
-                .unwrap_or_default();
+            let il = &files[binding.file_idx];
+            let import_bindings = contexts[binding.file_idx].import_bindings(il);
+            let dependency_keys = import_dependency_keys(il, binding.rhs, import_bindings);
             let mut edges = dependency_keys
                 .iter()
                 .filter_map(|&(module_hash, exported_hash)| {

@@ -200,9 +200,16 @@ pub(super) fn record_immutable_literal_export_evidence(
     deps: &[SubtreeSnapshot],
 ) -> EvidenceId {
     let spans = subtree_spans(il, rhs);
+    let mut anchored: Vec<u32> = spans
+        .iter()
+        .flat_map(|&span| il.evidence_indices_anchored_at(span))
+        .collect();
+    // Evidence order, which can differ from id order.
+    anchored.sort_unstable();
     let mut seen = FxHashSet::default();
     let mut dependencies = Vec::new();
-    for id in il.evidence.iter().filter_map(|record| {
+    for id in anchored.into_iter().filter_map(|idx| {
+        let record = &il.evidence[idx as usize];
         (record.status == EvidenceStatus::Asserted
             && spans.contains(&record.anchor.span())
             && !matches!(

@@ -17,19 +17,9 @@ pub(super) struct ImportNamespaceProof {
 pub(super) fn import_dependency_snapshots(
     il: &Il,
     rhs: NodeId,
-    top_level: &[NodeId],
+    import_bindings: &[(Symbol, NodeId)],
 ) -> Vec<SubtreeSnapshot> {
-    top_level
-        .iter()
-        .copied()
-        .filter(|&stmt| {
-            assignment_rhs(il, stmt).is_some_and(|dep_rhs| {
-                import_binding_key(il, stmt).is_some() && il.kind(dep_rhs) == NodeKind::Seq
-            })
-        })
-        .filter(|&stmt| {
-            assignment_name(il, stmt).is_some_and(|name| node_contains_symbol(il, rhs, name))
-        })
+    import_dependencies(il, rhs, import_bindings)
         .map(|stmt| snapshot_subtree(il, stmt))
         .collect()
 }
@@ -37,15 +27,32 @@ pub(super) fn import_dependency_snapshots(
 pub(super) fn import_dependency_keys(
     il: &Il,
     rhs: NodeId,
-    top_level: &[NodeId],
+    import_bindings: &[(Symbol, NodeId)],
 ) -> Vec<(u64, u64)> {
+    import_dependencies(il, rhs, import_bindings)
+        .filter_map(|stmt| import_binding_key(il, stmt))
+        .collect()
+}
+
+fn import_dependencies<'a>(
+    il: &'a Il,
+    rhs: NodeId,
+    import_bindings: &'a [(Symbol, NodeId)],
+) -> impl Iterator<Item = NodeId> + 'a {
+    import_bindings
+        .iter()
+        .filter(move |&&(name, _)| node_contains_symbol(il, rhs, name))
+        .map(|&(_, stmt)| stmt)
+}
+
+/// Named import-binding statements of `top_level`, in statement order.
+pub(super) fn collect_import_bindings(il: &Il, top_level: &[NodeId]) -> Vec<(Symbol, NodeId)> {
     top_level
         .iter()
-        .copied()
-        .filter(|&stmt| {
-            assignment_name(il, stmt).is_some_and(|name| node_contains_symbol(il, rhs, name))
+        .filter_map(|&stmt| {
+            let name = assignment_name(il, stmt)?;
+            import_binding_key(il, stmt).map(|_| (name, stmt))
         })
-        .filter_map(|stmt| import_binding_key(il, stmt))
         .collect()
 }
 

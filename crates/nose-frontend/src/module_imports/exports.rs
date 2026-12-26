@@ -1,6 +1,5 @@
 use super::bindings::{
     assignment_name, assignment_rhs, collect_statements_for_root, import_dependency_snapshots,
-    BindingUseIndex,
 };
 use super::modules::java_class_module_hashes;
 use super::{ExportedBinding, FileImportContext};
@@ -14,6 +13,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub(super) struct LiteralExports {
     by_key: FxHashMap<(u64, u64), ExportedBinding>,
     records: Vec<LiteralExportRecord>,
+    /// Positions in `records` for each exported name, in record order.
+    records_by_name: FxHashMap<u64, Vec<usize>>,
     reexports: Vec<ReExportRecord>,
 }
 
@@ -99,9 +100,11 @@ impl LiteralExports {
     ) -> Option<&ExportedBinding> {
         let importer_context = &contexts[importer_file_idx];
         let mut matched = self
-            .records
-            .iter()
-            .filter(|record| record.exported_hash == exported_hash)
+            .records_by_name
+            .get(&exported_hash)
+            .into_iter()
+            .flatten()
+            .map(|&idx| &self.records[idx])
             .filter(|record| {
                 contexts[record.binding.file_idx]
                     .module_matches_import_from(importer_context, module_hash)
@@ -199,8 +202,8 @@ pub(super) fn collect_literal_exports(
                 interner,
                 StatementExportScope {
                     file_idx,
+                    context,
                     statements: top_level,
-                    top_level,
                     module_hashes: &context.module_hashes,
                 },
                 ExportCollections {
@@ -228,17 +231,14 @@ pub(super) fn collect_literal_exports(
             if class_module_hashes.is_empty() {
                 continue;
             }
-            let Some(top_level) = context.top_level.as_deref() else {
-                continue;
-            };
             let statements = collect_statements_for_root(il, unit.root);
             collect_statement_exports(
                 il,
                 interner,
                 StatementExportScope {
                     file_idx,
+                    context,
                     statements: &statements,
-                    top_level,
                     module_hashes: &class_module_hashes,
                 },
                 ExportCollections {
@@ -252,9 +252,17 @@ pub(super) fn collect_literal_exports(
     for key in ambiguous {
         exports.remove(&key);
     }
+    let mut records_by_name: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
+    for (idx, record) in records.iter().enumerate() {
+        records_by_name
+            .entry(record.exported_hash)
+            .or_default()
+            .push(idx);
+    }
     LiteralExports {
         by_key: exports,
         records,
+        records_by_name,
         reexports,
     }
 }
@@ -286,8 +294,8 @@ fn collect_reexport_records(il: &Il, file_idx: usize, out: &mut Vec<ReExportReco
 
 struct StatementExportScope<'a> {
     file_idx: usize,
+    context: &'a FileImportContext,
     statements: &'a [NodeId],
-    top_level: &'a [NodeId],
     module_hashes: &'a [u64],
 }
 
@@ -304,7 +312,6 @@ fn collect_statement_exports(
     out: ExportCollections<'_>,
 ) {
     let mut counts: FxHashMap<Symbol, usize> = FxHashMap::default();
-    let mut binding_uses = None;
     for &stmt in scope.statements {
         if let Some(name) = assignment_name(il, stmt) {
             *counts.entry(name).or_insert(0) += 1;
@@ -323,12 +330,15 @@ fn collect_statement_exports(
         if !imported_literal_export_safe(il, interner, rhs) {
             continue;
         }
-        let binding_uses = binding_uses.get_or_insert_with(|| BindingUseIndex::new(il, interner));
-        if binding_uses.exported_binding_unsafe(il, name, stmt) {
+        if scope
+            .context
+            .binding_uses(il, interner)
+            .exported_binding_unsafe(il, name, stmt)
+        {
             continue;
         }
         let exported = stable_symbol_hash(interner.resolve(name));
-        let deps = import_dependency_snapshots(il, rhs, scope.top_level);
+        let deps = import_dependency_snapshots(il, rhs, scope.context.import_bindings(il));
         out.records.push(LiteralExportRecord {
             exported_hash: exported,
             binding: ExportedBinding {

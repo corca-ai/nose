@@ -16,7 +16,8 @@ mod namespace_members;
 mod snapshot;
 
 use bindings::{
-    assignment_name, collect_top_level_statements, import_binding_proof, BindingUseIndex,
+    assignment_name, collect_import_bindings, collect_top_level_statements, import_binding_proof,
+    BindingUseIndex,
 };
 pub use dependency::{
     resolution_dependency_summary, FileResolutionDependencySummary, ResolutionDependency,
@@ -28,7 +29,7 @@ use modules::{
     file_module_hashes, rust_importable_module_hashes, rust_module_identity, RustModuleIdentity,
 };
 use namespace_members::{collect_namespace_member_analyses, NamespaceMemberReplacement};
-use nose_il::{EvidenceId, Il, Interner, NodeId};
+use nose_il::{EvidenceId, Il, Interner, NodeId, Symbol};
 use nose_semantics::semantics;
 use rayon::prelude::*;
 use snapshot::{
@@ -261,6 +262,7 @@ struct FileImportContext {
     module_hashes: Vec<u64>,
     rust_module: Option<RustModuleIdentity>,
     binding_uses: std::sync::OnceLock<BindingUseIndex>,
+    import_bindings: std::sync::OnceLock<Vec<(Symbol, NodeId)>>,
 }
 
 impl FileImportContext {
@@ -274,12 +276,18 @@ impl FileImportContext {
             module_hashes: file_module_hashes(il),
             rust_module: rust_module_identity(&il.meta.path),
             binding_uses: std::sync::OnceLock::new(),
+            import_bindings: std::sync::OnceLock::new(),
         }
     }
 
     fn binding_uses<'a>(&'a self, il: &Il, interner: &Interner) -> &'a BindingUseIndex {
         self.binding_uses
             .get_or_init(|| BindingUseIndex::new(il, interner))
+    }
+
+    fn import_bindings(&self, il: &Il) -> &[(Symbol, NodeId)] {
+        self.import_bindings
+            .get_or_init(|| collect_import_bindings(il, self.top_level.as_deref().unwrap_or(&[])))
     }
 
     fn module_matches_import_from(&self, importer: &Self, module_hash: u64) -> bool {

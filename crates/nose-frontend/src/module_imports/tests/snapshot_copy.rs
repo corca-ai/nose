@@ -1,6 +1,8 @@
 use super::super::bindings::assignment_rhs;
 use super::super::resolve_imported_immutable_bindings;
-use super::super::snapshot::{append_snapshot, snapshot_subtree};
+use super::super::snapshot::{
+    append_snapshot, record_immutable_literal_export_evidence, snapshot_subtree,
+};
 use super::support::{
     coordinate_import_binding_assignment, language_core_provenance, lookup_dict_provider,
     lookup_import_consumer, lookup_import_consumer_with_lang, provider_with_lookup_export_evidence,
@@ -36,6 +38,21 @@ fn snapshot_append_does_not_mint_import_or_symbol_evidence_from_coordinates() {
         "snapshot append must copy provider evidence, not synthesize import facts from raw tags"
     );
     assert_eq!(importer.kind(appended.root), NodeKind::Assign);
+}
+
+#[test]
+fn export_evidence_dependencies_keep_evidence_order_not_id_order() {
+    let interner = Interner::new();
+    let (mut provider, assign) = provider_with_lookup_export_evidence(&interner);
+    provider.evidence_mut().swap(0, 2);
+    let rhs = assignment_rhs(&provider, assign).expect("provider rhs");
+
+    let id = record_immutable_literal_export_evidence(&mut provider, rhs, 1, 2, &[]);
+
+    let record = provider.evidence.last().expect("export evidence");
+    assert_eq!(record.id, id);
+    // Export records and ambiguous records at the same span stay excluded.
+    assert_eq!(record.dependencies, [EvidenceId(2), EvidenceId(0)]);
 }
 
 #[test]

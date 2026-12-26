@@ -16,6 +16,9 @@ break.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.
+- Make import resolution scale with the corpus. Look up literal exports by name
+  instead of scanning all exports for each import, and reuse per-file binding,
+  import and evidence indexes for each export. Output is unchanged.
 
 ## [0.22.1] - 2026-11-22
 
