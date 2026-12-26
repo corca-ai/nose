@@ -292,3 +292,44 @@ fn expired_entries_are_reported_but_not_matched() {
         "expired entries are retained for reporting but not applied"
     );
 }
+
+#[test]
+fn first_matching_entry_wins_across_duplicate_and_overlapping_selectors() {
+    let family = family(&["python", "python"]);
+    let id = crate::baseline::family_id(&family);
+    let by_id = |id: &str, reason: &str| format!(r#"{{"family_id":"{id}","reason":"{reason}"}}"#);
+    let other = by_id("0000000000000001", "other");
+    let expired = format!(r#"{{"family_id":"{id}","reason":"old","expires_at":"2000-01-01"}}"#);
+    let wrong_language = format!(r#"{{"family_id":"{id}","languages":["rust"],"reason":"rust"}}"#);
+    let by_language = r#"{"languages":["python"],"reason":"language"}"#.to_string();
+    let first = by_id(&id, "first");
+    let second = by_id(&id, "second");
+
+    let matched = |tag: &str, entries: &[&String]| {
+        let body = entries.iter().map(|entry| entry.as_str());
+        let body = body.collect::<Vec<_>>().join(",");
+        ignore_set(tag, &format!("[{body}]"))
+            .match_family(&family)
+            .map(|matched| (matched.entry, matched.reason))
+    };
+
+    assert_eq!(
+        matched(
+            "duplicate_ids",
+            &[
+                &other,
+                &expired,
+                &wrong_language,
+                &first,
+                &second,
+                &by_language
+            ]
+        ),
+        Some((3, "first".to_string()))
+    );
+    assert_eq!(
+        matched("language_before_id", &[&other, &by_language, &first]),
+        Some((1, "language".to_string()))
+    );
+    assert_eq!(matched("no_match", &[&other, &expired]), None);
+}

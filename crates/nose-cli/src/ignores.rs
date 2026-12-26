@@ -169,9 +169,10 @@ pub(crate) fn load(path: &Path) -> Result<IgnoreSet> {
 
 impl IgnoreSet {
     pub(crate) fn match_family(&self, family: &RefactorFamily) -> Option<IgnoreMatch> {
+        let family_key = baseline::family_key(family);
         self.entries
             .iter()
-            .find_map(|entry| entry.match_family(family))
+            .find_map(|entry| entry.match_family(family, family_key))
     }
 
     pub(crate) fn summary(&self, ignored_families: usize) -> IgnoreSummary<'_> {
@@ -256,10 +257,10 @@ impl Entry {
             .is_some_and(|date| date < today)
     }
 
-    fn match_family(&self, family: &RefactorFamily) -> Option<IgnoreMatch> {
+    fn match_family(&self, family: &RefactorFamily, family_key: u64) -> Option<IgnoreMatch> {
         if self
             .family_id
-            .is_some_and(|family_id| family_id != baseline::family_key(family))
+            .is_some_and(|family_id| family_id != family_key)
         {
             return None;
         }

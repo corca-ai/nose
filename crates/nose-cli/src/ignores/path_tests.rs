@@ -23,7 +23,9 @@ fn matches(entry: &Entry, file: &Path) -> bool {
         file.to_string_lossy().into_owned(),
         "python",
     )]);
-    entry.match_family(&family).is_some()
+    entry
+        .match_family(&family, crate::baseline::family_key(&family))
+        .is_some()
 }
 
 #[test]
@@ -71,7 +73,9 @@ fn directory_patterns_still_require_every_family_member() {
         ("vendor/nested/generated.py".into(), "python"),
         ("src/owned.py".into(), "python"),
     ]);
-    assert!(rule.match_family(&family).is_none());
+    assert!(rule
+        .match_family(&family, crate::baseline::family_key(&family))
+        .is_none());
 }
 
 #[test]
