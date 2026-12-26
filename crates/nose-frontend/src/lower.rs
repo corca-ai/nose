@@ -180,6 +180,9 @@ pub(crate) struct Lowering<'a> {
     pub language_source_fact_provenance: EvidenceProvenance,
     pub units: Vec<Unit>,
     pub evidence: Vec<EvidenceRecord>,
+    /// Whether a Rust module scope (by CST node id) carries an inner test
+    /// attribute. Every function asks this of each enclosing scope.
+    pub rust_test_scope_cache: std::cell::RefCell<rustc_hash::FxHashMap<usize, bool>>,
     pub domain_evidence_by_anchor:
         rustc_hash::FxHashMap<EvidenceAnchor, Vec<(DomainEvidence, EvidenceId)>>,
     pub type_domain_aliases: TypeDomainAliases,
@@ -212,6 +215,7 @@ impl<'a> Lowering<'a> {
             ),
             units: Vec::new(),
             evidence: Vec::new(),
+            rust_test_scope_cache: std::cell::RefCell::default(),
             domain_evidence_by_anchor: rustc_hash::FxHashMap::default(),
             type_domain_aliases: TypeDomainAliases::default(),
             unsigned_32_aliases: Vec::new(),
