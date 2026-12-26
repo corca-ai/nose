@@ -163,6 +163,10 @@ fn extend(sa: &Stream, a: usize, sb: &Stream, b: usize) -> usize {
     len
 }
 
+fn same_tag_at(sa: &Stream, a: usize, sb: &Stream, b: usize, offset: usize) -> bool {
+    matches!((sa.tags.get(a + offset), sb.tags.get(b + offset)), (Some(x), Some(y)) if x == y)
+}
+
 const LINE_RANGE_BLOCK: usize = 64;
 
 struct LineRangeIndex {
@@ -287,10 +291,6 @@ fn loc_seed(
     }
 }
 
-fn line_count(l: &LocSeed) -> u32 {
-    l.end_line.saturating_sub(l.start_line) + 1
-}
-
 /// Find maximal duplicated runs across all streams and cluster them into groups.
 /// A single forward pass keyed by k-gram hash: the first time a k-gram is seen it is
 /// recorded; a later identical k-gram seeds a match against that first occurrence,
@@ -343,7 +343,7 @@ pub(in crate::contiguous) fn detect_primitives(
     for &si in stream_indices {
         let g = &grams[si];
         let lang = streams[si].lang;
-        let floors = run_floors::RunFloors::new(&streams[si]);
+        let floors = run_floors::RunFloors::new(&streams[si], min_tokens, min_lines);
         let mut i = 0;
         while i < g.len() {
             let h = g[i];
@@ -351,43 +351,38 @@ pub(in crate::contiguous) fn detect_primitives(
                 // `sj` is the same language as `si` by construction (the key includes
                 // `lang`). Don't match a stream against an overlapping window of itself.
                 let self_overlap = sj == si && i.abs_diff(j) < k;
-                if !self_overlap && floors.could_match(i, min_tokens, min_lines) {
+                let need = floors.min_len(i).filter(|_| !self_overlap);
+                // Probe the last required token first: walking a long periodic run only to
+                // reject it, then restarting one token later, is quadratic.
+                if let Some(need) =
+                    need.filter(|&need| same_tag_at(&streams[sj], j, &streams[si], i, need - 1))
+                {
                     let len = extend(&streams[sj], j, &streams[si], i);
-                    if len >= min_tokens {
-                        // Require the run to contain at least one operation — a flat
-                        // name/field/literal list (prop list, destructure, import/enum list)
-                        // is not extractable logic, however literally it repeats.
-                        let has_op = streams[si].op[i..(i + len).min(streams[si].op.len())]
-                            .iter()
-                            .any(|&o| o);
-                        if has_op {
-                            let lb = loc_seed(
-                                si,
-                                ranges[si]
-                                    .as_ref()
-                                    .expect("selected stream has a range index"),
-                                streams,
-                                i,
-                                i + len,
-                            );
-                            if line_count(&lb) >= min_lines {
-                                let la = loc_seed(
-                                    sj,
-                                    ranges[sj].as_ref().expect("seen stream has a range index"),
-                                    streams,
-                                    j,
-                                    j + len,
-                                );
-                                let a = intern_loc(&mut locs, &mut loc_id, la);
-                                let b = intern_loc(&mut locs, &mut loc_id, lb);
-                                if a != b {
-                                    pairs.push((a, b));
-                                }
-                                // Skip past the matched run in this stream.
-                                i += len.max(1);
-                                continue;
-                            }
+                    if len >= need {
+                        let lb = loc_seed(
+                            si,
+                            ranges[si]
+                                .as_ref()
+                                .expect("selected stream has a range index"),
+                            streams,
+                            i,
+                            i + len,
+                        );
+                        let la = loc_seed(
+                            sj,
+                            ranges[sj].as_ref().expect("seen stream has a range index"),
+                            streams,
+                            j,
+                            j + len,
+                        );
+                        let a = intern_loc(&mut locs, &mut loc_id, la);
+                        let b = intern_loc(&mut locs, &mut loc_id, lb);
+                        if a != b {
+                            pairs.push((a, b));
                         }
+                        // Skip past the matched run in this stream.
+                        i += len;
+                        continue;
                     }
                 }
             } else {

@@ -6,6 +6,9 @@ break.
 
 ## [Unreleased]
 
+- Avoid quadratic copy-paste scans of long repetitive runs, such as zero-filled
+  data tables and repeated statements in minified one-line code. Results are
+  unchanged.
 - Bind self-duplication approvals to region content and ownership instead of
   source positions. Unrelated line shifts retain approval; changed bodies need
   review even at unchanged positions. Keep new, missing and budget checks.
