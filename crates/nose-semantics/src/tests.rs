@@ -12,6 +12,7 @@ use nose_il::{
 
 mod call_targets;
 mod effects_and_places;
+mod file_definitions;
 mod guard_evidence;
 mod js_symbol_guards;
 mod library_api_contracts;

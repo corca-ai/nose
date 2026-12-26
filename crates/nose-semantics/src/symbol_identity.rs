@@ -518,49 +518,15 @@ pub fn file_defines_name_visible_at(
     name: &str,
     occurrence_span: Span,
 ) -> bool {
-    let name_hash = stable_symbol_hash(name);
-    il.units.iter().any(|unit| {
-        il.node(unit.root).span.file == occurrence_span.file
-            && unit.name.is_some_and(|symbol| {
-                symbol_defines_name(il.meta.lang, interner.resolve(symbol), name, name_hash)
-            })
-    }) || il.nodes.iter().enumerate().any(|(idx, node)| {
-        node.span.file == occurrence_span.file
-            && match node.kind {
-                NodeKind::Module | NodeKind::Block | NodeKind::Param => {
-                    node_defines_name(il, interner, NodeId(idx as u32), name, name_hash)
-                }
-                NodeKind::Assign => il
-                    .children(NodeId(idx as u32))
-                    .first()
-                    .copied()
-                    .is_some_and(|lhs| node_defines_name(il, interner, lhs, name, name_hash)),
-                _ => false,
-            }
-    })
-}
-
-pub(super) fn node_defines_name(
-    il: &Il,
-    interner: &Interner,
-    node: NodeId,
-    name: &str,
-    name_hash: u64,
-) -> bool {
-    match il.node(node).payload {
-        Payload::Name(symbol) => {
-            symbol_defines_name(il.meta.lang, interner.resolve(symbol), name, name_hash)
-        }
-        Payload::Cid(cid) => il.cid_names.get(cid as usize).is_some_and(|symbol| {
-            symbol_defines_name(il.meta.lang, interner.resolve(*symbol), name, name_hash)
-        }),
-        _ => false,
-    }
-}
-
-pub(super) fn symbol_defines_name(lang: Lang, text: &str, name: &str, name_hash: u64) -> bool {
-    stable_symbol_hash(text) == name_hash
-        || (js_like_lang(lang) && contains_js_identifier(text, name))
+    il.file_definitions(interner, occurrence_span.file)
+        .is_some_and(|defined| {
+            defined.name_hashes.contains(&stable_symbol_hash(name))
+                || (js_like_lang(il.meta.lang)
+                    && defined
+                        .compound_texts
+                        .iter()
+                        .any(|&text| contains_js_identifier(interner.resolve(text), name)))
+        })
 }
 
 pub(super) fn literal_string_hash(il: &Il, node: NodeId) -> Option<u64> {

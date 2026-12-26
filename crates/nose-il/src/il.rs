@@ -8,6 +8,8 @@ use crate::span::{FileId, FileMeta, Span};
 use crate::unit::Unit;
 use serde::{Deserialize, Serialize};
 
+mod definition_index;
+pub use definition_index::FileDefinitions;
 mod evidence_index;
 use evidence_index::EvidenceIndex;
 mod evidence_edit;
@@ -53,6 +55,9 @@ pub struct Il {
     /// complete without per-reference subtree walks.
     #[serde(skip)]
     scope_binding_index: std::sync::OnceLock<scope_index::ScopeBindingIndex>,
+    /// Lazy per-file index of defined names (see [`Il::file_definitions`]).
+    #[serde(skip)]
+    definition_index: std::sync::OnceLock<definition_index::DefinitionIndex>,
     /// Lazy evidence lookup index (see [`Il::evidence_anchored_at`]). Appends to
     /// `evidence` through `push_evidence` are picked up incrementally; editing
     /// existing records invalidates the index automatically. Never serialized.
@@ -113,6 +118,7 @@ impl Clone for Il {
             assign_scope_index: std::sync::OnceLock::new(),
             param_cid_index: std::sync::OnceLock::new(),
             scope_binding_index: std::sync::OnceLock::new(),
+            definition_index: std::sync::OnceLock::new(),
             evidence_index: std::sync::RwLock::new(None),
         }
     }
@@ -148,6 +154,7 @@ impl Il {
             assign_scope_index: std::sync::OnceLock::new(),
             param_cid_index: std::sync::OnceLock::new(),
             scope_binding_index: std::sync::OnceLock::new(),
+            definition_index: std::sync::OnceLock::new(),
             evidence_index: std::sync::RwLock::new(None),
         }
     }
@@ -163,6 +170,7 @@ impl Il {
         self.assign_scope_index.take();
         self.param_cid_index.take();
         self.scope_binding_index.take();
+        self.definition_index.take();
         self.invalidate_evidence_index();
         &mut self.contents
     }
