@@ -16,6 +16,10 @@ break.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.
+- Remove four quadratic scans on very large single files: Rust files with many
+  functions, HTML/Vue/Svelte files with many `<script>` or `<style>` blocks,
+  long arithmetic chains, and files with many builtin calls. Reported families
+  are unchanged.
 
 ## [0.22.1] - 2026-11-22
 
