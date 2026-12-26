@@ -109,6 +109,18 @@ impl Fingerprint {
     }
 }
 
+/// `x % MERSENNE` without a 128-bit division: 2^61 is 1 modulo 2^61 - 1, so the high bits fold
+/// onto the low ones. One fold is enough for `x < 2^122`; a MinHash input is below 2^94.
+fn mod_mersenne(x: u128) -> u64 {
+    let folded = ((x & MERSENNE) + (x >> 61)) as u64;
+    let modulus = MERSENNE as u64;
+    if folded >= modulus {
+        folded - modulus
+    } else {
+        folded
+    }
+}
+
 fn minhash_sig(shingles: &[u64]) -> Vec<u64> {
     if shingles.is_empty() {
         return vec![0; NUM_PERM];
@@ -121,7 +133,7 @@ fn minhash_sig(shingles: &[u64]) -> Vec<u64> {
                     .iter()
                     .map(|&h| {
                         let h32 = (h & 0xffff_ffff) as u128;
-                        ((a.wrapping_mul(h32) + b) % MERSENNE) as u64
+                        mod_mersenne(a * h32 + b)
                     })
                     .min()
                     .unwrap_or(0)
@@ -332,6 +344,19 @@ mod tests {
         let a = fp("the quick brown fox jumps over the lazy dog");
         let b = fp("database indexes accelerate lookups across large tables");
         assert!(jaccard(&a.shingles, &b.shingles) < 0.2);
+    }
+
+    #[test]
+    fn mersenne_fold_equals_division() {
+        let max_input = (MERSENNE - 1) * u128::from(u32::MAX) + MERSENNE - 1;
+        for multiple in [0, 1, 2, u128::from(u32::MAX)] {
+            for offset in 0..3 {
+                let x = multiple * MERSENNE + offset;
+                for x in [x, x.saturating_sub(2), max_input - x.min(max_input)] {
+                    assert_eq!(u128::from(mod_mersenne(x)), x % MERSENNE, "x={x}");
+                }
+            }
+        }
     }
 
     #[test]
