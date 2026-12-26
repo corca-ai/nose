@@ -304,64 +304,22 @@ fn js_array_hof_record(
 
 #[test]
 fn admitted_js_array_hof_requires_array_pack_and_array_receiver_proof() {
-    let (mut raw_shape, interner, call, receiver) = js_array_hof_call_il("map", 1);
-    push_receiver_domain_dependency(&mut raw_shape, receiver, DomainEvidence::Array);
-    assert!(
-        admitted_library_method_call_at_call(&raw_shape, &interner, call).is_none(),
-        "raw JS Array.map shape plus array receiver proof is not enough"
-    );
-
     let contract =
         library_method_call_contract(Lang::JavaScript, "map", 1).expect("JS Array.map row");
 
-    let (mut missing_dependency, interner, call, _receiver) = js_array_hof_call_il("map", 1);
-    missing_dependency.push_evidence(js_array_hof_record(
-        1,
-        &missing_dependency,
-        call,
-        contract,
-        &[],
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&missing_dependency, &interner, call).is_none(),
-        "same-span JS Array HOF evidence without receiver proof is rejected"
+    let (mut il, interner, call, receiver) = js_array_hof_call_il("map", 1);
+    push_receiver_domain_dependency(&mut il, receiver, DomainEvidence::Array);
+    let record = js_array_hof_record(1, &il, call, contract, &[0]);
+    let occurrence = admitted_with_provenance(&mut il, record, |il| {
+        admitted_library_method_call_at_call(il, &interner, call)
+    });
+    assert_eq!(
+        occurrence.contract.id,
+        LibraryApiContractId::MethodCall(MethodSemanticContract::HoF(HoFKind::Map))
     );
-
-    let (mut wrong_pack, interner, call, receiver) = js_array_hof_call_il("map", 1);
-    push_receiver_domain_dependency(&mut wrong_pack, receiver, DomainEvidence::Array);
-    wrong_pack.push_evidence(library_api_record_with_provenance_and_arity(
-        1,
-        wrong_pack.node(call).span,
-        contract.id,
-        contract.callee,
-        1,
-        EvidenceStatus::Asserted,
-        &[0],
-        BUILTIN_METHOD_CALL_PROTOCOL_PACK_ID,
-        BUILTIN_METHOD_CALL_PROTOCOL_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&wrong_pack, &interner, call).is_none(),
-        "JS Array HOF evidence under the generic method-call pack is rejected"
-    );
-
-    let (mut wrong_producer, interner, call, receiver) = js_array_hof_call_il("map", 1);
-    push_receiver_domain_dependency(&mut wrong_producer, receiver, DomainEvidence::Array);
-    wrong_producer.push_evidence(library_api_record_with_provenance_and_arity(
-        1,
-        wrong_producer.node(call).span,
-        contract.id,
-        contract.callee,
-        1,
-        EvidenceStatus::Asserted,
-        &[0],
-        JS_LIKE_BUILTIN_ARRAY_PACK_ID,
-        "wrong.javascript.builtins.array-api",
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&wrong_producer, &interner, call).is_none(),
-        "JS Array HOF evidence with the wrong producer is rejected"
-    );
+    assert_eq!(occurrence.contract.pack_id, JS_LIKE_BUILTIN_ARRAY_PACK_ID);
+    assert_eq!(occurrence.receiver, Some(receiver));
+    assert_eq!(occurrence.arg_count, 1);
 
     let (mut collection_receiver, interner, call, receiver) = js_array_hof_call_il("map", 1);
     push_receiver_domain_dependency(
@@ -380,19 +338,6 @@ fn admitted_js_array_hof_requires_array_pack_and_array_receiver_proof() {
         admitted_library_method_call_at_call(&collection_receiver, &interner, call).is_none(),
         "generic collection receiver proof is not exact enough for JS Array HOFs"
     );
-
-    let (mut admitted, interner, call, receiver) = js_array_hof_call_il("map", 1);
-    push_receiver_domain_dependency(&mut admitted, receiver, DomainEvidence::Array);
-    admitted.push_evidence(js_array_hof_record(1, &admitted, call, contract, &[0]));
-    let occurrence = admitted_library_method_call_at_call(&admitted, &interner, call)
-        .expect("JS Array.map with Array receiver proof admits");
-    assert_eq!(
-        occurrence.contract.id,
-        LibraryApiContractId::MethodCall(MethodSemanticContract::HoF(HoFKind::Map))
-    );
-    assert_eq!(occurrence.contract.pack_id, JS_LIKE_BUILTIN_ARRAY_PACK_ID);
-    assert_eq!(occurrence.receiver, Some(receiver));
-    assert_eq!(occurrence.arg_count, 1);
 }
 
 #[test]

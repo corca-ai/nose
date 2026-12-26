@@ -282,8 +282,9 @@ fn macro_token_crate_and_super_atoms_do_not_fall_to_raw() {
     );
     let vars = var_names(&il, &interner);
     assert!(
-        vars.iter().any(|name| name == "crate") && vars.iter().any(|name| name == "super"),
-        "macro token atoms should still preserve path-root identity: {vars:?}"
+        vars.iter().any(|name| name == "crate::Kind")
+            && vars.iter().any(|name| name == "super::make"),
+        "a path in a macro keeps its root: {vars:?}"
     );
 }
 

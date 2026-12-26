@@ -1,5 +1,42 @@
 use super::*;
 
+/// What `admitted` says about a library call in `il` with `record`, its evidence. The call alone
+/// must not be enough, nor a record without one of its dependencies or of another origin.
+pub(crate) fn admitted_with_provenance<T>(
+    il: &mut Il,
+    record: EvidenceRecord,
+    admitted: impl Fn(&Il) -> Option<T>,
+) -> T {
+    let is_rejected = |change: &dyn Fn(&mut EvidenceRecord)| {
+        let (mut il, mut record) = (il.clone(), record.clone());
+        change(&mut record);
+        il.push_evidence(record);
+        admitted(&il).is_none()
+    };
+    assert!(admitted(il).is_none(), "the call alone");
+    assert!(is_rejected(&|it| it.dependencies.clear()), "no dependency");
+    for id in &record.dependencies {
+        let without = |it: &mut EvidenceRecord| it.dependencies.retain(|other| other != id);
+        assert!(is_rejected(&without), "without {id:?}");
+    }
+    let other = Some(stable_symbol_hash("other"));
+    let compatibility = Some(stable_symbol_hash(BUILTIN_COMPAT_PACK_ID));
+    assert!(
+        is_rejected(&|it| it.provenance.pack_hash = compatibility),
+        "pack"
+    );
+    assert!(
+        is_rejected(&|it| it.provenance.rule_hash = other),
+        "producer"
+    );
+    assert!(
+        is_rejected(&|it| it.provenance.emitter = EvidenceEmitter::External),
+        "emitter"
+    );
+    il.push_evidence(record);
+    admitted(il).expect("complete evidence")
+}
+
 pub(crate) fn asserted_library_api_node_record(
     id: u32,
     il: &Il,

@@ -2,6 +2,7 @@
 use super::multisets::{Multisets, Sketch};
 use super::{ScoreInputs, StructuralDetector, UnitFeat};
 use crate::exact_policy::{exact_claim_eligible_parts, exact_value_rich, Unread};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 
@@ -218,30 +219,35 @@ impl Alignment<'_> {
 
 impl<'a> StructuralScores<'a> {
     pub(super) fn new(detector: &'a StructuralDetector, units: &[&'a UnitFeat]) -> Self {
-        let inputs = units
-            .iter()
-            .map(|&u| ScoreInputs::from(u))
-            .collect::<Vec<_>>();
-        let values = Multisets::new(inputs.iter().map(|i| i.value));
-        let shapes = Multisets::new(inputs.iter().map(|i| i.shapes));
-        let mut linear_ids = FxHashMap::default();
-        let linear = inputs
-            .iter()
-            .map(|i| {
-                let next = linear_ids.len();
-                *linear_ids.entry(i.linear).or_insert(next)
-            })
-            .collect();
-        let linear_count = linear_ids.len();
-        let sizes = (0..inputs.len()).map(|input| Size {
+        let inputs = units.iter().map(|&u| ScoreInputs::from(u));
+        let inputs = inputs.collect::<Vec<_>>();
+        let linear_classes = || {
+            let mut ids = FxHashMap::default();
+            let classes = inputs.iter().map(|i| {
+                let next = ids.len();
+                *ids.entry(i.linear).or_insert(next)
+            });
+            (classes.collect(), ids.len())
+        };
+        let anchors = || {
+            let all = || Anchors::new(inputs.iter().map(|i| i.anchors.0));
+            detector.candidate_mode.then(all)
+        };
+        let ((values, shapes), ((linear, linear_count), anchors)) = rayon::join(
+            || {
+                rayon::join(
+                    || Multisets::new(inputs.iter().map(|i| i.value)),
+                    || Multisets::new(inputs.iter().map(|i| i.shapes)),
+                )
+            },
+            || rayon::join(linear_classes, anchors),
+        );
+        let sizes = (0..inputs.len()).into_par_iter().map(|input| Size {
             values: values.sketch(input),
             shapes: shapes.sketch(input),
             is_rich: exact_value_rich(inputs[input].value.len()),
         });
         let sizes = sizes.collect();
-        let anchors = detector
-            .candidate_mode
-            .then(|| Anchors::new(inputs.iter().map(|i| i.anchors.0)));
         Self {
             detector,
             inputs,

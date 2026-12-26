@@ -133,7 +133,9 @@ pub(crate) fn same_unit_seed_indices(units: &[UnitFeat], bound_product_work: boo
 }
 
 mod seed_selection;
-pub(super) use seed_selection::{path_classes, SeedSelection, MIN_PRODUCT_SEED_NODES};
+pub(super) use seed_selection::{
+    path_classes, SeedSelection, SharedFloors, MIN_PRODUCT_SEED_NODES,
+};
 
 /// Product seed selection retains the strongest near misses and nested routes.
 /// The raw audit interface evaluates every candidate instead.
@@ -148,7 +150,8 @@ pub(crate) fn connected_seed_indices(
         return (0..candidates.len()).collect();
     }
     let paths = path_classes(unit_paths);
-    let mut selected = SeedSelection::new(&paths, unit_weights, threshold);
+    let floors = SharedFloors::new(&paths);
+    let mut selected = SeedSelection::new(&paths, unit_weights, threshold, &floors);
     for (index, &candidate) in candidates.iter().enumerate() {
         selected.push(candidate, (index, 0), index);
     }

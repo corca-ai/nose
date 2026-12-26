@@ -97,6 +97,9 @@ break.
   (`if not x: return a` before `return b`, and `if x: return b` before `return a`) for any type.
 - Read a Go `return` without values as a return of the named results. Functions that assign them
   differently counted as `exact`, and `return` and `return n` did not match.
+- Compare more outer names by what they refer to: classes in `catch` and `rescue`, paths in Rust
+  macros and format strings, names in Ruby, and `Set` or `Map` tables that a file sets once.
+- Score and group candidates with less work, and more of it on all threads.
 - Keep a proven `exact` pair visible when a similar copy exists: the pair is now also reported
   as a family of its own instead of only as part of a `similar` family.
 - Fix analysis that never finished on short nested source: runs of `-` or `+`,

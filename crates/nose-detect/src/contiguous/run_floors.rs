@@ -1,4 +1,5 @@
 //! Conservative suffix bounds avoid extending runs that cannot meet the source floors.
+// proof-obligation: detect.contiguous.run_floors
 use super::{Stream, LINE_RANGE_BLOCK};
 
 #[derive(Clone, Copy)]
@@ -66,27 +67,39 @@ mod tests {
         assert_eq!(groups[0].members[1].file, "formatted.js");
     }
 
+    /// That these bounds drop no run is proven; this pins the tokens that each of them covers.
     #[test]
-    fn bounds_never_reject_a_qualifying_run_with_nonmonotonic_source_spans() {
-        let mut stream = mk("nested.py", (0..137).collect());
-        for i in 0..stream.tags.len() {
-            stream.start[i] = (i * 7 % 17 + 1) as u32;
-            stream.end[i] = stream.start[i] + (i % 3) as u32;
-            stream.op[i] = i % 23 == 0;
+    fn a_bound_covers_the_tokens_from_its_block_to_the_end() {
+        let length = 2 * LINE_RANGE_BLOCK + 1;
+        let passes = |stream: &Stream| -> Vec<bool> {
+            let floors = RunFloors::new(stream);
+            let starts = 0..=length;
+            starts
+                .map(|start| floors.could_match(start, 1, 5))
+                .collect()
+        };
+        for marked in [0, LINE_RANGE_BLOCK - 1, LINE_RANGE_BLOCK, length - 1] {
+            let expected = |start: usize| {
+                start < length && start / LINE_RANGE_BLOCK <= marked / LINE_RANGE_BLOCK
+            };
+            let expected: Vec<bool> = (0..=length).map(expected).collect();
+            let mut stream = mk("computes.py", vec![7; length]);
+            stream.start.fill(1);
+            stream.end.fill(5);
+            stream.op.fill(false);
+            stream.op[marked] = true;
+            assert_eq!(passes(&stream), expected);
+            stream.op.fill(true);
+            stream.end.fill(1);
+            stream.end[marked] = 5;
+            assert_eq!(passes(&stream), expected);
+            stream.start.fill(5);
+            stream.end.fill(5);
+            stream.start[marked] = 1;
+            assert_eq!(passes(&stream), expected);
         }
-        let floors = RunFloors::new(&stream);
-        for lo in 0..stream.tags.len() {
-            for hi in lo + 1..=stream.tags.len() {
-                let lines = stream.end[lo..hi].iter().max().unwrap()
-                    - stream.start[lo..hi].iter().min().unwrap()
-                    + 1;
-                if hi - lo >= 10 && lines >= 5 && stream.op[lo..hi].iter().any(|&op| op) {
-                    assert!(floors.could_match(lo, 10, 5));
-                }
-            }
-        }
-        stream.op.fill(false);
-        assert!(!RunFloors::new(&stream).could_match(0, 10, 5));
+        let floors = RunFloors::new(&mk("tail.py", (0..12).collect()));
+        assert!(floors.could_match(2, 10, 5) && !floors.could_match(3, 10, 5));
         assert!(!RunFloors::new(&mk("empty.py", vec![])).could_match(0, 10, 5));
     }
 }

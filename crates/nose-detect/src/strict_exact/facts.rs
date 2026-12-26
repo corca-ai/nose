@@ -4,6 +4,8 @@ mod defaults;
 
 pub(crate) struct StrictFacts<'a> {
     immutable_names: FxHashSet<Symbol>,
+    /// The value of each other variable of the file that is set once and never changed.
+    single_values: FxHashMap<Symbol, NodeId>,
     function_roots: FxHashSet<NodeId>,
     function_spans: FxHashSet<Span>,
     decorated_definition_spans: FxHashSet<Span>,
@@ -15,7 +17,7 @@ pub(crate) struct StrictFacts<'a> {
     keeping_spans: FxHashSet<Span>,
     pub(crate) protocol: ProtocolWords,
     receiver_domains: ReceiverDomainEvidenceIndex<'a>,
-    pub(super) outer: OuterRecorder,
+    pub(crate) outer: OuterRecorder,
     /// Markup in code whose meaning depends on variables that it holds as text.
     pub(super) open_markup: FxHashSet<NodeId>,
 }
@@ -38,6 +40,7 @@ impl<'a> StrictFacts<'a> {
     pub(crate) fn collect(il: &'a Il, interner: &'a Interner) -> Self {
         let mut facts = StrictFacts {
             immutable_names: FxHashSet::default(),
+            single_values: FxHashMap::default(),
             function_roots: FxHashSet::default(),
             function_spans: FxHashSet::default(),
             decorated_definition_spans: FxHashSet::default(),
@@ -62,6 +65,20 @@ impl<'a> StrictFacts<'a> {
 
     pub(super) fn exact_value_name(&self, name: Symbol) -> bool {
         self.immutable_names.contains(&name)
+    }
+
+    /// Whether `receiver` is a table of the file such as `new Set(["a", "b"])`. The fingerprint has
+    /// its elements in place of its name.
+    pub(super) fn is_known_table(&self, il: &Il, interner: &Interner, receiver: NodeId) -> bool {
+        let (NodeKind::Var, Payload::Name(name)) = (il.kind(receiver), il.node(receiver).payload)
+        else {
+            return false;
+        };
+        let value = self.single_values.get(&name);
+        value.is_some_and(|&value| {
+            self.outer
+                .closed(|| strict_exact_safe_tree(il, interner, self, value))
+        })
     }
 
     pub(super) fn direct_function_target_at_call(
@@ -173,6 +190,8 @@ impl<'a> StrictFacts<'a> {
                 if let Payload::Cid(cid) = il.node(kids[0]).payload {
                     env.insert(cid);
                 }
+            } else {
+                self.single_values.insert(name, kids[1]);
             }
         }
     }

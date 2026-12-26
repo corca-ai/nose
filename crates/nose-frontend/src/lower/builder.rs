@@ -210,8 +210,14 @@ impl<'a> Lowering<'a> {
     /// name comes from the pattern, so equal code has equal names wherever it stands, and a nested
     /// pattern does not overwrite the value of the outer one.
     pub(crate) fn matched_var(&mut self, pattern: TsNode, span: Span) -> NodeId {
+        let name = self.matched_name(pattern);
+        self.add(NodeKind::Var, Payload::Name(name), span, &[])
+    }
+
+    /// The name of [`Self::matched_var`].
+    pub(crate) fn matched_name(&mut self, pattern: TsNode) -> Symbol {
         let name = format!("\\matched {}", self.type_spelling(pattern));
-        self.var(&name, span)
+        self.sym(&name)
     }
 
     /// A type spelled in a cast or type test, without comments and layout.

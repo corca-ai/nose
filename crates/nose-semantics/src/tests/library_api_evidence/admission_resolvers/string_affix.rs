@@ -97,17 +97,17 @@ fn assert_admitted_string_affix(lang: Lang, method: &str, builtin: Builtin) {
     push_string_receiver_dependency(&mut il, receiver);
     let contract =
         library_method_call_contract(lang, method, 1).expect("string affix method contract");
-    il.push_evidence(builtin_method_call_protocol_record(
+    let record = builtin_method_call_protocol_record(
         1,
         il.node(call).span,
         contract,
         1,
         EvidenceStatus::Asserted,
         &[0],
-    ));
-
-    let occurrence =
-        admitted_library_method_call_at_call(&il, &interner, call).expect("affix admitted");
+    );
+    let occurrence = admitted_with_provenance(&mut il, record, |il| {
+        admitted_library_method_call_at_call(il, &interner, call)
+    });
     assert_eq!(
         occurrence.contract.id,
         LibraryApiContractId::MethodCall(MethodSemanticContract::Builtin(builtin))
@@ -126,17 +126,17 @@ fn assert_admitted_go_namespace_string_affix(method: &str, builtin: Builtin) {
         push_imported_namespace_dependency(&mut il, receiver, "strings", 0, Lang::Go);
     let contract =
         library_method_call_contract(Lang::Go, method, 2).expect("Go string affix contract");
-    il.push_evidence(builtin_method_call_protocol_record(
+    let record = builtin_method_call_protocol_record(
         1,
         il.node(call).span,
         contract,
         2,
         EvidenceStatus::Asserted,
         &[namespace_dependency],
-    ));
-
-    let occurrence =
-        admitted_library_method_call_at_call(&il, &interner, call).expect("Go affix admitted");
+    );
+    let occurrence = admitted_with_provenance(&mut il, record, |il| {
+        admitted_library_method_call_at_call(il, &interner, call)
+    });
     assert_eq!(
         occurrence.contract.id,
         LibraryApiContractId::MethodCall(MethodSemanticContract::Builtin(builtin))
@@ -151,32 +151,8 @@ fn assert_admitted_go_namespace_string_affix(method: &str, builtin: Builtin) {
 
 #[test]
 fn admitted_string_affix_requires_protocol_pack_and_string_receiver_proof() {
-    let (mut raw_shape, interner, call, receiver) =
-        string_affix_call_il(Lang::Python, "startswith", 1);
-    push_string_receiver_dependency(&mut raw_shape, receiver);
-    assert!(
-        admitted_library_method_call_at_call(&raw_shape, &interner, call).is_none(),
-        "raw startswith shape plus string receiver proof is not enough"
-    );
-
     let contract = library_method_call_contract(Lang::Python, "startswith", 1)
         .expect("Python startswith contract");
-
-    let (mut missing_dependency, interner, call, _receiver) =
-        string_affix_call_il(Lang::Python, "startswith", 1);
-    missing_dependency.push_evidence(builtin_method_call_protocol_record(
-        1,
-        missing_dependency.node(call).span,
-        contract,
-        1,
-        EvidenceStatus::Asserted,
-        &[],
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&missing_dependency, &interner, call).is_none(),
-        "affix evidence without exact string receiver proof is rejected"
-    );
-
     let (mut wrong_domain, interner, call, receiver) =
         string_affix_call_il(Lang::JavaScript, "startsWith", 1);
     push_receiver_domain_dependency(&mut wrong_domain, receiver, DomainEvidence::Collection);
@@ -193,44 +169,6 @@ fn admitted_string_affix_requires_protocol_pack_and_string_receiver_proof() {
     assert!(
         admitted_library_method_call_at_call(&wrong_domain, &interner, call).is_none(),
         "affix evidence with a non-string receiver domain is rejected"
-    );
-
-    let (mut wrong_pack, interner, call, receiver) =
-        string_affix_call_il(Lang::Python, "startswith", 1);
-    push_string_receiver_dependency(&mut wrong_pack, receiver);
-    wrong_pack.push_evidence(library_api_record_with_provenance_and_arity(
-        1,
-        wrong_pack.node(call).span,
-        contract.id,
-        contract.callee,
-        1,
-        EvidenceStatus::Asserted,
-        &[0],
-        BUILTIN_METHOD_CALL_PROTOCOL_PACK_ID,
-        STRING_AFFIX_PREDICATE_PROTOCOL_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&wrong_pack, &interner, call).is_none(),
-        "string affix evidence under the broad builtin-method pack is rejected"
-    );
-
-    let (mut wrong_producer, interner, call, receiver) =
-        string_affix_call_il(Lang::Python, "startswith", 1);
-    push_string_receiver_dependency(&mut wrong_producer, receiver);
-    wrong_producer.push_evidence(library_api_record_with_provenance_and_arity(
-        1,
-        wrong_producer.node(call).span,
-        contract.id,
-        contract.callee,
-        1,
-        EvidenceStatus::Asserted,
-        &[0],
-        STRING_AFFIX_PREDICATE_PROTOCOL_PACK_ID,
-        "wrong.protocols.string-affix-predicate-api",
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&wrong_producer, &interner, call).is_none(),
-        "string affix evidence with the wrong producer provenance is rejected"
     );
 
     let (mut wrong_direction, interner, call, receiver) =
@@ -301,31 +239,8 @@ fn admitted_string_affix_requires_protocol_pack_and_string_receiver_proof() {
 
 #[test]
 fn admitted_go_namespace_string_affix_requires_string_affix_pack_and_imported_namespace_proof() {
-    let (mut raw_shape, interner, call, receiver) = go_namespace_string_affix_call_il("HasPrefix");
-    push_imported_namespace_dependency(&mut raw_shape, receiver, "strings", 0, Lang::Go);
-    assert!(
-        admitted_library_method_call_at_call(&raw_shape, &interner, call).is_none(),
-        "raw Go strings.HasPrefix shape plus namespace proof is not enough"
-    );
-
     let contract =
         library_method_call_contract(Lang::Go, "HasPrefix", 2).expect("Go HasPrefix contract");
-
-    let (mut missing_dependency, interner, call, _receiver) =
-        go_namespace_string_affix_call_il("HasPrefix");
-    missing_dependency.push_evidence(builtin_method_call_protocol_record(
-        1,
-        missing_dependency.node(call).span,
-        contract,
-        2,
-        EvidenceStatus::Asserted,
-        &[],
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&missing_dependency, &interner, call).is_none(),
-        "Go affix evidence without imported strings namespace proof is rejected"
-    );
-
     let (mut wrong_namespace, interner, call, receiver) =
         go_namespace_string_affix_call_il("HasPrefix");
     let namespace_dependency =
@@ -341,25 +256,6 @@ fn admitted_go_namespace_string_affix_requires_string_affix_pack_and_imported_na
     assert!(
         admitted_library_method_call_at_call(&wrong_namespace, &interner, call).is_none(),
         "Go affix evidence with a wrong imported namespace is rejected"
-    );
-
-    let (mut wrong_pack, interner, call, receiver) = go_namespace_string_affix_call_il("HasPrefix");
-    let namespace_dependency =
-        push_imported_namespace_dependency(&mut wrong_pack, receiver, "strings", 0, Lang::Go);
-    wrong_pack.push_evidence(library_api_record_with_provenance_and_arity(
-        1,
-        wrong_pack.node(call).span,
-        contract.id,
-        contract.callee,
-        2,
-        EvidenceStatus::Asserted,
-        &[namespace_dependency],
-        GO_STDLIB_NAMESPACE_CALL_PACK_ID,
-        GO_STDLIB_NAMESPACE_CALL_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&wrong_pack, &interner, call).is_none(),
-        "Go affix evidence under the old namespace-call pack is rejected"
     );
 
     let (mut wrong_direction, interner, call, receiver) =

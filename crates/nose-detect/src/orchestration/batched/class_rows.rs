@@ -1,7 +1,7 @@
 //! A quotient of the candidate relation, refined by exact scoring inputs.
 //! Members share every bucket, so every outside endpoint sees the entire row
 //! or none of it. Location-dependent exclusions are applied after that relation.
-use super::super::connected_pricing::{path_classes, SeedSelection};
+use super::super::connected_pricing::{path_classes, SeedSelection, SharedFloors};
 use super::DetectionStages;
 use crate::{DetectOptions, Detector, UnitFeat};
 use rayon::prelude::*;
@@ -178,7 +178,7 @@ fn rows(
     let membership = crate::lsh::membership(units.len(), buckets);
     let mut ids = FxHashMap::default();
     let mut rows: Vec<Row> = Vec::new();
-    let mut span_rows: FxHashMap<usize, FxHashMap<usize, usize>> = FxHashMap::default();
+    let mut span_rows = Vec::with_capacity(units.len());
     for (index, memberships) in membership.iter().enumerate() {
         let connected = units[index].connected_tokens.len()
             >= super::super::connected_pricing::MIN_PRODUCT_SEED_NODES;
@@ -198,21 +198,16 @@ fn rows(
             });
         }
         rows[row].members.push(index);
-        *span_rows
-            .entry(spans[index])
-            .or_default()
-            .entry(row)
-            .or_default() += 1;
+        span_rows.push((spans[index], row));
     }
-    for (span, members) in span_rows {
-        if members.values().sum::<usize>() > 1 {
-            for (row, count) in members {
-                rows[row].shared_spans.push((span, count));
+    // This also puts the spans of each row in order.
+    span_rows.par_sort_unstable();
+    for members in span_rows.chunk_by(|a, b| a.0 == b.0) {
+        if members.len() > 1 {
+            for same in members.chunk_by(|a, b| a.1 == b.1) {
+                rows[same[0].1].shared_spans.push((same[0].0, same.len()));
             }
         }
-    }
-    for row in &mut rows {
-        row.shared_spans.sort_unstable();
     }
     let mut bucket_rows = vec![Vec::new(); buckets.len()];
     for (id, row) in rows.iter().enumerate() {
@@ -268,20 +263,21 @@ pub(super) fn score(
         .map(|u| u.connected_tokens.len())
         .collect::<Vec<_>>();
     let path_ids = path_classes(&paths);
-    for row in &mut rows {
+    rows.par_iter_mut().for_each(|row| {
         row.paths = row.members.iter().map(|&id| path_ids[id]).collect();
         row.paths.sort_unstable();
         row.paths.dedup();
         for &unit in &row.members {
             row.by_path.entry(path_ids[unit]).or_default().push(unit);
         }
-    }
+    });
     let outlines = rows.iter().map(Outline::of).collect::<Vec<_>>();
     let sources = PairSources {
         units,
         paths: &path_ids,
         spans,
     };
+    let floors = SharedFloors::new(&path_ids);
     let chunk_size = rows.len().div_ceil(rayon::current_num_threads() * 4).max(1);
     let partials = rows
         .par_chunks(chunk_size)
@@ -291,9 +287,9 @@ pub(super) fn score(
             let mut relations = vec![Vec::new(); chunk.len()];
             let mut scratch = Scratch::new(rows.len());
             let mut neighbors = Vec::new();
-            let mut floors = Vec::new();
+            let mut least = Vec::new();
             let mut memo = FxHashMap::default();
-            let mut seeds = SeedSelection::new(&path_ids, &weights, opts.threshold);
+            let mut seeds = SeedSelection::new(&path_ids, &weights, opts.threshold, &floors);
             for (offset, row) in chunk.iter().enumerate() {
                 let row_id = chunk_id * chunk_size + offset;
                 bucket_rows.collect(
@@ -304,9 +300,9 @@ pub(super) fn score(
                     &mut neighbors,
                 );
                 result.candidate_count += row.candidates(row_id, &neighbors, &rows, &outlines);
-                row.floors(&neighbors, &rows, &outlines, &seeds, opts, &mut floors);
+                row.floors(&neighbors, &rows, &outlines, &seeds, opts, &mut least);
                 let scores = match &prepared {
-                    Some(prepared) => prepared.row_above(row_id, &neighbors, &floors),
+                    Some(prepared) => prepared.row_above(row_id, &neighbors, &least),
                     None => {
                         // Score classes are interchangeable, but source admission is per edge.
                         memo.clear();
@@ -319,7 +315,7 @@ pub(super) fn score(
                     }
                 };
                 for (position, &score) in scores.iter().enumerate() {
-                    if score < floors[position] {
+                    if score < least[position] {
                         continue;
                     }
                     let right_id = neighbors[position];
@@ -347,7 +343,7 @@ pub(super) fn score(
             (result, relations)
         })
         .collect::<Vec<_>>();
-    let seeds = SeedSelection::new(&path_ids, &weights, opts.threshold);
+    let seeds = SeedSelection::new(&path_ids, &weights, opts.threshold, &floors);
     let (mut result, relations) = merged(partials, seeds);
     result.accepted = super::super::accepted::AcceptedPairs::from_rows(
         units,

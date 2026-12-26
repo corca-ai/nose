@@ -2,8 +2,9 @@
 //! they are in the same module of the file.
 use super::*;
 
-const ITEMS: [&str; 12] = [
+const ITEMS: [&str; 13] = [
     "mod_item",
+    "extern_crate_declaration",
     "use_declaration",
     "macro_definition",
     "struct_item",
@@ -38,7 +39,20 @@ pub(super) fn scan(scan: &mut Scan) {
                 }
                 continue;
             }
-            "mod_item" | "impl_item" | "trait_item" if !is_local => {
+            // `mod a;` is in another file, so `a::go` is not of a crate `a`.
+            "mod_item" | "extern_crate_declaration" => {
+                let name = node
+                    .child_by_field_name("alias")
+                    .or(node.child_by_field_name("name"));
+                if let Some(name) = name {
+                    scan.define(around, name, DefinitionKind::Unknown);
+                }
+                if let Some(body) = node.child_by_field_name("body").filter(|_| !is_local) {
+                    scan.open(body, around);
+                }
+                continue;
+            }
+            "impl_item" | "trait_item" if !is_local => {
                 let Some(body) = node.child_by_field_name("body") else {
                     continue;
                 };
@@ -118,7 +132,6 @@ fn attributes(scan: &Scan, node: TsNode) -> u64 {
 /// Note which type a block belongs to, and what is said about its parameters.
 fn open_type(scan: &mut Scan, node: TsNode, scope: usize) {
     let of_type = match node.kind() {
-        "mod_item" => return,
         "impl_item" => node.child_by_field_name("type"),
         _ => node.child_by_field_name("name"),
     };

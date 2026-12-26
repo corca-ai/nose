@@ -12,7 +12,7 @@ declare function observe(): number;
 function variants(xs: unknown[]) {
   const defaulted = xs.map((x = observe()) => x);
   const rest = xs.map((...values) => values);
-  const destructured = xs.map(({ value }) => value);
+  const destructured = xs.map(({ value = observe() }) => value);
   const typed = xs.map((x: number) => x);
   const functionTyped = xs.map((callback: (value: number) => number) => callback);
   const undefinedNamed = xs.map((undefined) => undefined);

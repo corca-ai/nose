@@ -16,6 +16,7 @@ mod every_name;
 mod meaning;
 mod parameters;
 mod parents;
+mod ruby;
 mod same_source;
 
 /// The outer names of a function and the scope that gives them their meaning.
@@ -74,6 +75,19 @@ impl OuterRecorder {
         open.as_mut()
             .map(|names| names.insert((name, how)))
             .is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open(&self) {
+        self.names.replace(Some(FxHashSet::default()));
+    }
+
+    /// What `check` says if no unproven name may pass.
+    pub(super) fn closed(&self, check: impl FnOnce() -> bool) -> bool {
+        let names = self.names.take();
+        let passes = check();
+        self.names.replace(names);
+        passes
     }
 
     pub(super) fn compares_decorators_of(&self, span: Span) -> bool {
@@ -303,7 +317,7 @@ fn is_dunder(name: &[u8]) -> bool {
 
 /// Whether the language gives `name` its meaning, and the file no other one. The `this` of a method
 /// is the object that it is called on, like a parameter; other functions with it are refused.
-fn is_global(il: &Il, name: &str) -> bool {
+pub(super) fn is_global(il: &Il, name: &str) -> bool {
     let js = matches!(il.meta.lang, Lang::JavaScript | Lang::TypeScript);
     js && name == "this"
         || !il.global_names.is_empty()

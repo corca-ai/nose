@@ -1,0 +1,275 @@
+=== ordered append effect branch fragments
+same append_pair_a.ts append_pair_b.ts without append_pair_wrong_order.ts
+same append_temp_pair_a.ts append_temp_pair_b.ts without append_temp_pair_wrong.ts
+same append_chain_pair_a.ts append_chain_pair_b.ts without append_chain_pair_wrong.ts
+apart append_pair_a.ts append_pair_wrong_order.ts
+apart append_pair_a.ts append_pair_wrong_receiver.ts
+apart append_pair_a.ts append_pair_mutated.ts
+apart append_chain_pair_a.ts append_chain_pair_uses_prior.ts
+apart append_chain_pair_a.ts append_chain_pair_forward_ref.ts
+apart append_cond_before.ts function append_cond_after.ts function
+--- append_pair_a.ts
+function appendPairLeft(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    out.push(x + 1);
+    out.push(x + 2);
+  }
+  audit(/opaque/);
+}
+--- append_pair_b.ts
+function appendPairRight(enabled: boolean, dst: number[], y: number): void {
+  if (enabled) {
+    dst.push(1 + y);
+    dst.push(2 + y);
+  }
+  trace(/opaque/);
+}
+--- append_pair_wrong_order.ts
+function appendPairWrongOrder(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    out.push(x + 2);
+    out.push(x + 1);
+  }
+  audit(/opaque/);
+}
+--- append_pair_wrong_receiver.ts
+function appendPairWrongReceiver(flag: boolean, out: number[], other: number[], x: number): void {
+  if (flag) {
+    out.push(x + 1);
+    other.push(x + 2);
+  }
+  audit(/opaque/);
+}
+--- append_pair_mutated.ts
+function appendPairMutated(flag: boolean, out: number[], x: number): void {
+  out.push(0);
+  if (flag) {
+    out.push(x + 1);
+    out.push(x + 2);
+  }
+  audit(/opaque/);
+}
+--- append_temp_pair_a.ts
+function appendTempPairLeft(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    const first = x + 1;
+    out.push(first);
+    out.push(x + 2);
+  }
+  audit(/opaque/);
+}
+--- append_temp_pair_b.ts
+function appendTempPairRight(enabled: boolean, dst: number[], y: number): void {
+  if (enabled) {
+    dst.push(1 + y);
+    dst.push(2 + y);
+  }
+  trace(/opaque/);
+}
+--- append_temp_pair_wrong.ts
+function appendTempPairWrong(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    const first = x + 3;
+    out.push(first);
+    out.push(x + 2);
+  }
+  audit(/opaque/);
+}
+--- append_chain_pair_a.ts
+function appendChainPairLeft(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    const base = x + 1;
+    const first = base * base;
+    out.push(first);
+    out.push(x + 2);
+  }
+  audit(/opaque/);
+}
+--- append_chain_pair_b.ts
+function appendChainPairRight(enabled: boolean, dst: number[], y: number): void {
+  if (enabled) {
+    dst.push((1 + y) * (1 + y));
+    dst.push(2 + y);
+  }
+  trace(/opaque/);
+}
+--- append_chain_pair_wrong.ts
+function appendChainPairWrong(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    const base = x + 1;
+    const first = base + base;
+    out.push(first);
+    out.push(x + 2);
+  }
+  audit(/opaque/);
+}
+--- append_chain_pair_uses_prior.ts
+function appendChainPairUsesPrior(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    const base = x + 1;
+    const first = base * base;
+    out.push(first + base);
+    out.push(x + 2);
+  }
+  audit(/opaque/);
+}
+--- append_chain_pair_forward_ref.ts
+function appendChainPairForwardRef(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    const base = first + 1;
+    const first = x * x;
+    out.push(first);
+    out.push(x + 2);
+  }
+  audit(/opaque/);
+}
+--- append_cond_before.ts
+function appendCondBefore(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    out.push(x + 1);
+  }
+  out.push(x + 2);
+}
+--- append_cond_after.ts
+function appendCondAfter(flag: boolean, out: number[], x: number): void {
+  out.push(x + 2);
+  if (flag) {
+    out.push(x + 1);
+  }
+}
+=== three append effect branch fragments
+same append_three_a.ts append_three_b.ts without append_three_wrong_order.ts
+same append_three_temp_a.ts append_three_temp_b.ts without append_three_temp_wrong.ts
+same append_three_chain_a.ts append_three_chain_b.ts without append_three_chain_wrong.ts
+apart append_three_a.ts append_three_wrong_order.ts
+apart append_three_a.ts append_three_wrong_receiver.ts
+apart append_three_a.ts append_three_mutated.ts
+apart append_three_chain_a.ts append_three_chain_uses_prior.ts
+apart append_three_a.ts append_four_a.ts
+--- append_three_a.ts
+function appendThreeLeft(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    out.push(x + 1);
+    out.push(x + 2);
+    out.push(x + 3);
+  }
+  audit(/opaque/);
+}
+--- append_three_b.ts
+function appendThreeRight(enabled: boolean, dst: number[], y: number): void {
+  if (enabled) {
+    dst.push(1 + y);
+    dst.push(2 + y);
+    dst.push(3 + y);
+  }
+  trace(/opaque/);
+}
+--- append_three_wrong_order.ts
+function appendThreeWrongOrder(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    out.push(x + 1);
+    out.push(x + 3);
+    out.push(x + 2);
+  }
+  audit(/opaque/);
+}
+--- append_three_wrong_receiver.ts
+function appendThreeWrongReceiver(flag: boolean, out: number[], other: number[], x: number): void {
+  if (flag) {
+    out.push(x + 1);
+    out.push(x + 2);
+    other.push(x + 3);
+  }
+  audit(/opaque/);
+}
+--- append_three_mutated.ts
+function appendThreeMutated(flag: boolean, out: number[], x: number): void {
+  out.push(0);
+  if (flag) {
+    out.push(x + 1);
+    out.push(x + 2);
+    out.push(x + 3);
+  }
+  audit(/opaque/);
+}
+--- append_three_temp_a.ts
+function appendThreeTempLeft(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    const first = x + 1;
+    out.push(first * first);
+    out.push(x + 2);
+    out.push(x + 3);
+  }
+  audit(/opaque/);
+}
+--- append_three_temp_b.ts
+function appendThreeTempRight(enabled: boolean, dst: number[], y: number): void {
+  if (enabled) {
+    dst.push((1 + y) * (1 + y));
+    dst.push(2 + y);
+    dst.push(3 + y);
+  }
+  trace(/opaque/);
+}
+--- append_three_temp_wrong.ts
+function appendThreeTempWrong(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    const first = x + 4;
+    out.push(first * first);
+    out.push(x + 2);
+    out.push(x + 3);
+  }
+  audit(/opaque/);
+}
+--- append_three_chain_a.ts
+function appendThreeChainLeft(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    const base = x + 1;
+    const first = base * base;
+    out.push(first);
+    out.push(x + 2);
+    out.push(x + 3);
+  }
+  audit(/opaque/);
+}
+--- append_three_chain_b.ts
+function appendThreeChainRight(enabled: boolean, dst: number[], y: number): void {
+  if (enabled) {
+    dst.push((1 + y) * (1 + y));
+    dst.push(2 + y);
+    dst.push(3 + y);
+  }
+  trace(/opaque/);
+}
+--- append_three_chain_wrong.ts
+function appendThreeChainWrong(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    const base = x + 1;
+    const first = base + base;
+    out.push(first);
+    out.push(x + 2);
+    out.push(x + 3);
+  }
+  audit(/opaque/);
+}
+--- append_three_chain_uses_prior.ts
+function appendThreeChainUsesPrior(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    const base = x + 1;
+    const first = base * base;
+    out.push(first + base);
+    out.push(x + 2);
+    out.push(x + 3);
+  }
+  audit(/opaque/);
+}
+--- append_four_a.ts
+function appendFourLeft(flag: boolean, out: number[], x: number): void {
+  if (flag) {
+    out.push(x + 1);
+    out.push(x + 2);
+    out.push(x + 3);
+    out.push(x + 4);
+  }
+  audit(/opaque/);
+}

@@ -60,3 +60,8 @@ mod whole_file_copies;
 
 #[path = "cli/review_regressions.rs"]
 mod review_regressions;
+
+#[path = "analysis_changes.rs"]
+mod analysis_changes;
+#[path = "exploration_ux.rs"]
+mod exploration_ux;

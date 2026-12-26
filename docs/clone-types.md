@@ -80,6 +80,10 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   in the whole analyzed tree, also if it holds two versions of a library; and types and annotations
   that are spelled the same are the same. A Java method that a parent class of
   another file defines can hide a static import; nose does not see that.
+  In Ruby nose knows classes that the file does not define, as names of the language, and calls on
+  the object itself within one class; `super`, class variables and `eval` are not known.
+- **Tables** such as `const known = new Set(["a", "b"])` count with their contents if the file sets
+  them once and never changes them.
 - **`await`, `yield` and `try`** count with the place where they stand, like a call: they can
   suspend or leave the function. Whether a function is `async`, a generator or `throws` counts too.
   `near` still matches an async function with its sync twin. `async for`, `async with` and `defer`

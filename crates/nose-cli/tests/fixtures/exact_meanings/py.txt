@@ -390,3 +390,195 @@ def bb(x, by):
  if n > 10:
   return n - by
  return n
+=== same: annotated rest
+from m import go
+def aa(k, *args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+---
+from m import go
+def bb(k, *args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+=== other: rest and list
+from m import go
+def aa(k, *args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+---
+from m import go
+def bb(k, args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+=== other: rest and keywords
+from m import go
+def aa(k, *args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+---
+from m import go
+def bb(k, **args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+=== same: annotated and plain rest
+from m import go
+def aa(k, *args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+---
+from m import go
+def bb(k, *args):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+=== other: imports of a caught class
+from a import E
+def aa(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+---
+from b import E
+def bb(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+=== same: caught class
+from a import E
+def aa(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+---
+from a import E
+def bb(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+=== same: caught class of the language
+def aa(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except KeyError:
+        x.stop(y)
+        return 3
+---
+def bb(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except KeyError:
+        x.stop(y)
+        return 3
+=== other: caught classes of two files
+class E(Exception): a = 1
+def aa(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+---
+class E(KeyError): a = 1
+def bb(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+=== other: caught class of two modules
+from a import m
+def aa(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except m.E:
+        x.stop(y)
+        return 3
+---
+from b import m
+def bb(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except m.E:
+        x.stop(y)
+        return 3
+=== same: same set
+tab = {"x", "y"}
+def aa(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2
+---
+tab = {"x", "y"}
+def bb(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2
+=== other: another set
+tab = {"x", "y"}
+def aa(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2
+---
+tab = {"x", "z"}
+def bb(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2
+=== other: other values of a dict
+tab = {"x": 1}
+def aa(a, b):
+    if tab.get(a) == b:
+        return b * 3 + 1
+    return b - 2
+---
+tab = {"x": 2}
+def bb(a, b):
+    if tab.get(a) == b:
+        return b * 3 + 1
+    return b - 2
+=== other: sets of variables
+tab = set(one)
+def aa(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2
+---
+tab = set(two)
+def bb(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2

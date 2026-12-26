@@ -109,98 +109,23 @@ fn push_java_math_dependencies(il: &mut Il, call: NodeId, math: NodeId) -> Vec<u
 
 #[test]
 fn admitted_rust_scalar_integer_method_requires_integer_method_builtin_pack_provenance() {
-    let (mut raw_shape, interner, call, receiver) = rust_integer_method_call_il("clamp", 2);
-    push_integer_receiver_dependency(&mut raw_shape, receiver);
-    assert!(
-        admitted_scalar_integer_method_at_call(&raw_shape, &interner, call).is_none(),
-        "raw Rust integer method shape plus integer receiver proof is not enough"
-    );
-
     let contract =
         library_scalar_integer_method_contract(Lang::Rust, "clamp", 2).expect("clamp contract");
 
-    let (mut missing_dependency, interner, call, _receiver) =
-        rust_integer_method_call_il("clamp", 2);
-    missing_dependency.push_evidence(rust_stdlib_integer_method_record(
+    let (mut il, interner, call, receiver) = rust_integer_method_call_il("clamp", 2);
+    push_integer_receiver_dependency(&mut il, receiver);
+    let record = rust_stdlib_integer_method_record(
         1,
-        missing_dependency.node(call).span,
-        contract.id,
-        contract.callee,
-        2,
-        EvidenceStatus::Asserted,
-        &[],
-    ));
-    assert!(
-        admitted_scalar_integer_method_at_call(&missing_dependency, &interner, call).is_none(),
-        "same-span Rust integer method evidence without integer receiver proof is rejected"
-    );
-
-    let (mut wrong_pack, interner, call, receiver) = rust_integer_method_call_il("clamp", 2);
-    push_integer_receiver_dependency(&mut wrong_pack, receiver);
-    wrong_pack.push_evidence(library_api_record_with_provenance_and_arity(
-        1,
-        wrong_pack.node(call).span,
-        contract.id,
-        contract.callee,
-        2,
-        EvidenceStatus::Asserted,
-        &[0],
-        BUILTIN_COMPAT_PACK_ID,
-        RUST_STDLIB_INTEGER_METHOD_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_scalar_integer_method_at_call(&wrong_pack, &interner, call).is_none(),
-        "Rust integer method evidence under the compatibility pack is rejected"
-    );
-
-    let (mut wrong_producer, interner, call, receiver) = rust_integer_method_call_il("clamp", 2);
-    push_integer_receiver_dependency(&mut wrong_producer, receiver);
-    wrong_producer.push_evidence(library_api_record_with_provenance_and_arity(
-        1,
-        wrong_producer.node(call).span,
-        contract.id,
-        contract.callee,
-        2,
-        EvidenceStatus::Asserted,
-        &[0],
-        RUST_STDLIB_INTEGER_METHOD_PACK_ID,
-        "wrong.rust.stdlib.integer-method-api",
-    ));
-    assert!(
-        admitted_scalar_integer_method_at_call(&wrong_producer, &interner, call).is_none(),
-        "Rust integer method evidence with the wrong producer is rejected"
-    );
-
-    let (mut wrong_emitter, interner, call, receiver) = rust_integer_method_call_il("clamp", 2);
-    push_integer_receiver_dependency(&mut wrong_emitter, receiver);
-    let mut external_record = rust_stdlib_integer_method_record(
-        1,
-        wrong_emitter.node(call).span,
+        il.node(call).span,
         contract.id,
         contract.callee,
         2,
         EvidenceStatus::Asserted,
         &[0],
     );
-    external_record.provenance.emitter = EvidenceEmitter::External;
-    wrong_emitter.push_evidence(external_record);
-    assert!(
-        admitted_scalar_integer_method_at_call(&wrong_emitter, &interner, call).is_none(),
-        "Rust integer method evidence from an external emitter is rejected"
-    );
-
-    let (mut admitted, interner, call, receiver) = rust_integer_method_call_il("clamp", 2);
-    push_integer_receiver_dependency(&mut admitted, receiver);
-    admitted.push_evidence(rust_stdlib_integer_method_record(
-        1,
-        admitted.node(call).span,
-        contract.id,
-        contract.callee,
-        2,
-        EvidenceStatus::Asserted,
-        &[0],
-    ));
-    let occurrence = admitted_scalar_integer_method_at_call(&admitted, &interner, call).unwrap();
+    let occurrence = admitted_with_provenance(&mut il, record, |il| {
+        admitted_scalar_integer_method_at_call(il, &interner, call)
+    });
     assert_eq!(
         occurrence.contract.id,
         LibraryApiContractId::ScalarIntegerMethod(ScalarIntegerMethod::Clamp)
@@ -214,7 +139,7 @@ fn assert_admitted_java_math_method(method: &str, arg_count: usize, semantic: Sc
     let dependencies = push_java_math_dependencies(&mut il, call, math);
     let contract = library_scalar_integer_method_contract(Lang::Java, method, arg_count)
         .expect("Java Math scalar integer contract");
-    il.push_evidence(java_stdlib_math_record(
+    let record = java_stdlib_math_record(
         10,
         il.node(call).span,
         contract.id,
@@ -222,8 +147,10 @@ fn assert_admitted_java_math_method(method: &str, arg_count: usize, semantic: Sc
         arg_count as u16,
         EvidenceStatus::Asserted,
         &dependencies,
-    ));
-    let occurrence = admitted_scalar_integer_method_at_call(&il, &interner, call).unwrap();
+    );
+    let occurrence = admitted_with_provenance(&mut il, record, |il| {
+        admitted_scalar_integer_method_at_call(il, &interner, call)
+    });
     assert_eq!(
         occurrence.contract.id,
         LibraryApiContractId::ScalarIntegerMethod(semantic)
@@ -234,31 +161,8 @@ fn assert_admitted_java_math_method(method: &str, arg_count: usize, semantic: Sc
 
 #[test]
 fn admitted_java_scalar_integer_method_requires_math_builtin_pack_provenance() {
-    let (mut raw_shape, interner, call, math) = java_math_call_il("abs", 1);
-    push_java_math_receiver_dependency(&mut raw_shape, math);
-    assert!(
-        admitted_scalar_integer_method_at_call(&raw_shape, &interner, call).is_none(),
-        "raw Java Math method shape plus unshadowed Math proof is not enough"
-    );
-
     let contract = library_scalar_integer_method_contract(Lang::Java, "abs", 1)
         .expect("Java Math.abs contract");
-
-    let (mut missing_dependency, interner, call, _math) = java_math_call_il("abs", 1);
-    missing_dependency.push_evidence(java_stdlib_math_record(
-        1,
-        missing_dependency.node(call).span,
-        contract.id,
-        contract.callee,
-        1,
-        EvidenceStatus::Asserted,
-        &[],
-    ));
-    assert!(
-        admitted_scalar_integer_method_at_call(&missing_dependency, &interner, call).is_none(),
-        "Java Math evidence without unshadowed Math proof is rejected"
-    );
-
     let (mut missing_arg_domain, interner, call, math) = java_math_call_il("abs", 1);
     push_java_math_receiver_dependency(&mut missing_arg_domain, math);
     missing_arg_domain.push_evidence(java_stdlib_math_record(
@@ -273,58 +177,6 @@ fn admitted_java_scalar_integer_method_requires_math_builtin_pack_provenance() {
     assert!(
         admitted_scalar_integer_method_at_call(&missing_arg_domain, &interner, call).is_none(),
         "Java Math evidence without integer-domain argument proof is rejected"
-    );
-
-    let (mut wrong_pack, interner, call, math) = java_math_call_il("abs", 1);
-    let dependencies = push_java_math_dependencies(&mut wrong_pack, call, math);
-    wrong_pack.push_evidence(library_api_record_with_provenance(
-        10,
-        wrong_pack.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &dependencies,
-        BUILTIN_COMPAT_PACK_ID,
-        JAVA_STDLIB_MATH_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_scalar_integer_method_at_call(&wrong_pack, &interner, call).is_none(),
-        "Java Math evidence under the compatibility pack is rejected"
-    );
-
-    let (mut wrong_producer, interner, call, math) = java_math_call_il("abs", 1);
-    let dependencies = push_java_math_dependencies(&mut wrong_producer, call, math);
-    wrong_producer.push_evidence(library_api_record_with_provenance(
-        10,
-        wrong_producer.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &dependencies,
-        JAVA_STDLIB_MATH_PACK_ID,
-        "wrong.java.stdlib.math-api",
-    ));
-    assert!(
-        admitted_scalar_integer_method_at_call(&wrong_producer, &interner, call).is_none(),
-        "Java Math evidence with the wrong producer is rejected"
-    );
-
-    let (mut wrong_emitter, interner, call, math) = java_math_call_il("abs", 1);
-    let dependencies = push_java_math_dependencies(&mut wrong_emitter, call, math);
-    let mut external_record = java_stdlib_math_record(
-        10,
-        wrong_emitter.node(call).span,
-        contract.id,
-        contract.callee,
-        1,
-        EvidenceStatus::Asserted,
-        &dependencies,
-    );
-    external_record.provenance.emitter = EvidenceEmitter::External;
-    wrong_emitter.push_evidence(external_record);
-    assert!(
-        admitted_scalar_integer_method_at_call(&wrong_emitter, &interner, call).is_none(),
-        "Java Math evidence from an external emitter is rejected"
     );
 
     assert_admitted_java_math_method("abs", 1, ScalarIntegerMethod::Abs);

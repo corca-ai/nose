@@ -15,6 +15,7 @@ mod globals;
 mod imports;
 mod jsx;
 mod keyed_parameters;
+mod node_timers;
 mod operators;
 mod outer_names;
 mod record_guard;

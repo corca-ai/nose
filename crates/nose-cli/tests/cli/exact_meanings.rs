@@ -11,7 +11,8 @@ struct Pair<'a> {
 }
 
 fn pairs(text: &str) -> Vec<Pair<'_>> {
-    let cases = text.split("=== ").skip(1);
+    let text = text.strip_prefix("=== ").unwrap();
+    let cases = text.split("\n=== ");
     let pairs = cases.map(|case| {
         let (title, sources) = case.split_once('\n').unwrap();
         let (aa, bb) = sources.split_once("\n---\n").unwrap();

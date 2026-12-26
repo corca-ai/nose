@@ -108,15 +108,16 @@ fn assert_admitted_map_key_view(lang: Lang, method: &str, expected: MapKeyViewKi
     let (mut il, interner, call, _callee, receiver) = map_key_view_call_il(lang, method, 0);
     push_map_receiver_dependency(&mut il, receiver);
     let contract = library_map_key_view_contract(lang, method, 0).expect("map-key-view contract");
-    il.push_evidence(map_key_view_protocol_record(
+    let record = map_key_view_protocol_record(
         1,
         il.node(call).span,
         contract,
         EvidenceStatus::Asserted,
         &[0],
-    ));
-
-    let occurrence = admitted_map_key_view_at_call(&il, &interner, call).unwrap();
+    );
+    let occurrence = admitted_with_provenance(&mut il, record, |il| {
+        admitted_map_key_view_at_call(il, &interner, call)
+    });
     assert_eq!(
         occurrence.contract.id,
         LibraryApiContractId::MapKeyView(expected)
@@ -219,84 +220,6 @@ fn admitted_object_keys_key_view_requires_object_argument_proof() {
 
 #[test]
 fn admitted_map_key_view_requires_protocol_pack_provenance() {
-    let (mut raw_shape, interner, call, _callee, receiver) =
-        map_key_view_call_il(Lang::TypeScript, "keys", 0);
-    push_map_receiver_dependency(&mut raw_shape, receiver);
-    assert!(
-        admitted_map_key_view_at_call(&raw_shape, &interner, call).is_none(),
-        "raw map.keys() shape plus map receiver proof is not enough"
-    );
-
-    let contract = library_map_key_view_contract(Lang::TypeScript, "keys", 0)
-        .expect("TypeScript map-key-view contract");
-
-    let (mut missing_dependency, interner, call, _callee, _receiver) =
-        map_key_view_call_il(Lang::TypeScript, "keys", 0);
-    missing_dependency.push_evidence(map_key_view_protocol_record(
-        1,
-        missing_dependency.node(call).span,
-        contract,
-        EvidenceStatus::Asserted,
-        &[],
-    ));
-    assert!(
-        admitted_map_key_view_at_call(&missing_dependency, &interner, call).is_none(),
-        "map-key-view evidence without map receiver proof is rejected"
-    );
-
-    let (mut wrong_pack, interner, call, _callee, receiver) =
-        map_key_view_call_il(Lang::TypeScript, "keys", 0);
-    push_map_receiver_dependency(&mut wrong_pack, receiver);
-    wrong_pack.push_evidence(library_api_record_with_provenance(
-        1,
-        wrong_pack.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[0],
-        BUILTIN_COMPAT_PACK_ID,
-        MAP_KEY_VIEW_PROTOCOL_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_map_key_view_at_call(&wrong_pack, &interner, call).is_none(),
-        "map-key-view evidence under the compatibility pack is rejected"
-    );
-
-    let (mut wrong_producer, interner, call, _callee, receiver) =
-        map_key_view_call_il(Lang::TypeScript, "keys", 0);
-    push_map_receiver_dependency(&mut wrong_producer, receiver);
-    wrong_producer.push_evidence(library_api_record_with_provenance(
-        1,
-        wrong_producer.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[0],
-        MAP_KEY_VIEW_PROTOCOL_PACK_ID,
-        "wrong.protocols.map-key-view-api",
-    ));
-    assert!(
-        admitted_map_key_view_at_call(&wrong_producer, &interner, call).is_none(),
-        "map-key-view evidence with the wrong producer is rejected"
-    );
-
-    let (mut wrong_emitter, interner, call, _callee, receiver) =
-        map_key_view_call_il(Lang::TypeScript, "keys", 0);
-    push_map_receiver_dependency(&mut wrong_emitter, receiver);
-    let mut external_record = map_key_view_protocol_record(
-        1,
-        wrong_emitter.node(call).span,
-        contract,
-        EvidenceStatus::Asserted,
-        &[0],
-    );
-    external_record.provenance.emitter = EvidenceEmitter::External;
-    wrong_emitter.push_evidence(external_record);
-    assert!(
-        admitted_map_key_view_at_call(&wrong_emitter, &interner, call).is_none(),
-        "map-key-view evidence from an external emitter is rejected"
-    );
-
     assert_admitted_map_key_view(Lang::Python, "keys", MapKeyViewKind::Collection);
     assert_admitted_map_key_view(Lang::Ruby, "keys", MapKeyViewKind::Collection);
     assert_admitted_map_key_view(Lang::Java, "keySet", MapKeyViewKind::Collection);

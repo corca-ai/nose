@@ -44,91 +44,22 @@ fn push_regex_literal_dependency(il: &mut Il, regex: NodeId) {
 
 #[test]
 fn admitted_regex_test_resolver_requires_regex_builtin_pack_provenance() {
-    let (il, interner, call, _callee, _regex) = js_regex_test_call_il();
-    assert!(
-        admitted_regex_test_at_call(&il, &interner, call).is_none(),
-        "raw regex .test(...) shape alone must not admit builtin regex semantics"
-    );
-
     let contract =
         library_regex_test_contract(Lang::JavaScript, "test", 1).expect("regex test contract");
 
-    let (mut missing_dependency, interner, call, _callee, _regex) = js_regex_test_call_il();
-    missing_dependency.push_evidence(js_like_builtin_regex_record(
-        0,
-        missing_dependency.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[],
-    ));
-    assert!(
-        admitted_regex_test_at_call(&missing_dependency, &interner, call).is_none(),
-        "same-span regex .test evidence without regex-literal dependency is rejected"
-    );
-
-    let (mut wrong_pack, interner, call, _callee, regex) = js_regex_test_call_il();
-    push_regex_literal_dependency(&mut wrong_pack, regex);
-    wrong_pack.push_evidence(library_api_record_with_provenance(
+    let (mut il, interner, call, callee, regex) = js_regex_test_call_il();
+    push_regex_literal_dependency(&mut il, regex);
+    let record = js_like_builtin_regex_record(
         1,
-        wrong_pack.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[0],
-        BUILTIN_COMPAT_PACK_ID,
-        JS_LIKE_BUILTIN_REGEX_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_regex_test_at_call(&wrong_pack, &interner, call).is_none(),
-        "regex .test evidence under the compatibility pack is rejected"
-    );
-
-    let (mut wrong_producer, interner, call, _callee, regex) = js_regex_test_call_il();
-    push_regex_literal_dependency(&mut wrong_producer, regex);
-    wrong_producer.push_evidence(library_api_record_with_provenance(
-        1,
-        wrong_producer.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[0],
-        JS_LIKE_BUILTIN_REGEX_PACK_ID,
-        "wrong.javascript.builtins.regex-api",
-    ));
-    assert!(
-        admitted_regex_test_at_call(&wrong_producer, &interner, call).is_none(),
-        "regex .test evidence with the wrong producer is rejected"
-    );
-
-    let (mut wrong_emitter, interner, call, _callee, regex) = js_regex_test_call_il();
-    push_regex_literal_dependency(&mut wrong_emitter, regex);
-    let mut external_record = js_like_builtin_regex_record(
-        1,
-        wrong_emitter.node(call).span,
+        il.node(call).span,
         contract.id,
         contract.callee,
         EvidenceStatus::Asserted,
         &[0],
     );
-    external_record.provenance.emitter = EvidenceEmitter::External;
-    wrong_emitter.push_evidence(external_record);
-    assert!(
-        admitted_regex_test_at_call(&wrong_emitter, &interner, call).is_none(),
-        "regex .test evidence from an external emitter is rejected"
-    );
-
-    let (mut admitted, interner, call, callee, regex) = js_regex_test_call_il();
-    push_regex_literal_dependency(&mut admitted, regex);
-    admitted.push_evidence(js_like_builtin_regex_record(
-        1,
-        admitted.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[0],
-    ));
-    let occurrence = admitted_regex_test_at_call(&admitted, &interner, call).unwrap();
+    let occurrence = admitted_with_provenance(&mut il, record, |il| {
+        admitted_regex_test_at_call(il, &interner, call)
+    });
     assert_eq!(occurrence.contract.id, LibraryApiContractId::RegexTest);
     assert_eq!(occurrence.callee, callee);
     assert_eq!(occurrence.receiver, Some(regex));

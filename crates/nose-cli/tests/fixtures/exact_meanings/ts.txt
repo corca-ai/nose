@@ -340,3 +340,227 @@ export class bbx {
   return n;
  }
 }
+=== same: taken apart
+import { go } from "m";
+export function aa({ a, b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+---
+import { go } from "m";
+export function bb({ a, b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+=== same: taken apart by name
+import { go } from "m";
+export function aa({ a, b }: T) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+---
+import { go } from "m";
+export function bb({ a: a, b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+=== other: taken apart crosswise
+import { go } from "m";
+export function aa({ a, b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+---
+import { go } from "m";
+export function bb({ b: a, a: b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+=== other: taken apart and plain
+import { go } from "m";
+export function aa({ a, b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+---
+import { go } from "m";
+export function bb(a, b) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+=== other: which one is taken apart
+import { go } from "m";
+export function aa({ a }, b) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+---
+import { go } from "m";
+export function bb(a, { b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+=== other: two taken apart
+import { go } from "m";
+export function aa({ a, b }, { c }) {
+  const n = go(a, b, c) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+---
+import { go } from "m";
+export function bb({ a, c }, { b }) {
+  const n = go(a, b, c) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+=== other: taken apart with a default
+import { go } from "m";
+export function aa({ a = 1, b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+---
+import { go } from "m";
+export function bb({ a = 2, b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+=== other: taken apart with a rest
+import { go } from "m";
+export function aa({ a, ...b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+---
+import { go } from "m";
+export function bb({ a, b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+=== other: list and object
+import { go } from "m";
+export function aa([a, b]) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+---
+import { go } from "m";
+export function bb({ a, b }) {
+  const n = go(a, b) * 3;
+  if (n > 10) { return n - a; }
+  return n + b;
+}
+=== same: same set
+const tab = new Set(["x", "y"]);
+export function aa(a: string, b: number) {
+  if (tab.has(a)) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}
+---
+const tab = new Set(["x", "y"]);
+export function bb(a: string, b: number) {
+  if (tab.has(a)) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}
+=== other: another set
+const tab = new Set(["x", "y"]);
+export function aa(a: string, b: number) {
+  if (tab.has(a)) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}
+---
+const tab = new Set(["x", "z"]);
+export function bb(a: string, b: number) {
+  if (tab.has(a)) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}
+=== other: changed sets
+const tab = new Set(["x", "y"]);
+export function aa(a: string, b: number) {
+  if (tab.has(a)) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}
+tab.add("z");
+---
+const tab = new Set(["x", "y"]);
+export function bb(a: string, b: number) {
+  if (tab.has(a)) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}
+tab.add("k");
+=== other: sets of variables
+const tab = new Set(one);
+export function aa(a: string, b: number) {
+  if (tab.has(a)) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}
+---
+const tab = new Set(two);
+export function bb(a: string, b: number) {
+  if (tab.has(a)) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}
+=== other: another map
+const tab = new Map([["x", 1]]);
+export function aa(a: string, b: number) {
+  if (tab.has(a)) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}
+---
+const tab = new Map([["y", 1]]);
+export function bb(a: string, b: number) {
+  if (tab.has(a)) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}
+=== other: other values of a map
+const tab = new Map([["x", 1]]);
+export function aa(a: string, b: number) {
+  if (tab.get(a) === b) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}
+---
+const tab = new Map([["x", 2]]);
+export function bb(a: string, b: number) {
+  if (tab.get(a) === b) {
+    return b * 3 + 1;
+  }
+  return b - 2;
+}

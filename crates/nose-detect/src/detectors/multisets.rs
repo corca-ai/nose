@@ -120,12 +120,14 @@ impl<T: Copy + Default> Lists<T> {
     }
 }
 
-fn common_features(bits: &Bits) -> impl Iterator<Item = u32> + Clone + '_ {
-    (0..COMMON).filter(|&it| has(bits, it))
-}
-
-fn has(bits: &Bits, feature: u32) -> bool {
-    bits[feature as usize / 64] >> (feature % 64) & 1 == 1
+/// The numbers of the bits that are set, in order.
+fn common_features(bits: &Bits) -> impl Iterator<Item = u32> + Clone {
+    (0u32..).step_by(64).zip(*bits).flat_map(|(first, word)| {
+        let is_left = |&word: &u64| word != 0;
+        let rest = Some(word).filter(is_left);
+        let rest = std::iter::successors(rest, move |word| Some(word & (word - 1)).filter(is_left));
+        rest.map(move |word| first + word.trailing_zeros())
+    })
 }
 
 impl Multisets {
@@ -189,13 +191,18 @@ impl Multisets {
             .take_while(is_usual)
             .count()
             .min(COMMON as usize) as u32;
+        let mut usual_bits = Bits::default();
+        for feature in 0..usual {
+            usual_bits[feature as usize / 64] |= 1 << (feature % 64);
+        }
         let by_class = 0..distinct.len();
         let members = by_class.clone().flat_map(|class| {
             // Those that nearly all have are noted by who lacks them.
-            let bits = &common[class];
-            let noted = move |&it: &u32| has(bits, it) != (it < usual);
-            let features = (0..COMMON.min(uses.len() as u32)).filter(noted);
-            let features = features.chain(rare.of(class).iter().copied());
+            let mut noted = common[class];
+            for (word, usual) in noted.iter_mut().zip(usual_bits) {
+                *word ^= usual;
+            }
+            let features = common_features(&noted).chain(rare.of(class).iter().copied());
             features.map(move |feature| (feature, class as u32))
         });
         let members = Lists::sorted_into(uses.len(), members);

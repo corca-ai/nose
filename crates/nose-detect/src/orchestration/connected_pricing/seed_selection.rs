@@ -3,6 +3,7 @@ use super::ScoredCandidate;
 use rustc_hash::FxHashMap;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub(in crate::orchestration) const MIN_PRODUCT_SEED_NODES: usize = 18;
 const GENERAL: usize = 2_048;
@@ -83,6 +84,35 @@ impl<T> Top<T> {
     }
 }
 
+/// Scores that the final selection does not go below, whichever part of the pairs shows it: when a
+/// part has enough pairs of at least some score, a pair with a lower one is not among the best.
+pub(in crate::orchestration) struct SharedFloors {
+    /// The bits of scores. These are not negative, so their bits have the same order.
+    general: AtomicU64,
+    /// By file, for pairs with another file.
+    cross: Vec<AtomicU64>,
+}
+
+impl SharedFloors {
+    pub(in crate::orchestration) fn new(paths: &[usize]) -> Self {
+        let count = paths.iter().max().map_or(0, |id| id + 1);
+        Self {
+            general: AtomicU64::new(0),
+            cross: (0..count).map(|_| AtomicU64::new(0)).collect(),
+        }
+    }
+
+    fn get(floor: &AtomicU64) -> f64 {
+        f64::from_bits(floor.load(Relaxed))
+    }
+
+    fn raise(floor: &AtomicU64, score: f64) {
+        if score > Self::get(floor) {
+            floor.fetch_max(score.to_bits(), Relaxed);
+        }
+    }
+}
+
 /// What [`SeedSelection::may_select`] asks of the pairs of one row with others.
 pub(in crate::orchestration) struct Floors<'s, 'a, T> {
     seeds: &'s SeedSelection<'a, T>,
@@ -96,7 +126,7 @@ impl<T: Copy> Floors<'_, '_, T> {
     pub(in crate::orchestration) fn with(&self, ordinal: (usize, usize), right: &[usize]) -> f64 {
         let seeds = self.seeds;
         right.iter().fold(self.any, |floor, &path| {
-            let floor = floor.min(seeds.cross_floors[path]);
+            let floor = floor.min(SharedFloors::get(&seeds.shared.cross[path]));
             let is_shared = match self.left {
                 &[left] => left == path,
                 left => left.binary_search(&path).is_ok(),
@@ -118,12 +148,11 @@ pub(in crate::orchestration) struct SeedSelection<'a, T> {
     paths: &'a [usize],
     weights: &'a [usize],
     threshold: f64,
+    shared: &'a SharedFloors,
     general: Top<T>,
     nested: Top<T>,
     same: Vec<Top<T>>,
     cross: Vec<Top<T>>,
-    /// The [`Top::floor`] of each in `cross`, which every pair of rows asks for.
-    cross_floors: Vec<f64>,
     nested_by_file: Vec<Top<T>>,
 }
 
@@ -132,28 +161,32 @@ impl<'a, T: Copy> SeedSelection<'a, T> {
         paths: &'a [usize],
         weights: &'a [usize],
         threshold: f64,
+        shared: &'a SharedFloors,
     ) -> Self {
-        let count = paths.iter().max().map_or(0, |id| id + 1);
+        let count = shared.cross.len();
         let per_file = |cap| (0..count).map(|_| Top::new(cap)).collect();
         Self {
             paths,
             weights,
             threshold,
+            shared,
             general: Top::new(GENERAL),
             nested: Top::new(NESTED),
             same: per_file(SCORED_PER_FILE),
             cross: per_file(SCORED_PER_FILE),
-            cross_floors: vec![f64::NEG_INFINITY; count],
             nested_by_file: per_file(NESTED_PER_FILE),
         }
     }
 
     pub(in crate::orchestration) fn floors<'s>(&'s self, left: &'s [usize]) -> Floors<'s, 'a, T> {
-        let cross = left.iter().map(|&path| self.cross_floors[path]);
+        let shared = self.shared;
+        let cross = left.iter().map(|&path| &shared.cross[path]);
         Floors {
             seeds: self,
             left,
-            any: cross.fold(self.general.floor(), f64::min),
+            any: cross.fold(SharedFloors::get(&shared.general), |floor, cross| {
+                floor.min(SharedFloors::get(cross))
+            }),
         }
     }
 
@@ -210,12 +243,13 @@ impl<'a, T: Copy> SeedSelection<'a, T> {
                 payload,
             };
             self.general.push(entry);
+            SharedFloors::raise(&self.shared.general, self.general.floor());
             if left == right {
                 self.same[left].push(entry);
             } else {
                 for path in [left, right] {
                     self.cross[path].push(entry);
-                    self.cross_floors[path] = self.cross[path].floor();
+                    SharedFloors::raise(&self.shared.cross[path], self.cross[path].floor());
                 }
             }
         } else if candidate.ordinary_score.is_none() {

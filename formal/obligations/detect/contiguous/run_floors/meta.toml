@@ -1,0 +1,36 @@
+id = "detect.contiguous.run_floors"
+kind = "structural-invariant"
+summary = "The bound that spares the copy search a start position drops no run that would be reported."
+
+[claim]
+id = "nose.claim.detect.contiguous.run_floors"
+
+[theorem]
+status = "proven"
+statement = "If a run is long enough, covers enough lines and computes something, then the bound at its start lets it pass, whatever lines its tokens cover."
+model = "Lean folds the tokens from the start of a block to the end of the file, and those of the run, with the same minimum, maximum and disjunction."
+
+[preconditions.bounds_of_the_block]
+kind = "runtime"
+status = "empirical"
+summary = "The Rust table must hold, for each block, the fold over the tokens from its start to the end of the file."
+evidence = ["crates/nose-detect/src/contiguous/run_floors.rs"]
+
+[product]
+surface = "structural-invariant"
+guarantee = "Skipping a start position saves work and never loses a copied run."
+
+[evidence]
+executable_tests = ["crates/nose-detect/src/contiguous/run_floors.rs"]
+counterexamples = []
+
+[rust]
+files = ["crates/nose-detect/src/contiguous/run_floors.rs"]
+symbols = ["RunFloors", "could_match"]
+
+[lean]
+proof = "Proof.lean"
+theorems = [
+  "NoseRunFloors.block_covers_run",
+  "NoseRunFloors.never_drops_a_run",
+]

@@ -98,9 +98,9 @@ pub(crate) use outer::outer_names;
 pub(crate) use outer::OuterNames;
 use outer::OuterRecorder;
 use primitives::{
-    exact_literal_safe, strict_exact_known_raw, strict_exact_nullish_global_safe,
-    strict_exact_own_static, strict_exact_rust_option_none_safe, strict_exact_safe_seq,
-    strict_exact_safe_var, strict_exact_slices, strict_exact_unpacks,
+    caught_names, exact_literal_safe, strict_exact_class_variable, strict_exact_known_raw,
+    strict_exact_nullish_global_safe, strict_exact_own_static, strict_exact_rust_option_none_safe,
+    strict_exact_safe_seq, strict_exact_safe_var, strict_exact_slices, strict_exact_unpacks,
 };
 use static_index::{
     strict_exact_static_index_membership_safe, strict_exact_static_non_float_collection,

@@ -35,7 +35,7 @@ pub(super) struct Meaning {
 }
 
 impl Meaning {
-    fn constant(hash: u64) -> Self {
+    pub(super) fn constant(hash: u64) -> Self {
         Self {
             hash,
             is_constant: true,
@@ -102,6 +102,7 @@ impl<'a> Lookup<'a> {
                 ..Meaning::constant(parents)
             }),
             (_, "super" | "Self") => None,
+            (Lang::Ruby, _) => self.ruby(root, name),
             (Lang::Rust, _) if name.contains("::") => self.rust_path(root, name),
             _ => self.named(root, name),
         }
@@ -205,7 +206,7 @@ impl<'a> Lookup<'a> {
             .map(|node| self.range(node))
     }
 
-    fn defined(&self, scope: &NameScope, definitions: &[Definition]) -> Option<Meaning> {
+    pub(super) fn defined(&self, scope: &NameScope, definitions: &[Definition]) -> Option<Meaning> {
         let mut all = Meaning::constant(0);
         for definition in definitions {
             let one = match definition.kind {
@@ -341,6 +342,32 @@ impl<'a> Lookup<'a> {
         }
     }
 
+    /// What the path means if `name`, its first part, can only be a crate.
+    fn of_crate(&self, root: NodeId, name: &str, path: &str) -> Option<u64> {
+        let is_name = name.starts_with(|c: char| c.is_lowercase());
+        if !is_name
+            || matches!(name, "crate" | "self" | "super")
+            || is_language_name(Lang::Rust, name)
+        {
+            return None;
+        }
+        let name = stable_symbol_hash(name);
+        let mut hash = stable_symbol_hash(path);
+        for scope in scopes_around(&self.il.name_scopes, self.range(root)) {
+            if scope.owner != 0 {
+                continue;
+            }
+            match scope.beyond {
+                _ if !scope.definitions(name).is_empty() => return None,
+                Beyond::Nowhere => {}
+                // An import of everything can bring a module of the name.
+                Beyond::From(imports) => hash = unread_hash(hash, imports),
+                Beyond::Unknown | Beyond::Directory(_) => return None,
+            }
+        }
+        Some(hash)
+    }
+
     /// `Type::name` with a type of the file, of the standard library or of the language.
     fn rust_path(&self, root: NodeId, path: &str) -> Option<Meaning> {
         let (first, rest) = path.split_once("::")?;
@@ -371,6 +398,9 @@ impl<'a> Lookup<'a> {
                     return self.defined(block, definitions);
                 }
             }
+        }
+        if let Some(of_crate) = self.of_crate(root, first, path) {
+            return Some(Meaning::constant(of_crate));
         }
         let of_type = self.named(root, first)?;
         // `Kind::Variant` is part of the type; `Kind::parse` could stand in any file.

@@ -1,15 +1,14 @@
 use super::expressions::lower_expr;
+use super::node_timers::record_commonjs_node_timers_promise_import_bindings;
 use super::outer_names::with_outer_names;
-use super::shadowing::js_binding_shadows_at;
 use super::syntax::static_string_key;
 use super::{lower_block, lower_stmt};
-use crate::lower::{first_named_non_comment, last_named_non_comment, Lowering};
+use crate::lower::{first_named_non_comment, is_trivia, last_named_non_comment, Lowering};
 use crate::tree_sitter_ext::child_at;
 use nose_il::{
-    stable_symbol_hash, EvidenceAnchor, EvidenceKind, LitClass, NodeId, NodeKind, Payload,
-    RegionKind, SourceBindingKind, SourceFactKind, SourceGranularity, SourceProtocolKind, Span,
-    SymbolEvidenceKind, UnitBodyKind, UnitDomain, UnitDomains, UnitEvidenceFlag, UnitKind,
-    UnitOrigin, UnitSubkind,
+    LitClass, NodeId, NodeKind, Payload, RegionKind, SourceBindingKind, SourceFactKind,
+    SourceGranularity, SourceProtocolKind, Span, UnitBodyKind, UnitDomain, UnitDomains,
+    UnitEvidenceFlag, UnitKind, UnitOrigin, UnitSubkind,
 };
 use std::borrow::Cow;
 use tree_sitter::Node as TsNode;
@@ -26,6 +25,11 @@ pub(super) fn lower_func(lo: &mut Lowering, node: TsNode, method: bool) -> NodeI
 fn lower_modified_func_body(lo: &mut Lowering, function: TsNode, body: TsNode) -> NodeId {
     let span = lo.span(function);
     let mut lowered = lower_func_body(lo, body);
+    let mut statements = lower_destructured_params(lo, function);
+    if !statements.is_empty() {
+        statements.push(lowered);
+        lowered = lo.add(NodeKind::Block, Payload::None, lo.span(body), &statements);
+    }
     if crate::lower::node_has_child_kind(function, "*") {
         // Calling a generator runs nothing, even without a `yield` in its body.
         let generator = lo.raw("generator_function", span, &[]);
@@ -228,8 +232,65 @@ fn lower_params(lo: &mut Lowering, params: TsNode, out: &mut Vec<NodeId>) {
     }
 }
 
+/// `{ a, b: c }` as a parameter, if the function has no parameter that is harder to bind.
+fn destructured_params<'t>(
+    lo: &Lowering<'t>,
+    function: TsNode<'t>,
+) -> Vec<(TsNode<'t>, TsNode<'t>)> {
+    // Calling a generator takes the parameters apart, but does not run its body.
+    if crate::lower::node_has_child_kind(function, "*") {
+        return Vec::new();
+    }
+    let params = match function.child_by_field_name("parameters") {
+        Some(params) => Lowering::named_children(params),
+        None => return Vec::new(),
+    };
+    let mut found = Vec::new();
+    for param in params.into_iter().filter(|param| !is_trivia(param.kind())) {
+        if plain_parameter_identifier(param) {
+            continue;
+        }
+        let pattern = match param.kind() {
+            "object_pattern" => Some(param),
+            "required_parameter" if param.child_by_field_name("value").is_none() => {
+                param.child_by_field_name("pattern")
+            }
+            _ => None,
+        };
+        let pattern = pattern.filter(|&it| object_pattern_projections(lo, it).is_some());
+        let Some(pattern) = pattern else {
+            return Vec::new();
+        };
+        found.push((param, pattern));
+    }
+    found
+}
+
+/// `const { a } = parameter` for each parameter that is a pattern.
+fn lower_destructured_params(lo: &mut Lowering, function: TsNode) -> Vec<NodeId> {
+    let mut statements = Vec::new();
+    for (_, pattern) in destructured_params(lo, function) {
+        let span = lo.span(pattern);
+        let base = lo.matched_var(pattern, span);
+        statements
+            .extend(lower_static_projection_pattern(lo, pattern, base, span).unwrap_or_default());
+    }
+    statements
+}
+
 fn lower_param(lo: &mut Lowering, param: TsNode, out: &mut Vec<NodeId>) {
     let span = lo.span(param);
+    let function = std::iter::successors(param.parent(), |node| node.parent())
+        .take(2)
+        .find(|node| node.child_by_field_name("parameters").is_some());
+    let taken_apart = function
+        .filter(|_| !plain_parameter_identifier(param))
+        .map_or_else(Vec::new, |function| destructured_params(lo, function));
+    if let Some(&(_, pattern)) = taken_apart.iter().find(|(it, _)| it.id() == param.id()) {
+        let name = lo.matched_name(pattern);
+        out.push(lo.add(NodeKind::Param, Payload::Name(name), span, &[]));
+        return;
+    }
     let payload = param_name(lo, param)
         .map(|name| Payload::Name(lo.sym(&name)))
         .unwrap_or(Payload::None);
@@ -381,49 +442,7 @@ fn lower_static_projection_pattern(
     Some(assigns)
 }
 
-fn record_commonjs_node_timers_promise_import_bindings(
-    lo: &mut Lowering,
-    declaration: TsNode,
-    pattern: TsNode,
-    value: TsNode,
-    binding_span: Span,
-) {
-    if !is_const_lexical_declaration(declaration) {
-        return;
-    }
-    let Some(projections) = object_pattern_projections(lo, pattern) else {
-        return;
-    };
-    let Some((module, require_callee)) = static_require_module(lo, value) else {
-        return;
-    };
-    if !is_node_timers_promise_module(&module) || js_require_shadowed_at(lo, require_callee) {
-        return;
-    }
-
-    let require_dependency = lo.record_evidence(
-        EvidenceAnchor::node(lo.span(require_callee), NodeKind::Var),
-        EvidenceKind::Symbol(SymbolEvidenceKind::UnshadowedGlobal {
-            name_hash: stable_symbol_hash("require"),
-        }),
-        "symbol_commonjs_require_unshadowed",
-    );
-    for (_, exported, local) in projections {
-        if !is_node_timers_promise_export(&exported) {
-            continue;
-        }
-        let _ = crate::lower::import_binding_evidence_only_with_dependencies(
-            lo,
-            binding_span,
-            &local,
-            &module,
-            &exported,
-            vec![require_dependency],
-        );
-    }
-}
-
-fn object_pattern_projections<'a>(
+pub(super) fn object_pattern_projections<'a>(
     lo: &Lowering<'a>,
     pattern: TsNode<'a>,
 ) -> Option<Vec<(TsNode<'a>, String, String)>> {
@@ -477,39 +496,10 @@ fn static_property_key(lo: &Lowering, node: TsNode) -> Option<String> {
     }
 }
 
-fn is_const_lexical_declaration(node: TsNode) -> bool {
+pub(super) fn is_const_lexical_declaration(node: TsNode) -> bool {
     node.kind() == "lexical_declaration"
         && (0..node.child_count())
             .any(|index| child_at(node, index).is_some_and(|child| child.kind() == "const"))
-}
-
-fn static_require_module<'a>(lo: &Lowering<'a>, value: TsNode<'a>) -> Option<(String, TsNode<'a>)> {
-    if value.kind() != "call_expression" {
-        return None;
-    }
-    let callee = value.child_by_field_name("function")?;
-    if callee.kind() != "identifier" || lo.text(callee) != "require" {
-        return None;
-    }
-    let args = value.child_by_field_name("arguments")?;
-    let args = Lowering::named_children(args);
-    let [arg] = args.as_slice() else {
-        return None;
-    };
-    let module = static_string_key(lo, *arg)?;
-    Some((module, callee))
-}
-
-fn js_require_shadowed_at(lo: &Lowering, require_callee: TsNode) -> bool {
-    js_binding_shadows_at(lo, require_callee, "require")
-}
-
-fn is_node_timers_promise_module(module: &str) -> bool {
-    matches!(module, "node:timers/promises" | "timers/promises")
-}
-
-fn is_node_timers_promise_export(exported: &str) -> bool {
-    matches!(exported, "setTimeout" | "setImmediate")
 }
 
 fn is_func_value(kind: &str) -> bool {

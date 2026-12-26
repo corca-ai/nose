@@ -160,7 +160,11 @@ pub(super) fn param_name<'a>(lo: &Lowering<'a>, p: TsNode<'a>) -> Option<&'a str
         "typed_parameter" | "default_parameter" | "typed_default_parameter" => p
             .child_by_field_name("name")
             .or_else(|| first_semantic_named_child(p))
-            .map(|n| lo.text(n)),
+            .and_then(|name| match name.kind() {
+                // `**options: Any`
+                "list_splat_pattern" | "dictionary_splat_pattern" => param_name(lo, name),
+                _ => Some(lo.text(name)),
+            }),
         "list_splat_pattern" | "dictionary_splat_pattern" => {
             first_semantic_named_child(p).map(|n| lo.text(n))
         }

@@ -1,0 +1,313 @@
+=== foreach index assignment fragments for go
+same loop_index_square_a.go loop_index_square_b.go 3-5 without loop_index_square_wrong_value.go
+same loop_index_offset_a.go loop_index_offset_b.go 3-5 without loop_index_offset_wrong_index.go
+same loop_index_guard_a.go loop_index_guard_b.go 3-7 without loop_index_guard_wrong_guard.go
+same loop_index_temp_square_a.go loop_index_temp_square_b.go 3-6 without loop_index_temp_square_wrong.go
+same loop_index_temp_chain_a.go loop_index_temp_chain_b.go 3-7 without loop_index_temp_chain_wrong.go
+apart loop_index_square_a.go loop_index_wrong_receiver.go
+apart loop_index_square_a.go loop_index_mutated.go
+apart loop_index_unused.go direct_index_unused.go
+apart loop_index_temp_chain_a.go loop_index_temp_chain_unconsumed.go
+apart loop_index_temp_chain_a.go loop_index_temp_chain_uses_prior.go
+--- loop_index_square_a.go
+package p
+func loopIndexSquareLeft(xs []int, out []int) {
+  for i, x := range xs {
+    out[i] = x * x
+  }
+  audit(out)
+}
+--- loop_index_square_b.go
+package p
+func loopIndexSquareRight(ys []int, dst []int) {
+  for j, y := range ys {
+    dst[j] = y * y
+  }
+  trace(dst)
+}
+--- loop_index_square_wrong_value.go
+package p
+func loopIndexSquareWrongValue(zs []int, dst []int) {
+  for k, z := range zs {
+    dst[k] = z + z
+  }
+  trace(dst)
+}
+--- loop_index_offset_a.go
+package p
+func loopIndexOffsetLeft(xs []int, out []int) {
+  for i, x := range xs {
+    out[i + 1] = x + 1
+  }
+  audit(out)
+}
+--- loop_index_offset_b.go
+package p
+func loopIndexOffsetRight(ys []int, dst []int) {
+  for j, y := range ys {
+    dst[1 + j] = 1 + y
+  }
+  trace(dst)
+}
+--- loop_index_offset_wrong_index.go
+package p
+func loopIndexOffsetWrongIndex(zs []int, dst []int) {
+  for k, z := range zs {
+    dst[2 + k] = 1 + z
+  }
+  trace(dst)
+}
+--- loop_index_guard_a.go
+package p
+func loopIndexGuardLeft(xs []int, out []int) {
+  for i, x := range xs {
+    if x > 0 {
+      out[i] = x + 1
+    }
+  }
+  audit(out)
+}
+--- loop_index_guard_b.go
+package p
+func loopIndexGuardRight(ys []int, dst []int) {
+  for j, y := range ys {
+    if 0 < y {
+      dst[j] = 1 + y
+    }
+  }
+  trace(dst)
+}
+--- loop_index_guard_wrong_guard.go
+package p
+func loopIndexGuardWrongGuard(zs []int, dst []int) {
+  for k, z := range zs {
+    if z >= 0 {
+      dst[k] = 1 + z
+    }
+  }
+  trace(dst)
+}
+--- loop_index_wrong_receiver.go
+package p
+func loopIndexWrongReceiver(xs []int, out []int) {
+  for i, x := range xs {
+    xs[i] = x * x
+  }
+  audit(out)
+}
+--- loop_index_mutated.go
+package p
+func loopIndexMutated(xs []int, out []int) {
+  out[0] = 0
+  for i, x := range xs {
+    out[i] = x * x
+  }
+  audit(out)
+}
+--- loop_index_temp_square_a.go
+package p
+func loopIndexTempSquareLeft(xs []int, out []int) {
+  for i, x := range xs {
+    squared := x * x
+    out[i] = squared
+  }
+  audit(out)
+}
+--- loop_index_temp_square_b.go
+package p
+func loopIndexTempSquareRight(ys []int, dst []int) {
+  for j, y := range ys {
+    result := y * y
+    dst[j] = result
+  }
+  trace(dst)
+}
+--- loop_index_temp_square_wrong.go
+package p
+func loopIndexTempSquareWrong(zs []int, dst []int) {
+  for k, z := range zs {
+    result := z + z
+    dst[k] = result
+  }
+  trace(dst)
+}
+--- loop_index_temp_chain_a.go
+package p
+func loopIndexTempChainLeft(xs []int, out []int) {
+  for i, x := range xs {
+    shifted := x + 1
+    squared := shifted * shifted
+    out[i] = squared
+  }
+  audit(out)
+}
+--- loop_index_temp_chain_b.go
+package p
+func loopIndexTempChainRight(ys []int, dst []int) {
+  for j, y := range ys {
+    offset := 1 + y
+    result := offset * offset
+    dst[j] = result
+  }
+  trace(dst)
+}
+--- loop_index_temp_chain_wrong.go
+package p
+func loopIndexTempChainWrong(zs []int, dst []int) {
+  for k, z := range zs {
+    shifted := z + 2
+    result := shifted * shifted
+    dst[k] = result
+  }
+  trace(dst)
+}
+--- loop_index_temp_chain_unconsumed.go
+package p
+func loopIndexTempChainUnconsumed(xs []int, out []int) {
+  for i, x := range xs {
+    shifted := x + 1
+    squared := x * x
+    out[i] = squared
+  }
+  audit(out)
+}
+--- loop_index_temp_chain_uses_prior.go
+package p
+func loopIndexTempChainUsesPrior(xs []int, out []int) {
+  for i, x := range xs {
+    shifted := x + 1
+    squared := shifted * shifted
+    out[i] = squared + shifted
+  }
+  audit(out)
+}
+--- loop_index_unused.go
+package p
+func loopIndexUnused(xs []int, out []int) {
+  for _, x := range xs {
+    out[0] = 1
+  }
+  audit(out)
+}
+--- direct_index_unused.go
+package p
+func directIndexUnused(out []int) {
+  out[0] = 1
+  audit(out)
+}
+=== conditional foreach append effect fragments under opaque functions
+same cond_loop_square_a.ts cond_loop_square_b.ts 2-6 without cond_loop_square_wrong_guard.ts
+same cond_loop_else_a.ts cond_loop_else_b.ts 2-7 without cond_loop_else_wrong_receiver.ts
+same cond_loop_guard_a.ts cond_loop_guard_b.ts 2-6 without cond_loop_guard_wrong_value.ts
+apart cond_loop_square_a.ts cond_loop_mutated.ts
+apart cond_loop_unused.ts cond_direct_unused.ts
+--- cond_loop_square_a.ts
+function condLoopSquareLeft(enabled: boolean, xs: number[], out: number[]): void {
+  if (enabled) {
+    for (const x of xs) {
+      out.push(x * x);
+    }
+  }
+  audit(enabled);
+}
+--- cond_loop_square_b.ts
+function condLoopSquareRight(flag: boolean, ys: number[], dst: number[]): void {
+  if (flag) {
+    for (const y of ys) {
+      dst.push(y * y);
+    }
+  }
+  trace(flag);
+}
+--- cond_loop_square_wrong_guard.ts
+function condLoopSquareWrongGuard(flag: boolean, ys: number[], dst: number[]): void {
+  if (!flag) {
+    for (const y of ys) {
+      dst.push(y * y);
+    }
+  }
+  trace(flag);
+}
+--- cond_loop_else_a.ts
+function condLoopElseLeft(skip: boolean, xs: number[], out: number[]): void {
+  if (skip) {
+  } else {
+    for (const x of xs) {
+      out.push(x + 1);
+    }
+  }
+  audit(skip);
+}
+--- cond_loop_else_b.ts
+function condLoopElseRight(flag: boolean, ys: number[], dst: number[]): void {
+  if (flag) {
+  } else {
+    for (const y of ys) {
+      dst.push(y + 1);
+    }
+  }
+  trace(flag);
+}
+--- cond_loop_else_wrong_receiver.ts
+function condLoopElseWrongReceiver(flag: boolean, ys: number[], dst: number[]): void {
+  if (flag) {
+  } else {
+    for (const y of ys) {
+      ys.push(y + 1);
+    }
+  }
+  trace(flag);
+}
+--- cond_loop_guard_a.ts
+function condLoopGuardLeft(enabled: boolean, xs: number[], out: number[]): void {
+  if (enabled) {
+    for (const x of xs) {
+      if (x > 0) out.push(x + 1);
+    }
+  }
+  audit(enabled);
+}
+--- cond_loop_guard_b.ts
+function condLoopGuardRight(flag: boolean, ys: number[], dst: number[]): void {
+  if (flag) {
+    for (const y of ys) {
+      if (0 < y) dst.push(y + 1);
+    }
+  }
+  trace(flag);
+}
+--- cond_loop_guard_wrong_value.ts
+function condLoopGuardWrongValue(flag: boolean, ys: number[], dst: number[]): void {
+  if (flag) {
+    for (const y of ys) {
+      if (0 < y) dst.push(y + 2);
+    }
+  }
+  trace(flag);
+}
+--- cond_loop_mutated.ts
+function condLoopMutated(enabled: boolean, xs: number[], out: number[]): void {
+  out.push(0);
+  if (enabled) {
+    for (const x of xs) {
+      out.push(x * x);
+    }
+  }
+  audit(enabled);
+}
+--- cond_loop_unused.ts
+function condLoopUnused(enabled: boolean, xs: number[], out: number[]): void {
+  if (enabled) {
+    for (const unused of xs) {
+      out.push(1);
+    }
+  }
+  audit(enabled);
+}
+--- cond_direct_unused.ts
+function condDirectUnused(enabled: boolean, out: number[]): void {
+  if (enabled) {
+    out.push(1);
+  }
+  audit(enabled);
+}

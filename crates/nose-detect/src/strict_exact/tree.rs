@@ -63,17 +63,9 @@ pub(crate) fn strict_exact_safe_tree(
             note_names(il, facts, node);
             markers.all(|&marker| safe(il.children(marker)))
         }
-        NodeKind::Raw => {
-            strict_exact_known_raw(il, interner, node)
-                && il
-                    .children(node)
-                    .iter()
-                    .all(|&c| strict_exact_safe_tree(il, interner, facts, c))
-        }
-        // `static int calls = 0;` in a function belongs to that function alone.
-        NodeKind::Field if strict_exact_own_static(il, interner, node) => false,
-        NodeKind::Field if nose_semantics::is_outer_place(il, interner, node) => {
-            matches!(il.node(node).payload, Payload::Name(name) if facts.outer.stored(name))
+        NodeKind::Raw => strict_exact_known_raw(il, interner, node) && safe(kids),
+        NodeKind::Field => {
+            strict_exact_safe_field(il, interner, facts, node).unwrap_or_else(|| safe(kids))
         }
         // Ruby `raise`/`rescue` exact recovery needs exception propagation,
         // rescue matching, ensure ordering, and non-local-control semantics.
@@ -92,13 +84,7 @@ pub(crate) fn strict_exact_safe_tree(
             })
         }
         NodeKind::CssDecl | NodeKind::CssSelector | NodeKind::HtmlAttr | NodeKind::HtmlText => true,
-        NodeKind::Seq => {
-            strict_exact_safe_seq(il, interner, node)
-                && il
-                    .children(node)
-                    .iter()
-                    .all(|&c| strict_exact_safe_tree(il, interner, facts, c))
-        }
+        NodeKind::Seq => strict_exact_safe_seq(il, interner, node) && safe(kids),
         NodeKind::Call => strict_exact_safe_call(il, interner, facts, node),
         NodeKind::HoF => strict_exact_safe_hof(il, interner, facts, node),
         NodeKind::Index
@@ -119,11 +105,43 @@ pub(crate) fn strict_exact_safe_tree(
                 || strict_exact_nullish_global_safe(il, interner, node)
                 || strict_exact_rust_option_none_safe(il, interner, node)
         }
-        _ => il
-            .children(node)
-            .iter()
-            .all(|&c| strict_exact_safe_tree(il, interner, facts, c)),
+        _ => safe(kids),
     }
+}
+
+/// The answer for a field that stands for more than a part of its object.
+fn strict_exact_safe_field(
+    il: &Il,
+    interner: &Interner,
+    facts: &StrictFacts,
+    node: NodeId,
+) -> Option<bool> {
+    let name = match il.node(node).payload {
+        Payload::Name(name) => Some(name),
+        _ => None,
+    };
+    // `static int calls = 0;` in a function belongs to that function alone.
+    if strict_exact_own_static(il, interner, node) {
+        return Some(false);
+    }
+    if nose_semantics::is_outer_place(il, interner, node) {
+        return Some(name.is_some_and(|name| facts.outer.stored(name)));
+    }
+    if nose_semantics::is_caught_type_test(il, interner, node) {
+        return (!caught_names_known(il, interner, facts, node)).then_some(false);
+    }
+    // `@@count` is another variable in each family of classes.
+    strict_exact_class_variable(il, interner, node)
+        .then(|| name.is_some_and(|name| facts.outer.read(name)))
+}
+
+fn caught_names_known(il: &Il, interner: &Interner, facts: &StrictFacts, node: NodeId) -> bool {
+    let mut names = caught_names(il, interner, node).into_iter();
+    names.all(|name| {
+        outer::is_global(il, &name)
+            || nose_il::is_language_name(il.meta.lang, &name)
+            || facts.outer.read(interner.intern(&name))
+    })
 }
 
 /// Note every name in the default of a parameter. The values do not show the default, so the name

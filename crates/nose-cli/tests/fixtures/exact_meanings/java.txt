@@ -709,3 +709,111 @@ class B {
   }
   static native void enable(long a, boolean f);
 }
+=== other: static maps
+package p; import java.util.Map; import java.util.HashMap;
+class A {
+static final Map<Class<?>, Class<?>> tab = one();
+ Class<?> go(Class<?> x) { return x; }
+ Class<?> aa(Class<?> by) {
+  Class<?> c = tab.get(by);
+  if (c == null) { return go(by); }
+  return c;
+ }
+}
+---
+package p; import java.util.Map; import java.util.HashMap;
+class B {
+static final Map<Class<?>, Class<?>> tab = two();
+ Class<?> go(Class<?> x) { return x; }
+ Class<?> bb(Class<?> by) {
+  Class<?> c = tab.get(by);
+  if (c == null) { return go(by); }
+  return c;
+ }
+}
+=== other: imports of a caught class
+package p; import a.E;
+class A {
+
+ int aa(Go by) {
+ try { by.go(3); return 4; } catch (E e) { by.stop(5); return 7; }
+ }
+}
+---
+package q; import b.E;
+class B {
+
+ int bb(Go by) {
+ try { by.go(3); return 4; } catch (E e) { by.stop(5); return 7; }
+ }
+}
+=== same: caught class
+package p; import a.E;
+class A {
+
+ int aa(Go by) {
+ try { by.go(3); return 4; } catch (E e) { by.stop(5); return 7; }
+ }
+}
+---
+package q; import a.E;
+class B {
+
+ int bb(Go by) {
+ try { by.go(3); return 4; } catch (E e) { by.stop(5); return 7; }
+ }
+}
+=== same: same set
+package p; import java.util.Set;
+class A {
+static final Set<String> tab = Set.of("x", "y");
+ int aa(String a, int b) {
+  if (tab.contains(a)) { return b * 3 + 1; }
+  return b - 2;
+ }
+}
+---
+package p; import java.util.Set;
+class B {
+static final Set<String> tab = Set.of("x", "y");
+ int bb(String a, int b) {
+  if (tab.contains(a)) { return b * 3 + 1; }
+  return b - 2;
+ }
+}
+=== other: another set
+package p; import java.util.Set;
+class A {
+static final Set<String> tab = Set.of("x", "y");
+ int aa(String a, int b) {
+  if (tab.contains(a)) { return b * 3 + 1; }
+  return b - 2;
+ }
+}
+---
+package p; import java.util.Set;
+class B {
+static final Set<String> tab = Set.of("x", "z");
+ int bb(String a, int b) {
+  if (tab.contains(a)) { return b * 3 + 1; }
+  return b - 2;
+ }
+}
+=== other: sets from calls
+package p; import java.util.Set;
+class A {
+static final Set<String> tab = one();
+ int aa(String a, int b) {
+  if (tab.contains(a)) { return b * 3 + 1; }
+  return b - 2;
+ }
+}
+---
+package p; import java.util.Set;
+class B {
+static final Set<String> tab = two();
+ int bb(String a, int b) {
+  if (tab.contains(a)) { return b * 3 + 1; }
+  return b - 2;
+ }
+}

@@ -2556,3 +2556,20 @@ code one reviewed relation gets another content fingerprint: the two registries 
 now first ask whether a node can be a library call at all. Its members and its shared part stay the
 same. A new copy of a tree walk in the exact check was removed. The budget stays at forty-four. New,
 missing and over-budget relations still fail.
+
+## Tests as tables and fixtures (2026-12-26)
+
+The exact-fragment tests became source fixtures, the provenance tests of library evidence share one
+check, and macros declare the builders of evidence records. This ends five reviewed relations of test
+code. Two relations of product code ended or changed as well: the evaluation of calls in the
+interpreter, and the collectors of bound names, which now also include the one of alpha-renaming.
+Five others show up in their place:
+
+- the builders of Java records with an arity, two dependency tests of evidence resolution, and two
+  groups of small frontend tests, all of them older code that was hidden behind larger relations;
+- the four lines that read the name of a variable in the exact check, an idiom with nothing to
+  extract.
+
+The collectors of bound names are the first candidate for one shared walk. The budget moves from
+forty-four down to forty-three to match the reviewed set. New, missing and over-budget relations
+still fail.

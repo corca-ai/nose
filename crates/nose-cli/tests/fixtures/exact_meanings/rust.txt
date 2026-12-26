@@ -284,3 +284,207 @@ fn bb(&self, by: i32) -> i32 {
  n
 }
 }
+=== same: method in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(by.is_empty());
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(by.is_empty());
+ n
+}
+=== other: other method in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(by.is_empty());
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(by.is_ascii());
+ n
+}
+=== other: types with arguments in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(Vec::<u8>::a(by));
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(Box::<u8>::a(by));
+ n
+}
+=== same: path in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::bar(by));
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::bar(by));
+ n
+}
+=== other: other path in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::bar(by));
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::baz(by));
+ n
+}
+=== other: receiver in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo(by).bar());
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo(by.bar()));
+ n
+}
+=== other: modules of two files
+mod foo;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::bar(by));
+ n
+}
+---
+mod foo;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::bar(by));
+ n
+}
+=== other: imported modules
+use a::foo;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ foo::bar(by);
+ n
+}
+---
+use b::foo;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ foo::bar(by);
+ n
+}
+=== other: function of a module
+mod go;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+---
+mod go;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+=== other: crate or glob
+use a::*;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+---
+use b::*;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+=== other: renamed crates
+extern crate a as go;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+---
+extern crate b as go;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+=== other: constant in a format
+const LIM: i32 = 3;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{LIM}");
+ n
+}
+---
+const LIM: i32 = 4;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{LIM}");
+ n
+}
+=== other: names in a format
+fn aa(by: &str, x: i32, y: i32) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x} of {}", y);
+ n
+}
+---
+fn bb(by: &str, y: i32, x: i32) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x} of {}", x);
+ n
+}
+=== other: parameters in a format
+fn aa(by: &str, x: i32, y: i32) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x}");
+ n
+}
+---
+fn bb(by: &str, y: i32, x: i32) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x}");
+ n
+}
+=== same: same format
+fn aa(by: &str, x: i32, y: usize) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x} of {:>y$}", 3);
+ n
+}
+---
+fn bb(by: &str, x: i32, y: usize) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x} of {:>y$}", 3);
+ n
+}
+=== other: width in a format
+fn aa(by: &str, x: usize, y: usize) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{:>y$}", 3);
+ n
+}
+---
+fn bb(by: &str, y: usize, x: usize) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{:>y$}", 3);
+ n
+}

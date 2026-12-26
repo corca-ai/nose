@@ -90,6 +90,30 @@ pub(super) fn strict_exact_own_static(il: &Il, interner: &Interner, node: NodeId
         && matches!(il.node(node).payload, Payload::Name(name) if interner.resolve(name) == "\\c_static")
 }
 
+/// The classes that a handler catches are names like any other: `\\catch E , a :: F`.
+pub(super) fn caught_names(il: &Il, interner: &Interner, node: NodeId) -> Vec<String> {
+    let Payload::Name(tag) = il.node(node).payload else {
+        return Vec::new();
+    };
+    let tag = interner.resolve(tag);
+    let marker = nose_semantics::CAUGHT_TYPE_MARKER;
+    let types = tag
+        .strip_prefix('\\')
+        .and_then(|tag| tag.strip_prefix(marker));
+    let types = types.unwrap_or("").replace(' ', "");
+    let names = types.split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '$' | '.' | ':'));
+    names
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Ruby's `@@count`.
+pub(super) fn strict_exact_class_variable(il: &Il, interner: &Interner, node: NodeId) -> bool {
+    il.meta.lang == Lang::Ruby
+        && matches!(il.node(node).payload, Payload::Name(name) if interner.resolve(name).starts_with("\\@@"))
+}
+
 pub(super) fn strict_exact_safe_seq(il: &Il, interner: &Interner, node: NodeId) -> bool {
     if let Payload::Name(tag) = il.node(node).payload {
         match interner.resolve(tag) {

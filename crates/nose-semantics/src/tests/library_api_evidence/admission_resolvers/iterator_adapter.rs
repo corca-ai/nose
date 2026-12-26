@@ -47,101 +47,23 @@ fn push_protocol_receiver_dependency(il: &mut Il, receiver: NodeId) {
 
 #[test]
 fn admitted_iterator_identity_adapter_requires_protocol_pack_provenance() {
-    let (mut raw_shape, interner, call, receiver) = iterator_identity_call_il(Lang::Rust, "iter");
-    push_protocol_receiver_dependency(&mut raw_shape, receiver);
-    assert!(
-        admitted_iterator_identity_adapter_at_call(&raw_shape, &interner, call).is_none(),
-        "raw iterator adapter shape plus protocol receiver proof is not enough"
-    );
-
     let contract = library_iterator_identity_adapter_contract(Lang::Rust, "iter", 0)
         .expect("Rust iter contract");
 
-    let (mut missing_dependency, interner, call, _receiver) =
-        iterator_identity_call_il(Lang::Rust, "iter");
-    missing_dependency.push_evidence(iterator_identity_adapter_record(
+    let (mut il, interner, call, receiver) = iterator_identity_call_il(Lang::Rust, "iter");
+    push_protocol_receiver_dependency(&mut il, receiver);
+    let record = iterator_identity_adapter_record(
         1,
-        missing_dependency.node(call).span,
-        contract.id,
-        contract.callee,
-        0,
-        EvidenceStatus::Asserted,
-        &[],
-    ));
-    assert!(
-        admitted_iterator_identity_adapter_at_call(&missing_dependency, &interner, call).is_none(),
-        "same-span iterator adapter evidence without protocol receiver proof is rejected"
-    );
-
-    let (mut wrong_pack, interner, call, receiver) = iterator_identity_call_il(Lang::Rust, "iter");
-    push_protocol_receiver_dependency(&mut wrong_pack, receiver);
-    wrong_pack.push_evidence(library_api_record_with_provenance_and_arity(
-        1,
-        wrong_pack.node(call).span,
-        contract.id,
-        contract.callee,
-        0,
-        EvidenceStatus::Asserted,
-        &[0],
-        BUILTIN_COMPAT_PACK_ID,
-        ITERATOR_IDENTITY_ADAPTER_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_iterator_identity_adapter_at_call(&wrong_pack, &interner, call).is_none(),
-        "iterator adapter evidence under the compatibility pack is rejected"
-    );
-
-    let (mut wrong_producer, interner, call, receiver) =
-        iterator_identity_call_il(Lang::Rust, "iter");
-    push_protocol_receiver_dependency(&mut wrong_producer, receiver);
-    wrong_producer.push_evidence(library_api_record_with_provenance_and_arity(
-        1,
-        wrong_producer.node(call).span,
-        contract.id,
-        contract.callee,
-        0,
-        EvidenceStatus::Asserted,
-        &[0],
-        ITERATOR_IDENTITY_ADAPTER_PACK_ID,
-        "wrong.protocols.iterator-identity-adapter-api",
-    ));
-    assert!(
-        admitted_iterator_identity_adapter_at_call(&wrong_producer, &interner, call).is_none(),
-        "iterator adapter evidence with the wrong producer is rejected"
-    );
-
-    let (mut wrong_emitter, interner, call, receiver) =
-        iterator_identity_call_il(Lang::Rust, "iter");
-    push_protocol_receiver_dependency(&mut wrong_emitter, receiver);
-    let mut external_record = iterator_identity_adapter_record(
-        1,
-        wrong_emitter.node(call).span,
+        il.node(call).span,
         contract.id,
         contract.callee,
         0,
         EvidenceStatus::Asserted,
         &[0],
     );
-    external_record.provenance.emitter = EvidenceEmitter::External;
-    wrong_emitter.push_evidence(external_record);
-    assert!(
-        admitted_iterator_identity_adapter_at_call(&wrong_emitter, &interner, call).is_none(),
-        "iterator adapter evidence from an external emitter is rejected"
-    );
-
-    let (mut admitted, interner, call, receiver) = iterator_identity_call_il(Lang::Rust, "iter");
-    push_protocol_receiver_dependency(&mut admitted, receiver);
-    admitted.push_evidence(iterator_identity_adapter_record(
-        1,
-        admitted.node(call).span,
-        contract.id,
-        contract.callee,
-        0,
-        EvidenceStatus::Asserted,
-        &[0],
-    ));
-    let occurrence =
-        admitted_iterator_identity_adapter_at_call(&admitted, &interner, call).unwrap();
+    let occurrence = admitted_with_provenance(&mut il, record, |il| {
+        admitted_iterator_identity_adapter_at_call(il, &interner, call)
+    });
     assert_eq!(
         occurrence.contract.id,
         LibraryApiContractId::IteratorIdentityAdapter

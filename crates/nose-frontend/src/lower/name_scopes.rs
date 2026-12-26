@@ -11,6 +11,7 @@ mod go;
 mod java;
 mod js;
 mod python;
+mod ruby;
 mod rust;
 mod swift;
 
@@ -21,6 +22,7 @@ pub(super) fn record_name_scopes(il: &mut Il, tree: &FlatTree, src: &[u8]) {
         Lang::Java => java::scan,
         Lang::JavaScript | Lang::TypeScript => js::scan,
         Lang::Python => python::scan,
+        Lang::Ruby => ruby::scan,
         Lang::Rust => rust::scan,
         Lang::Swift => swift::scan,
         _ => return,

@@ -21,7 +21,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-const SNAPSHOT_SCHEMA: u32 = 5;
+const SNAPSHOT_SCHEMA: u32 = 6;
 
 mod bootstrap;
 pub(crate) use bootstrap::open_session;

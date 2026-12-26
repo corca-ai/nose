@@ -1,0 +1,329 @@
+=== ordered conditional effect branch fragments
+same cond_pair_append_a.ts cond_pair_append_b.ts 2-9 without cond_pair_append_wrong_order.ts
+same cond_pair_append_a.py cond_pair_append_b.py 2-6 without cond_pair_append_wrong_guard.py
+same cond_pair_index_a.go cond_pair_index_b.go 3-10 without cond_pair_index_wrong_index.go
+apart cond_pair_append_a.ts 2-9 cond_pair_append_wrong_order.ts 2-9
+apart cond_pair_append_a.ts 2-9 cond_pair_append_wrong_receiver.ts 2-9
+apart cond_pair_append_a.ts 2-9 cond_pair_append_mutated.ts 3-10
+apart cond_pair_append_a.ts 2-9 cond_pair_append_third.ts 2-12
+apart cond_pair_append_a.py 2-6 cond_pair_append_wrong_guard.py 2-6
+apart cond_pair_append_a.py 2-6 cond_pair_append_wrong_order.py 2-6
+apart cond_pair_index_a.go 3-10 cond_pair_index_wrong_index.go 3-10
+apart cond_pair_index_a.go 3-10 cond_pair_index_wrong_receiver.go 3-10
+--- cond_pair_append_a.ts
+function condPairAppendLeft(enabled: boolean, x: number, y: number, out: number[]): void {
+  if (enabled) {
+    if (x > 0) {
+      out.push(x + 1);
+    }
+    if (y > 0) {
+      out.push(y * y);
+    }
+  }
+  audit(enabled);
+}
+--- cond_pair_append_b.ts
+function condPairAppendRight(flag: boolean, a: number, b: number, dst: number[]): void {
+  if (flag) {
+    if (0 < a) {
+      dst.push(1 + a);
+    }
+    if (b > 0) {
+      dst.push(b * b);
+    }
+  }
+  trace(flag);
+}
+--- cond_pair_append_wrong_order.ts
+function condPairAppendWrongOrder(flag: boolean, a: number, b: number, dst: number[]): void {
+  if (flag) {
+    if (b > 0) {
+      dst.push(b * b);
+    }
+    if (0 < a) {
+      dst.push(1 + a);
+    }
+  }
+  trace(flag);
+}
+--- cond_pair_append_wrong_receiver.ts
+function condPairAppendWrongReceiver(flag: boolean, a: number, b: number, dst: number[], other: number[]): void {
+  if (flag) {
+    if (0 < a) {
+      dst.push(1 + a);
+    }
+    if (b > 0) {
+      other.push(b * b);
+    }
+  }
+  trace(flag);
+}
+--- cond_pair_append_mutated.ts
+function condPairAppendMutated(flag: boolean, a: number, b: number, dst: number[]): void {
+  dst.push(0);
+  if (flag) {
+    if (0 < a) {
+      dst.push(1 + a);
+    }
+    if (b > 0) {
+      dst.push(b * b);
+    }
+  }
+  trace(flag);
+}
+--- cond_pair_append_third.ts
+function condPairAppendThird(flag: boolean, a: number, b: number, c: number, dst: number[]): void {
+  if (flag) {
+    if (0 < a) {
+      dst.push(1 + a);
+    }
+    if (b > 0) {
+      dst.push(b * b);
+    }
+    if (c > 0) {
+      dst.push(c + 3);
+    }
+  }
+  trace(flag);
+}
+--- cond_pair_append_a.py
+def cond_pair_append_left(flag: bool, x: int, y: int, out: list[int]):
+    if flag:
+        if x > 0:
+            out.append(x + 1)
+        if y > 0:
+            out.append(y * y)
+    audit(flag)
+--- cond_pair_append_b.py
+def cond_pair_append_right(enabled: bool, a: int, b: int, dst: list[int]):
+    if enabled:
+        if 0 < a:
+            dst.append(1 + a)
+        if b > 0:
+            dst.append(b * b)
+    trace(enabled)
+--- cond_pair_append_wrong_guard.py
+def cond_pair_append_wrong_guard(flag: bool, a: int, b: int, dst: list[int]):
+    if flag:
+        if 0 < a:
+            dst.append(1 + a)
+        if b >= 0:
+            dst.append(b * b)
+    trace(flag)
+--- cond_pair_append_wrong_order.py
+def cond_pair_append_wrong_order(flag: bool, a: int, b: int, dst: list[int]):
+    if flag:
+        if b > 0:
+            dst.append(b * b)
+        if 0 < a:
+            dst.append(1 + a)
+    trace(flag)
+--- cond_pair_index_a.go
+package p
+func condPairIndexLeft(flag bool, x int, y int, out []int) {
+  if flag {
+    if x > 0 {
+      out[0] = x + 1
+    }
+    if y > 0 {
+      out[1] = y * y
+    }
+  }
+  audit(out)
+}
+--- cond_pair_index_b.go
+package p
+func condPairIndexRight(enabled bool, a int, b int, dst []int) {
+  if enabled {
+    if 0 < a {
+      dst[0] = 1 + a
+    }
+    if b > 0 {
+      dst[1] = b * b
+    }
+  }
+  trace(dst)
+}
+--- cond_pair_index_wrong_index.go
+package p
+func condPairIndexWrongIndex(flag bool, a int, b int, dst []int) {
+  if flag {
+    if 0 < a {
+      dst[0] = 1 + a
+    }
+    if b > 0 {
+      dst[2] = b * b
+    }
+  }
+  trace(dst)
+}
+--- cond_pair_index_wrong_receiver.go
+package p
+func condPairIndexWrongReceiver(flag bool, a int, b int, dst []int, other []int) {
+  if flag {
+    if 0 < a {
+      dst[0] = 1 + a
+    }
+    if b > 0 {
+      other[1] = b * b
+    }
+  }
+  trace(dst)
+}
+=== ordered conditional mixed effect branch fragments
+same cond_mixed_append_a.ts cond_mixed_append_b.ts 2-7 without cond_mixed_append_wrong_order.ts
+same cond_mixed_append_a.py cond_mixed_append_b.py 2-5 without cond_mixed_append_wrong_guard.py
+same cond_mixed_index_a.go cond_mixed_index_b.go 3-8 without cond_mixed_index_wrong_index.go
+apart cond_mixed_append_a.ts 2-7 cond_mixed_append_wrong_order.ts 2-7
+apart cond_mixed_append_a.ts 2-7 cond_mixed_append_wrong_guard.ts 2-7
+apart cond_mixed_append_a.ts 2-7 cond_mixed_append_wrong_receiver.ts 2-7
+apart cond_mixed_append_a.ts 2-7 cond_mixed_append_mutated.ts 3-8
+apart cond_mixed_append_a.ts 2-7 cond_mixed_append_third.ts 2-8
+apart cond_mixed_append_a.py 2-5 cond_mixed_append_wrong_order.py 2-5
+apart cond_mixed_append_a.py 2-5 cond_mixed_append_wrong_guard.py 2-5
+apart cond_mixed_index_a.go 3-8 cond_mixed_index_wrong_index.go 3-8
+apart cond_mixed_index_a.go 3-8 cond_mixed_index_wrong_receiver.go 3-8
+--- cond_mixed_append_a.ts
+function condMixedAppendLeft(enabled: boolean, x: number, y: number, out: number[]): void {
+  if (enabled) {
+    if (x > 0) {
+      out.push(x + 1);
+    }
+    out.push(y * y);
+  }
+  audit(enabled);
+}
+--- cond_mixed_append_b.ts
+function condMixedAppendRight(flag: boolean, a: number, b: number, dst: number[]): void {
+  if (flag) {
+    if (0 < a) {
+      dst.push(1 + a);
+    }
+    dst.push(b * b);
+  }
+  trace(flag);
+}
+--- cond_mixed_append_wrong_order.ts
+function condMixedAppendWrongOrder(flag: boolean, a: number, b: number, dst: number[]): void {
+  if (flag) {
+    dst.push(b * b);
+    if (0 < a) {
+      dst.push(1 + a);
+    }
+  }
+  trace(flag);
+}
+--- cond_mixed_append_wrong_guard.ts
+function condMixedAppendWrongGuard(flag: boolean, a: number, b: number, dst: number[]): void {
+  if (flag) {
+    if (0 <= a) {
+      dst.push(1 + a);
+    }
+    dst.push(b * b);
+  }
+  trace(flag);
+}
+--- cond_mixed_append_wrong_receiver.ts
+function condMixedAppendWrongReceiver(flag: boolean, a: number, b: number, dst: number[], other: number[]): void {
+  if (flag) {
+    if (0 < a) {
+      dst.push(1 + a);
+    }
+    other.push(b * b);
+  }
+  trace(flag);
+}
+--- cond_mixed_append_mutated.ts
+function condMixedAppendMutated(flag: boolean, a: number, b: number, dst: number[]): void {
+  dst.push(0);
+  if (flag) {
+    if (0 < a) {
+      dst.push(1 + a);
+    }
+    dst.push(b * b);
+  }
+  trace(flag);
+}
+--- cond_mixed_append_third.ts
+function condMixedAppendThird(flag: boolean, a: number, b: number, c: number, dst: number[]): void {
+  if (flag) {
+    if (0 < a) {
+      dst.push(1 + a);
+    }
+    dst.push(b * b);
+    dst.push(c + 3);
+  }
+  trace(flag);
+}
+--- cond_mixed_append_a.py
+def cond_mixed_append_left(flag: bool, x: int, y: int, out: list[int]):
+    if flag:
+        out.append(y * y)
+        if x > 0:
+            out.append(x + 1)
+    audit(flag)
+--- cond_mixed_append_b.py
+def cond_mixed_append_right(enabled: bool, a: int, b: int, dst: list[int]):
+    if enabled:
+        dst.append(b * b)
+        if 0 < a:
+            dst.append(1 + a)
+    trace(enabled)
+--- cond_mixed_append_wrong_order.py
+def cond_mixed_append_wrong_order(flag: bool, a: int, b: int, dst: list[int]):
+    if flag:
+        if 0 < a:
+            dst.append(1 + a)
+        dst.append(b * b)
+    trace(flag)
+--- cond_mixed_append_wrong_guard.py
+def cond_mixed_append_wrong_guard(flag: bool, a: int, b: int, dst: list[int]):
+    if flag:
+        dst.append(b * b)
+        if 0 <= a:
+            dst.append(1 + a)
+    trace(flag)
+--- cond_mixed_index_a.go
+package p
+func condMixedIndexLeft(flag bool, x int, y int, out []int) {
+  if flag {
+    if x > 0 {
+      out[0] = x + 1
+    }
+    out[1] = y * y
+  }
+  audit(out)
+}
+--- cond_mixed_index_b.go
+package p
+func condMixedIndexRight(enabled bool, a int, b int, dst []int) {
+  if enabled {
+    if 0 < a {
+      dst[0] = 1 + a
+    }
+    dst[1] = b * b
+  }
+  trace(dst)
+}
+--- cond_mixed_index_wrong_index.go
+package p
+func condMixedIndexWrongIndex(flag bool, a int, b int, dst []int) {
+  if flag {
+    if 0 < a {
+      dst[0] = 1 + a
+    }
+    dst[2] = b * b
+  }
+  trace(dst)
+}
+--- cond_mixed_index_wrong_receiver.go
+package p
+func condMixedIndexWrongReceiver(flag bool, a int, b int, dst []int, other []int) {
+  if flag {
+    if 0 < a {
+      dst[0] = 1 + a
+    }
+    other[1] = b * b
+  }
+  trace(dst)
+}

@@ -69,12 +69,18 @@ mod collection_empty;
 mod collection_membership;
 #[path = "equivalence/collection_streams.rs"]
 mod collection_streams;
+#[path = "connected_witness.rs"]
+mod connected_witness;
 #[path = "equivalence/convergence_probes.rs"]
 mod convergence_probes;
 #[path = "equivalence/css_boundaries.rs"]
 mod css_boundaries;
+#[path = "css_html_quality.rs"]
+mod css_html_quality;
 #[path = "equivalence/css_surfaces.rs"]
 mod css_surfaces;
+#[path = "detection.rs"]
+mod detection;
 #[path = "equivalence/domain_runtime_calibration.rs"]
 mod domain_runtime_calibration;
 #[path = "equivalence/flat_map_aggregates.rs"]
@@ -133,8 +139,14 @@ mod protocol_boundaries;
 mod receiver_membership;
 #[path = "equivalence/recursion_iteration.rs"]
 mod recursion_iteration;
+#[path = "refactor.rs"]
+mod refactor;
+#[path = "regions.rs"]
+mod regions;
 #[path = "equivalence/reinvented_helper_boundaries.rs"]
 mod reinvented_helper_boundaries;
+#[path = "robustness.rs"]
+mod robustness;
 #[path = "equivalence/ruby_enumerable_quantifier.rs"]
 mod ruby_enumerable_quantifier;
 #[path = "equivalence/runtime_divergence.rs"]

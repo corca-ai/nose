@@ -69,6 +69,7 @@ pub(super) fn record_unread_source(
         builtin_classes: assumed::builtin_classes(il),
         known_calls: assumed::known_rust_calls(il),
         src,
+        valid: std::str::from_utf8(src).ok(),
         lang: il.meta.lang,
         aliases,
         grammar: Grammar::new(il.meta.lang, tree),
@@ -221,6 +222,8 @@ struct Walk<'a> {
     /// The Rust calls of library functions that nose models, with what `&` means to them.
     known_calls: FxHashSet<(u32, u32)>,
     src: &'a [u8],
+    /// `src`, if all of it is valid. To check each token again takes longer than to read it.
+    valid: Option<&'a str>,
     lang: Lang,
     aliases: &'a Aliases,
     grammar: Grammar,
@@ -228,7 +231,15 @@ struct Walk<'a> {
     out: Vec<UnreadSource>,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    fn source(&self, (start, end): (u32, u32)) -> Option<&'a str> {
+        let range = start as usize..end as usize;
+        match self.valid {
+            Some(text) => text.get(range),
+            None => std::str::from_utf8(&self.src[range]).ok(),
+        }
+    }
+
     fn run(&mut self) {
         let tree = self.tree;
         let mut at = 0;
@@ -411,8 +422,7 @@ impl Walk<'_> {
 
     fn token(&mut self, token: &Token) {
         let (span, role) = (token.span, token.role);
-        let src = self.src;
-        let Ok(text) = std::str::from_utf8(&src[span.0 as usize..span.1 as usize]) else {
+        let Some(text) = self.source(span) else {
             return;
         };
         let word = text
@@ -440,7 +450,7 @@ impl Walk<'_> {
                     || self.is_dropped_word(token, text)
                     || text == "var" && self.is_shared_by_closures()
                     || self.is_changed_operand(token, text)
-                    || word && token.named && !self.is_read(token)
+                    || word && token.named && !self.is_read(token, text)
             }
         };
         if !counts {
@@ -527,13 +537,11 @@ impl Walk<'_> {
     }
 
     /// Whether the IL has a node or a name for the token.
-    fn is_read(&self, token: &Token) -> bool {
+    fn is_read(&self, token: &Token, text: &str) -> bool {
         let own = self.read.get(&token.span);
         if own.is_some_and(|read| read.node) {
             return true;
         }
-        let text = &self.src[token.span.0 as usize..token.span.1 as usize];
-        let text = std::str::from_utf8(text).unwrap_or("");
         let name = self.interner.get(text);
         if own.is_some_and(|read| read.names(name)) {
             return true;

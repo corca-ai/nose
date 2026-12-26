@@ -27,7 +27,11 @@ pub(super) fn every_name(il: &Il, interner: &Interner, root: NodeId) -> Option<V
             (NodeKind::Field, Payload::Name(name)) => {
                 if nose_semantics::is_outer_place(il, interner, node) {
                     names.push((name, Use::Stored));
+                } else if strict_exact_class_variable(il, interner, node) {
+                    names.push((name, Use::Read));
                 }
+                let caught = caught_names(il, interner, node).into_iter();
+                names.extend(caught.map(|name| (interner.intern(&name), Use::Read)));
                 inner.insert(interner.resolve(name));
             }
             (_, Payload::Cid(cid)) => {

@@ -51,9 +51,12 @@ fn strict_exact_contains_consumes_call_receiver_domain_evidence() {
     ));
 
     let facts = StrictFacts::collect(&il, &interner);
-    assert!(strict_exact_collection_contains_call_safe(
-        &il, &interner, &facts, call, callee, "includes"
-    ));
+    let is_safe = |facts: &StrictFacts| {
+        strict_exact_collection_contains_call_safe(&il, &interner, facts, call, callee, "includes")
+    };
+    assert!(!is_safe(&facts), "nobody compares what `source` is");
+    facts.outer.open();
+    assert!(is_safe(&facts));
 
     il.push_evidence(evidence(
         2,
@@ -62,6 +65,7 @@ fn strict_exact_contains_consumes_call_receiver_domain_evidence() {
         Vec::new(),
     ));
     let facts = StrictFacts::collect(&il, &interner);
+    facts.outer.open();
     assert!(
         !strict_exact_collection_contains_call_safe(
             &il, &interner, &facts, call, callee, "includes"

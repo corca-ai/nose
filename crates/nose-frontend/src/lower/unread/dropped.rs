@@ -4,7 +4,7 @@
 //! `while (a) f()` consist of the same unread names, so operators and keywords count as well.
 use super::*;
 
-/// Where the IL has nodes, by start and end.
+/// Where the IL has nodes, in the order of their starts.
 pub(super) struct Lowered(Vec<(u32, u32)>);
 
 impl Lowered {
@@ -17,10 +17,10 @@ impl Lowered {
             if node.kind != NodeKind::Block {
                 spans.push((node.span.start_byte, node.span.end_byte));
             }
-            below.extend_from_slice(il.children(id));
+            below.extend(il.children(id).iter().rev());
         }
-        spans.sort_unstable();
-        spans.dedup();
+        // Most stand in the order of the source already, and this sort makes use of that.
+        spans.sort_by_key(|span| span.0);
         Self(spans)
     }
 

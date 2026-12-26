@@ -1,0 +1,316 @@
+=== ordered foreach effect branch fragments
+same cond_two_loops_a.ts cond_two_loops_b.ts 2-9 without cond_two_loops_wrong_order.ts
+same cond_two_temp_loops_a.py cond_two_temp_loops_b.py 2-7 without cond_two_temp_loops_wrong.py
+same cond_two_index_loops_a.go cond_two_index_loops_b.go 3-10 without cond_two_index_loops_wrong_index.go
+apart cond_two_loops_a.ts 2-9 cond_two_loops_wrong_order.ts 2-9
+apart cond_two_loops_a.ts 2-9 cond_two_loops_wrong_receiver.ts 2-9
+apart cond_two_loops_a.ts 2-9 cond_two_loops_mutated.ts 3-10
+apart cond_two_loops_a.ts 2-9 cond_three_loops.ts 2-12
+apart cond_two_temp_loops_a.py 2-7 cond_two_temp_loops_wrong.py 2-7
+apart cond_two_index_loops_a.go 3-10 cond_two_index_loops_wrong_index.go 3-10
+apart cond_two_index_loops_a.go 3-10 cond_two_index_loops_wrong_receiver.go 3-10
+--- cond_two_loops_a.ts
+function condTwoLoopsLeft(enabled: boolean, xs: number[], ys: number[], out: number[]): void {
+  if (enabled) {
+    for (const x of xs) {
+      out.push(x + 1);
+    }
+    for (const y of ys) {
+      out.push(y * y);
+    }
+  }
+  audit(enabled);
+}
+--- cond_two_loops_b.ts
+function condTwoLoopsRight(flag: boolean, as: number[], bs: number[], dst: number[]): void {
+  if (flag) {
+    for (const a of as) {
+      dst.push(a + 1);
+    }
+    for (const b of bs) {
+      dst.push(b * b);
+    }
+  }
+  trace(flag);
+}
+--- cond_two_loops_wrong_order.ts
+function condTwoLoopsWrongOrder(flag: boolean, xs: number[], ys: number[], out: number[]): void {
+  if (flag) {
+    for (const y of ys) {
+      out.push(y * y);
+    }
+    for (const x of xs) {
+      out.push(x + 1);
+    }
+  }
+  audit(flag);
+}
+--- cond_two_loops_wrong_receiver.ts
+function condTwoLoopsWrongReceiver(flag: boolean, xs: number[], ys: number[], out: number[]): void {
+  if (flag) {
+    for (const x of xs) {
+      out.push(x + 1);
+    }
+    for (const y of ys) {
+      ys.push(y * y);
+    }
+  }
+  audit(flag);
+}
+--- cond_two_loops_mutated.ts
+function condTwoLoopsMutated(flag: boolean, xs: number[], ys: number[], out: number[]): void {
+  out.push(0);
+  if (flag) {
+    for (const x of xs) {
+      out.push(x + 1);
+    }
+    for (const y of ys) {
+      out.push(y * y);
+    }
+  }
+  audit(flag);
+}
+--- cond_three_loops.ts
+function condThreeLoops(flag: boolean, xs: number[], ys: number[], zs: number[], out: number[]): void {
+  if (flag) {
+    for (const x of xs) {
+      out.push(x + 1);
+    }
+    for (const y of ys) {
+      out.push(y * y);
+    }
+    for (const z of zs) {
+      out.push(z + 3);
+    }
+  }
+  audit(flag);
+}
+--- cond_two_temp_loops_a.py
+def cond_two_temp_loops_left(flag: bool, xs: list[int], ys: list[int], out: list[int]):
+    if flag:
+        for x in xs:
+            value = x + 1
+            out.append(value * value)
+        for y in ys:
+            out.append(y + 2)
+    audit(flag)
+--- cond_two_temp_loops_b.py
+def cond_two_temp_loops_right(enabled: bool, as_: list[int], bs: list[int], dst: list[int]):
+    if enabled:
+        for a in as_:
+            item = 1 + a
+            dst.append(item * item)
+        for b in bs:
+            dst.append(2 + b)
+    trace(enabled)
+--- cond_two_temp_loops_wrong.py
+def cond_two_temp_loops_wrong(flag: bool, xs: list[int], ys: list[int], out: list[int]):
+    if flag:
+        for x in xs:
+            value = x + 2
+            out.append(value * value)
+        for y in ys:
+            out.append(y + 2)
+    audit(flag)
+--- cond_two_index_loops_a.go
+package p
+func condTwoIndexLoopsLeft(flag bool, xs []int, ys []int, out []int) {
+  if flag {
+    for i, x := range xs {
+      out[i] = x * x
+    }
+    for j, y := range ys {
+      out[j+1] = y + 1
+    }
+  }
+  audit(out)
+}
+--- cond_two_index_loops_b.go
+package p
+func condTwoIndexLoopsRight(enabled bool, as []int, bs []int, dst []int) {
+  if enabled {
+    for k, a := range as {
+      dst[k] = a * a
+    }
+    for m, b := range bs {
+      dst[1+m] = 1 + b
+    }
+  }
+  trace(dst)
+}
+--- cond_two_index_loops_wrong_index.go
+package p
+func condTwoIndexLoopsWrongIndex(flag bool, xs []int, ys []int, out []int) {
+  if flag {
+    for i, x := range xs {
+      out[i] = x * x
+    }
+    for j, y := range ys {
+      out[j+2] = y + 1
+    }
+  }
+  audit(out)
+}
+--- cond_two_index_loops_wrong_receiver.go
+package p
+func condTwoIndexLoopsWrongReceiver(flag bool, xs []int, ys []int, out []int) {
+  if flag {
+    for i, x := range xs {
+      out[i] = x * x
+    }
+    for j, y := range ys {
+      ys[j+1] = y + 1
+    }
+  }
+  audit(out)
+}
+=== ordered mixed effect branch fragments
+same mixed_loop_append_a.ts mixed_loop_append_b.ts 2-7 without mixed_loop_append_wrong_order.ts
+same mixed_append_loop_a.py mixed_append_loop_b.py 2-6 without mixed_append_loop_wrong_temp.py
+same mixed_index_loop_a.go mixed_index_loop_b.go 3-8 without mixed_index_loop_wrong_index.go
+apart mixed_loop_append_a.ts 2-7 mixed_loop_append_wrong_order.ts 2-7
+apart mixed_loop_append_a.ts 2-7 mixed_loop_append_wrong_receiver.ts 2-7
+apart mixed_loop_append_a.ts 2-7 mixed_loop_append_mutated.ts 3-8
+apart mixed_loop_append_a.ts 2-7 mixed_loop_append_third_effect.ts 2-8
+apart mixed_append_loop_a.py 2-6 mixed_append_loop_wrong_temp.py 2-6
+apart mixed_append_loop_a.py 2-6 mixed_append_loop_wrong_order.py 2-6
+apart mixed_index_loop_a.go 3-8 mixed_index_loop_wrong_index.go 3-8
+apart mixed_index_loop_a.go 3-8 mixed_index_loop_wrong_receiver.go 3-8
+--- mixed_loop_append_a.ts
+function mixedLoopAppendLeft(enabled: boolean, xs: number[], out: number[], seed: number): void {
+  if (enabled) {
+    for (const x of xs) {
+      out.push(x + 1);
+    }
+    out.push(seed * seed);
+  }
+  audit(enabled);
+}
+--- mixed_loop_append_b.ts
+function mixedLoopAppendRight(flag: boolean, ys: number[], dst: number[], base: number): void {
+  if (flag) {
+    for (const y of ys) {
+      dst.push(y + 1);
+    }
+    dst.push(base * base);
+  }
+  trace(flag);
+}
+--- mixed_loop_append_wrong_order.ts
+function mixedLoopAppendWrongOrder(flag: boolean, ys: number[], dst: number[], base: number): void {
+  if (flag) {
+    dst.push(base * base);
+    for (const y of ys) {
+      dst.push(y + 1);
+    }
+  }
+  trace(flag);
+}
+--- mixed_loop_append_wrong_receiver.ts
+function mixedLoopAppendWrongReceiver(flag: boolean, ys: number[], dst: number[], base: number): void {
+  if (flag) {
+    for (const y of ys) {
+      dst.push(y + 1);
+    }
+    ys.push(base * base);
+  }
+  trace(flag);
+}
+--- mixed_loop_append_mutated.ts
+function mixedLoopAppendMutated(flag: boolean, ys: number[], dst: number[], base: number): void {
+  dst.push(0);
+  if (flag) {
+    for (const y of ys) {
+      dst.push(y + 1);
+    }
+    dst.push(base * base);
+  }
+  trace(flag);
+}
+--- mixed_loop_append_third_effect.ts
+function mixedLoopAppendThirdEffect(flag: boolean, ys: number[], dst: number[], base: number): void {
+  if (flag) {
+    for (const y of ys) {
+      dst.push(y + 1);
+    }
+    dst.push(base * base);
+    dst.push(base + 1);
+  }
+  trace(flag);
+}
+--- mixed_append_loop_a.py
+def mixed_append_loop_left(flag: bool, xs: list[int], out: list[int], seed: int):
+    if flag:
+        out.append(seed + 1)
+        for x in xs:
+            value = x + 1
+            out.append(value)
+    audit(flag)
+--- mixed_append_loop_b.py
+def mixed_append_loop_right(enabled: bool, ys: list[int], dst: list[int], base: int):
+    if enabled:
+        dst.append(1 + base)
+        for y in ys:
+            item = 1 + y
+            dst.append(item)
+    trace(enabled)
+--- mixed_append_loop_wrong_temp.py
+def mixed_append_loop_wrong_temp(flag: bool, ys: list[int], dst: list[int], base: int):
+    if flag:
+        dst.append(1 + base)
+        for y in ys:
+            item = 2 + y
+            dst.append(item)
+    trace(flag)
+--- mixed_append_loop_wrong_order.py
+def mixed_append_loop_wrong_order(flag: bool, ys: list[int], dst: list[int], base: int):
+    if flag:
+        for y in ys:
+            item = 1 + y
+            dst.append(item)
+        dst.append(1 + base)
+    trace(flag)
+--- mixed_index_loop_a.go
+package p
+func mixedIndexLoopLeft(flag bool, xs []int, out []int, seed int) {
+  if flag {
+    for i, x := range xs {
+      out[i] = x * x
+    }
+    out[0] = seed + 1
+  }
+  audit(out)
+}
+--- mixed_index_loop_b.go
+package p
+func mixedIndexLoopRight(enabled bool, ys []int, dst []int, base int) {
+  if enabled {
+    for j, y := range ys {
+      dst[j] = y * y
+    }
+    dst[0] = 1 + base
+  }
+  trace(dst)
+}
+--- mixed_index_loop_wrong_index.go
+package p
+func mixedIndexLoopWrongIndex(flag bool, ys []int, dst []int, base int) {
+  if flag {
+    for j, y := range ys {
+      dst[j] = y * y
+    }
+    dst[1] = 1 + base
+  }
+  trace(dst)
+}
+--- mixed_index_loop_wrong_receiver.go
+package p
+func mixedIndexLoopWrongReceiver(flag bool, ys []int, dst []int, base int) {
+  if flag {
+    for j, y := range ys {
+      dst[j] = y * y
+    }
+    ys[0] = 1 + base
+  }
+  trace(dst)
+}
