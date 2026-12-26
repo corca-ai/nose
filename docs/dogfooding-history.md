@@ -2462,3 +2462,17 @@ default surface and budget twenty stay unchanged. New, missing and over-budget
 relations still fail. The checker regression tests cover line/byte movement,
 same-span content edits, owner/witness/scope changes, reordered and added copies,
 incomplete provenance, ambiguity, baseline tampering and legacy compatibility.
+
+## Markdown pair search (2026-12-26)
+
+The current source has nineteen substantial default near families at value
+threshold forty, within the unchanged budget of twenty. The base and head
+binaries produce byte-identical full near-query JSON on the base source tree, so
+detector behavior is unchanged.
+
+The Markdown source edits shift self-query weights enough for the reviewed
+integer/float policy pair `60f0dd6d98436972` to cross the threshold again
+(value 41.965). Its file still has SHA-256
+`53404525b09a0efaee9a1496bfeba3f122337e8fcdb442a23313da8c49d111de`.
+Restore its existing keep-separate judgment without raising the budget or
+accepting new duplicate implementations.

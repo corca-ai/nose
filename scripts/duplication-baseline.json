@@ -398,6 +398,28 @@
       "witness": "subdag"
     },
     {
+      "display_family_id": "60f0dd6d98436972",
+      "fingerprint": "956465d907f11a2c3ed33ed36aeb9f51fad3c62c37083e4ba7dad1548b639bfd",
+      "members": [
+        {
+          "enclosing": null,
+          "file": "crates/nose-normalize/src/interp/ops.rs",
+          "region_key": "b68734e8b2211f9ca4039d9c524849a91b2ac339539aa68f953339428808138f",
+          "shared_subdag_offsets": null,
+          "symbol": "int_bin"
+        },
+        {
+          "enclosing": null,
+          "file": "crates/nose-normalize/src/interp/ops.rs",
+          "region_key": "f18243ae703a6f4e532ab7b023d061e3987c0bb1af3fa3fec1cfe3061d73f880",
+          "shared_subdag_offsets": null,
+          "symbol": "float_bin"
+        }
+      ],
+      "scope": "prod",
+      "witness": "subdag"
+    },
+    {
       "display_family_id": "cf7e3e2870c92ccb",
       "fingerprint": "99a608df46e0a5548af55301ee2c619456de42bd5669a87a0c08269aaad5908d",
       "members": [
