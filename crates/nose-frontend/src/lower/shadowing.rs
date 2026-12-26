@@ -82,8 +82,9 @@ pub(crate) struct NameRules<U, S> {
     pub scope_of: S,
 }
 
-/// [`with_outer_names`] for a language with block scopes. In `lower`, [`Lowering::scoped_name`] also
-/// tells an inner variable from the outer one that it hides.
+/// Lower `function` with [`name_place`] aware of the names that it assigns but does not declare. A
+/// nested function decides for itself: it is a unit of its own, and a variable of the enclosing
+/// function outlives it. In `lower`, [`Lowering::scoped_name`] also tells an inner variable from the outer one that it hides.
 pub(crate) fn with_scoped_names<U, S, T>(
     lo: &mut Lowering,
     function: TsNode,
@@ -146,7 +147,7 @@ where
         };
         let role = match found {
             NameUse::Assigned => NameRole::Assigned,
-            NameUse::Declared | NameUse::DeclaredIn { .. } => {
+            NameUse::Declared => {
                 nodes_around(tree, root, above, &mut around);
                 let names_function = field() == Some("name")
                     && (parent.kind().ends_with("function_declaration")
@@ -447,6 +448,7 @@ fn is_function(kind: &str) -> bool {
     matches!(
         kind,
         "function_item"
+            | "function_definition"
             | "closure_expression"
             | "function_declaration"
             | "protocol_function_declaration"

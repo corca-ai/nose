@@ -89,8 +89,7 @@ impl<'a> Builder<'a> {
                 JS_LOOSE_EQ_CMP_TAG
             };
             let mut args = vec![a, b];
-            if self.reorder_safe(args[0])
-                && self.reorder_safe(args[1])
+            if self.sides_may_swap(args[0], args[1])
                 && self.vhash[args[0] as usize] > self.vhash[args[1] as usize]
             {
                 args.swap(0, 1);
@@ -277,7 +276,7 @@ impl<'a> Builder<'a> {
         value
     }
 
-    fn source_node_is_null(&self, node: NodeId) -> bool {
+    pub(in crate::value_graph) fn source_node_is_null(&self, node: NodeId) -> bool {
         matches!(self.il.node(node).payload, Payload::Lit(LitClass::Null))
     }
 

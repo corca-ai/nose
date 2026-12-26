@@ -564,3 +564,27 @@ export function bb(a: string, b: number) {
   }
   return b - 2;
 }
+=== same: an import inside a closure
+import { done } from './q';
+export function aa(xs: Box, z: Box) {
+  z.go(xs);
+  return xs.each((x) => done(x, z));
+}
+---
+import { done } from './q';
+export function bb(xs: Box, z: Box) {
+  z.go(xs);
+  return xs.each((x) => done(x, z));
+}
+=== other: an import inside a closure
+import { done } from './q';
+export function aa(xs: Box, z: Box) {
+  z.go(xs);
+  return xs.each((x) => done(x, z));
+}
+---
+import { done } from './r';
+export function bb(xs: Box, z: Box) {
+  z.go(xs);
+  return xs.each((x) => done(x, z));
+}

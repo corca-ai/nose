@@ -31,16 +31,19 @@ pub(super) fn record_name_scopes(il: &mut Il, tree: &FlatTree, src: &[u8]) {
     let mut scopes = Scan {
         tree,
         src,
+        path: &il.meta.path,
         types: FxHashMap::default(),
         scopes: vec![NameScope::new((0, whole), 0)],
     };
     scan(&mut scopes);
-    il.edit().name_scopes = scopes.finish();
+    let found = scopes.finish();
+    il.edit().name_scopes = found;
 }
 
 struct Scan<'a, 't> {
     tree: &'a FlatTree<'t>,
     src: &'a [u8],
+    path: &'a str,
     /// In the order of the source.
     scopes: Vec<NameScope>,
     /// What tells the types with the same name apart, by the scope and the name.

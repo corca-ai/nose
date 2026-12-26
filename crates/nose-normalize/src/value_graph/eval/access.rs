@@ -24,7 +24,7 @@ impl<'a> Builder<'a> {
             let Some(key) = self.exact_field_state_key(expr) else {
                 return self.mk(ValOp::Field(name), a);
             };
-            if let Some(&written) = self.field_env.get(&key) {
+            if let Some(written) = self.stored_field(key) {
                 return written;
             }
         }

@@ -10,6 +10,8 @@ pub struct IlBuilder {
     nodes: Vec<Node>,
     edges: Vec<NodeId>,
     file: FileId,
+    /// Children whose parent is not made yet.
+    waiting: Vec<NodeId>,
 }
 
 impl IlBuilder {
@@ -18,6 +20,7 @@ impl IlBuilder {
             nodes: Vec::new(),
             edges: Vec::new(),
             file,
+            waiting: Vec::new(),
         }
     }
 
@@ -26,6 +29,7 @@ impl IlBuilder {
             nodes: Vec::with_capacity(nodes),
             edges: Vec::with_capacity(edges),
             file,
+            waiting: Vec::new(),
         }
     }
 
@@ -53,6 +57,31 @@ impl IlBuilder {
             child_len,
         });
         id
+    }
+
+    /// The number of nodes that wait for their parent.
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
+    /// Let `node` wait for its parent, which [`Self::add_with_waiting`] makes.
+    pub fn wait(&mut self, node: NodeId) {
+        self.waiting.push(node);
+    }
+
+    /// Allocate a node whose children are the ones that wait since there were `from` of them.
+    pub fn add_with_waiting(
+        &mut self,
+        from: usize,
+        kind: NodeKind,
+        payload: Payload,
+        span: Span,
+    ) -> NodeId {
+        let waiting = std::mem::take(&mut self.waiting);
+        let node = self.add(kind, payload, span, &waiting[from..]);
+        self.waiting = waiting;
+        self.waiting.truncate(from);
+        node
     }
 
     /// Number of nodes allocated so far.

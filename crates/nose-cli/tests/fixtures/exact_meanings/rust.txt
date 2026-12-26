@@ -601,3 +601,381 @@ fn bb(by: i32) -> i32 {
     }
     n
 }
+=== other: a name that all of a crate may have
+use one::*;
+
+pub fn aa(x: u32, y: u32) -> u32 {
+    show(x);
+    helper(x, y) + 1
+}
+---
+use one::*;
+
+pub fn bb(x: u32, y: u32) -> u32 {
+    show(x);
+    helper(x, y) + 1
+}
+=== other: a name from all of another crate
+use one::*;
+
+pub fn aa(x: u32, y: u32) -> u32 {
+    show(x);
+    helper(x, y) + 1
+}
+---
+use two::*;
+
+pub fn bb(x: u32, y: u32) -> u32 {
+    show(x);
+    helper(x, y) + 1
+}
+=== same: a type that is made alike
+struct Code { n: u32 }
+
+impl From<u32> for Code {
+    fn from(n: u32) -> Self { Code { n: n + 1 } }
+}
+
+pub fn aa(x: u32, t: &mut Vec<Code>) {
+    let code: Code = x.into();
+    t.push(code);
+}
+---
+struct Code { n: u32 }
+
+impl From<u32> for Code {
+    fn from(n: u32) -> Self { Code { n: n + 1 } }
+}
+
+pub fn bb(x: u32, t: &mut Vec<Code>) {
+    let code: Code = x.into();
+    t.push(code);
+}
+=== other: a type that is made in another way
+struct Code { n: u32 }
+
+impl From<u32> for Code {
+    fn from(n: u32) -> Self { Code { n: n + 1 } }
+}
+
+pub fn aa(x: u32, t: &mut Vec<Code>) {
+    let code: Code = x.into();
+    t.push(code);
+}
+---
+struct Code { n: u32 }
+
+impl From<u32> for Code {
+    fn from(n: u32) -> Self { Code { n: n + 2 } }
+}
+
+pub fn bb(x: u32, t: &mut Vec<Code>) {
+    let code: Code = x.into();
+    t.push(code);
+}
+=== other: a path that starts with an import
+use std::fs::File;
+
+pub fn aa(x: &str, t: &mut Log) -> Out {
+    t.go(x);
+    done(File::open(x), 3)
+}
+---
+use tokio::fs::File;
+
+pub fn bb(x: &str, t: &mut Log) -> Out {
+    t.go(x);
+    done(File::open(x), 3)
+}
+=== same: a long function that is called
+struct Item { name: String, text: String, size: u32 }
+
+pub fn aa(t: &mut Log, x: u32) -> u32 {
+    t.go(x);
+    t.all(items());
+    x + 1
+}
+
+fn items() -> Vec<Item> {
+    vec![
+        Item { name: "a0".into(), text: "b0".into(), size: 0 },
+        Item { name: "a1".into(), text: "b1".into(), size: 1 },
+        Item { name: "a2".into(), text: "b2".into(), size: 2 },
+        Item { name: "a3".into(), text: "b3".into(), size: 3 },
+        Item { name: "a4".into(), text: "b4".into(), size: 4 },
+        Item { name: "a5".into(), text: "b5".into(), size: 5 },
+        Item { name: "a6".into(), text: "b6".into(), size: 6 },
+        Item { name: "a7".into(), text: "b7".into(), size: 7 },
+        Item { name: "a8".into(), text: "b8".into(), size: 8 },
+        Item { name: "a9".into(), text: "b9".into(), size: 9 },
+        Item { name: "a10".into(), text: "b10".into(), size: 10 },
+        Item { name: "a11".into(), text: "b11".into(), size: 11 },
+        Item { name: "a12".into(), text: "b12".into(), size: 12 },
+        Item { name: "a13".into(), text: "b13".into(), size: 13 },
+        Item { name: "a14".into(), text: "b14".into(), size: 14 },
+        Item { name: "a15".into(), text: "b15".into(), size: 15 },
+        Item { name: "a16".into(), text: "b16".into(), size: 16 },
+        Item { name: "a17".into(), text: "b17".into(), size: 17 },
+        Item { name: "a18".into(), text: "b18".into(), size: 18 },
+        Item { name: "a19".into(), text: "b19".into(), size: 19 },
+        Item { name: "a20".into(), text: "b20".into(), size: 20 },
+        Item { name: "a21".into(), text: "b21".into(), size: 21 },
+        Item { name: "a22".into(), text: "b22".into(), size: 22 },
+        Item { name: "a23".into(), text: "b23".into(), size: 23 },
+        Item { name: "a24".into(), text: "b24".into(), size: 24 },
+        Item { name: "a25".into(), text: "b25".into(), size: 25 },
+        Item { name: "a26".into(), text: "b26".into(), size: 26 },
+        Item { name: "a27".into(), text: "b27".into(), size: 27 },
+        Item { name: "a28".into(), text: "b28".into(), size: 28 },
+        Item { name: "a29".into(), text: "b29".into(), size: 29 },
+        Item { name: "a30".into(), text: "b30".into(), size: 30 },
+        Item { name: "a31".into(), text: "b31".into(), size: 31 },
+        Item { name: "a32".into(), text: "b32".into(), size: 32 },
+        Item { name: "a33".into(), text: "b33".into(), size: 33 },
+        Item { name: "a34".into(), text: "b34".into(), size: 34 },
+        Item { name: "a35".into(), text: "b35".into(), size: 35 },
+        Item { name: "a36".into(), text: "b36".into(), size: 36 },
+        Item { name: "a37".into(), text: "b37".into(), size: 37 },
+        Item { name: "a38".into(), text: "b38".into(), size: 38 },
+        Item { name: "a39".into(), text: "b39".into(), size: 39 },
+        Item { name: "a40".into(), text: "b40".into(), size: 40 },
+        Item { name: "a41".into(), text: "b41".into(), size: 41 },
+        Item { name: "a42".into(), text: "b42".into(), size: 42 },
+        Item { name: "a43".into(), text: "b43".into(), size: 43 },
+        Item { name: "a44".into(), text: "b44".into(), size: 44 },
+        Item { name: "a45".into(), text: "b45".into(), size: 45 },
+        Item { name: "a46".into(), text: "b46".into(), size: 46 },
+        Item { name: "a47".into(), text: "b47".into(), size: 47 },
+        Item { name: "a48".into(), text: "b48".into(), size: 48 },
+        Item { name: "a49".into(), text: "b49".into(), size: 49 },
+        Item { name: "a50".into(), text: "b50".into(), size: 50 },
+        Item { name: "a51".into(), text: "b51".into(), size: 51 },
+        Item { name: "a52".into(), text: "b52".into(), size: 52 },
+        Item { name: "a53".into(), text: "b53".into(), size: 53 },
+        Item { name: "a54".into(), text: "b54".into(), size: 54 },
+        Item { name: "a55".into(), text: "b55".into(), size: 55 },
+        Item { name: "a56".into(), text: "b56".into(), size: 56 },
+        Item { name: "a57".into(), text: "b57".into(), size: 57 },
+        Item { name: "a58".into(), text: "b58".into(), size: 58 },
+        Item { name: "a59".into(), text: "b59".into(), size: 59 },
+    ]
+}
+---
+struct Item { name: String, text: String, size: u32 }
+
+pub fn bb(t: &mut Log, x: u32) -> u32 {
+    t.go(x);
+    t.all(items());
+    x + 1
+}
+
+fn items() -> Vec<Item> {
+    vec![
+        Item { name: "a0".into(), text: "b0".into(), size: 0 },
+        Item { name: "a1".into(), text: "b1".into(), size: 1 },
+        Item { name: "a2".into(), text: "b2".into(), size: 2 },
+        Item { name: "a3".into(), text: "b3".into(), size: 3 },
+        Item { name: "a4".into(), text: "b4".into(), size: 4 },
+        Item { name: "a5".into(), text: "b5".into(), size: 5 },
+        Item { name: "a6".into(), text: "b6".into(), size: 6 },
+        Item { name: "a7".into(), text: "b7".into(), size: 7 },
+        Item { name: "a8".into(), text: "b8".into(), size: 8 },
+        Item { name: "a9".into(), text: "b9".into(), size: 9 },
+        Item { name: "a10".into(), text: "b10".into(), size: 10 },
+        Item { name: "a11".into(), text: "b11".into(), size: 11 },
+        Item { name: "a12".into(), text: "b12".into(), size: 12 },
+        Item { name: "a13".into(), text: "b13".into(), size: 13 },
+        Item { name: "a14".into(), text: "b14".into(), size: 14 },
+        Item { name: "a15".into(), text: "b15".into(), size: 15 },
+        Item { name: "a16".into(), text: "b16".into(), size: 16 },
+        Item { name: "a17".into(), text: "b17".into(), size: 17 },
+        Item { name: "a18".into(), text: "b18".into(), size: 18 },
+        Item { name: "a19".into(), text: "b19".into(), size: 19 },
+        Item { name: "a20".into(), text: "b20".into(), size: 20 },
+        Item { name: "a21".into(), text: "b21".into(), size: 21 },
+        Item { name: "a22".into(), text: "b22".into(), size: 22 },
+        Item { name: "a23".into(), text: "b23".into(), size: 23 },
+        Item { name: "a24".into(), text: "b24".into(), size: 24 },
+        Item { name: "a25".into(), text: "b25".into(), size: 25 },
+        Item { name: "a26".into(), text: "b26".into(), size: 26 },
+        Item { name: "a27".into(), text: "b27".into(), size: 27 },
+        Item { name: "a28".into(), text: "b28".into(), size: 28 },
+        Item { name: "a29".into(), text: "b29".into(), size: 29 },
+        Item { name: "a30".into(), text: "b30".into(), size: 30 },
+        Item { name: "a31".into(), text: "b31".into(), size: 31 },
+        Item { name: "a32".into(), text: "b32".into(), size: 32 },
+        Item { name: "a33".into(), text: "b33".into(), size: 33 },
+        Item { name: "a34".into(), text: "b34".into(), size: 34 },
+        Item { name: "a35".into(), text: "b35".into(), size: 35 },
+        Item { name: "a36".into(), text: "b36".into(), size: 36 },
+        Item { name: "a37".into(), text: "b37".into(), size: 37 },
+        Item { name: "a38".into(), text: "b38".into(), size: 38 },
+        Item { name: "a39".into(), text: "b39".into(), size: 39 },
+        Item { name: "a40".into(), text: "b40".into(), size: 40 },
+        Item { name: "a41".into(), text: "b41".into(), size: 41 },
+        Item { name: "a42".into(), text: "b42".into(), size: 42 },
+        Item { name: "a43".into(), text: "b43".into(), size: 43 },
+        Item { name: "a44".into(), text: "b44".into(), size: 44 },
+        Item { name: "a45".into(), text: "b45".into(), size: 45 },
+        Item { name: "a46".into(), text: "b46".into(), size: 46 },
+        Item { name: "a47".into(), text: "b47".into(), size: 47 },
+        Item { name: "a48".into(), text: "b48".into(), size: 48 },
+        Item { name: "a49".into(), text: "b49".into(), size: 49 },
+        Item { name: "a50".into(), text: "b50".into(), size: 50 },
+        Item { name: "a51".into(), text: "b51".into(), size: 51 },
+        Item { name: "a52".into(), text: "b52".into(), size: 52 },
+        Item { name: "a53".into(), text: "b53".into(), size: 53 },
+        Item { name: "a54".into(), text: "b54".into(), size: 54 },
+        Item { name: "a55".into(), text: "b55".into(), size: 55 },
+        Item { name: "a56".into(), text: "b56".into(), size: 56 },
+        Item { name: "a57".into(), text: "b57".into(), size: 57 },
+        Item { name: "a58".into(), text: "b58".into(), size: 58 },
+        Item { name: "a59".into(), text: "b59".into(), size: 59 },
+    ]
+}
+=== other: a long function that is called
+struct Item { name: String, text: String, size: u32 }
+
+pub fn aa(t: &mut Log, x: u32) -> u32 {
+    t.go(x);
+    t.all(items());
+    x + 1
+}
+
+fn items() -> Vec<Item> {
+    vec![
+        Item { name: "a0".into(), text: "b0".into(), size: 0 },
+        Item { name: "a1".into(), text: "b1".into(), size: 1 },
+        Item { name: "a2".into(), text: "b2".into(), size: 2 },
+        Item { name: "a3".into(), text: "b3".into(), size: 3 },
+        Item { name: "a4".into(), text: "b4".into(), size: 4 },
+        Item { name: "a5".into(), text: "b5".into(), size: 5 },
+        Item { name: "a6".into(), text: "b6".into(), size: 6 },
+        Item { name: "a7".into(), text: "b7".into(), size: 7 },
+        Item { name: "a8".into(), text: "b8".into(), size: 8 },
+        Item { name: "a9".into(), text: "b9".into(), size: 9 },
+        Item { name: "a10".into(), text: "b10".into(), size: 10 },
+        Item { name: "a11".into(), text: "b11".into(), size: 11 },
+        Item { name: "a12".into(), text: "b12".into(), size: 12 },
+        Item { name: "a13".into(), text: "b13".into(), size: 13 },
+        Item { name: "a14".into(), text: "b14".into(), size: 14 },
+        Item { name: "a15".into(), text: "b15".into(), size: 15 },
+        Item { name: "a16".into(), text: "b16".into(), size: 16 },
+        Item { name: "a17".into(), text: "b17".into(), size: 17 },
+        Item { name: "a18".into(), text: "b18".into(), size: 18 },
+        Item { name: "a19".into(), text: "b19".into(), size: 19 },
+        Item { name: "a20".into(), text: "b20".into(), size: 20 },
+        Item { name: "a21".into(), text: "b21".into(), size: 21 },
+        Item { name: "a22".into(), text: "b22".into(), size: 22 },
+        Item { name: "a23".into(), text: "b23".into(), size: 23 },
+        Item { name: "a24".into(), text: "b24".into(), size: 24 },
+        Item { name: "a25".into(), text: "b25".into(), size: 25 },
+        Item { name: "a26".into(), text: "b26".into(), size: 26 },
+        Item { name: "a27".into(), text: "b27".into(), size: 27 },
+        Item { name: "a28".into(), text: "b28".into(), size: 28 },
+        Item { name: "a29".into(), text: "b29".into(), size: 29 },
+        Item { name: "a30".into(), text: "b30".into(), size: 30 },
+        Item { name: "a31".into(), text: "b31".into(), size: 31 },
+        Item { name: "a32".into(), text: "b32".into(), size: 32 },
+        Item { name: "a33".into(), text: "b33".into(), size: 33 },
+        Item { name: "a34".into(), text: "b34".into(), size: 34 },
+        Item { name: "a35".into(), text: "b35".into(), size: 35 },
+        Item { name: "a36".into(), text: "b36".into(), size: 36 },
+        Item { name: "a37".into(), text: "b37".into(), size: 37 },
+        Item { name: "a38".into(), text: "b38".into(), size: 38 },
+        Item { name: "a39".into(), text: "b39".into(), size: 39 },
+        Item { name: "a40".into(), text: "b40".into(), size: 40 },
+        Item { name: "a41".into(), text: "b41".into(), size: 41 },
+        Item { name: "a42".into(), text: "b42".into(), size: 42 },
+        Item { name: "a43".into(), text: "b43".into(), size: 43 },
+        Item { name: "a44".into(), text: "b44".into(), size: 44 },
+        Item { name: "a45".into(), text: "b45".into(), size: 45 },
+        Item { name: "a46".into(), text: "b46".into(), size: 46 },
+        Item { name: "a47".into(), text: "b47".into(), size: 47 },
+        Item { name: "a48".into(), text: "b48".into(), size: 48 },
+        Item { name: "a49".into(), text: "b49".into(), size: 49 },
+        Item { name: "a50".into(), text: "b50".into(), size: 50 },
+        Item { name: "a51".into(), text: "b51".into(), size: 51 },
+        Item { name: "a52".into(), text: "b52".into(), size: 52 },
+        Item { name: "a53".into(), text: "b53".into(), size: 53 },
+        Item { name: "a54".into(), text: "b54".into(), size: 54 },
+        Item { name: "a55".into(), text: "b55".into(), size: 55 },
+        Item { name: "a56".into(), text: "b56".into(), size: 56 },
+        Item { name: "a57".into(), text: "b57".into(), size: 57 },
+        Item { name: "a58".into(), text: "b58".into(), size: 58 },
+        Item { name: "a59".into(), text: "b59".into(), size: 59 },
+    ]
+}
+---
+struct Item { name: String, text: String, size: u32 }
+
+pub fn bb(t: &mut Log, x: u32) -> u32 {
+    t.go(x);
+    t.all(items());
+    x + 1
+}
+
+fn items() -> Vec<Item> {
+    vec![
+        Item { name: "a0".into(), text: "b0".into(), size: 0 },
+        Item { name: "a1".into(), text: "b1".into(), size: 1 },
+        Item { name: "a2".into(), text: "b2".into(), size: 2 },
+        Item { name: "a3".into(), text: "b3".into(), size: 3 },
+        Item { name: "a4".into(), text: "b4".into(), size: 4 },
+        Item { name: "a5".into(), text: "b5".into(), size: 5 },
+        Item { name: "a6".into(), text: "b6".into(), size: 6 },
+        Item { name: "a7".into(), text: "b7".into(), size: 7 },
+        Item { name: "a8".into(), text: "b8".into(), size: 8 },
+        Item { name: "a9".into(), text: "b9".into(), size: 9 },
+        Item { name: "a10".into(), text: "b10".into(), size: 10 },
+        Item { name: "a11".into(), text: "b11".into(), size: 11 },
+        Item { name: "a12".into(), text: "b12".into(), size: 12 },
+        Item { name: "a13".into(), text: "b13".into(), size: 13 },
+        Item { name: "a14".into(), text: "b14".into(), size: 14 },
+        Item { name: "a15".into(), text: "b15".into(), size: 15 },
+        Item { name: "a16".into(), text: "b16".into(), size: 16 },
+        Item { name: "a17".into(), text: "b17".into(), size: 17 },
+        Item { name: "a18".into(), text: "b18".into(), size: 18 },
+        Item { name: "a19".into(), text: "b19".into(), size: 19 },
+        Item { name: "a20".into(), text: "b20".into(), size: 20 },
+        Item { name: "a21".into(), text: "b21".into(), size: 21 },
+        Item { name: "a22".into(), text: "b22".into(), size: 22 },
+        Item { name: "a23".into(), text: "b23".into(), size: 23 },
+        Item { name: "a24".into(), text: "b24".into(), size: 24 },
+        Item { name: "a25".into(), text: "b25".into(), size: 25 },
+        Item { name: "a26".into(), text: "b26".into(), size: 26 },
+        Item { name: "a27".into(), text: "b27".into(), size: 27 },
+        Item { name: "a28".into(), text: "b28".into(), size: 28 },
+        Item { name: "a29".into(), text: "b29".into(), size: 29 },
+        Item { name: "a30".into(), text: "c30".into(), size: 30 },
+        Item { name: "a31".into(), text: "b31".into(), size: 31 },
+        Item { name: "a32".into(), text: "b32".into(), size: 32 },
+        Item { name: "a33".into(), text: "b33".into(), size: 33 },
+        Item { name: "a34".into(), text: "b34".into(), size: 34 },
+        Item { name: "a35".into(), text: "b35".into(), size: 35 },
+        Item { name: "a36".into(), text: "b36".into(), size: 36 },
+        Item { name: "a37".into(), text: "b37".into(), size: 37 },
+        Item { name: "a38".into(), text: "b38".into(), size: 38 },
+        Item { name: "a39".into(), text: "b39".into(), size: 39 },
+        Item { name: "a40".into(), text: "b40".into(), size: 40 },
+        Item { name: "a41".into(), text: "b41".into(), size: 41 },
+        Item { name: "a42".into(), text: "b42".into(), size: 42 },
+        Item { name: "a43".into(), text: "b43".into(), size: 43 },
+        Item { name: "a44".into(), text: "b44".into(), size: 44 },
+        Item { name: "a45".into(), text: "b45".into(), size: 45 },
+        Item { name: "a46".into(), text: "b46".into(), size: 46 },
+        Item { name: "a47".into(), text: "b47".into(), size: 47 },
+        Item { name: "a48".into(), text: "b48".into(), size: 48 },
+        Item { name: "a49".into(), text: "b49".into(), size: 49 },
+        Item { name: "a50".into(), text: "b50".into(), size: 50 },
+        Item { name: "a51".into(), text: "b51".into(), size: 51 },
+        Item { name: "a52".into(), text: "b52".into(), size: 52 },
+        Item { name: "a53".into(), text: "b53".into(), size: 53 },
+        Item { name: "a54".into(), text: "b54".into(), size: 54 },
+        Item { name: "a55".into(), text: "b55".into(), size: 55 },
+        Item { name: "a56".into(), text: "b56".into(), size: 56 },
+        Item { name: "a57".into(), text: "b57".into(), size: 57 },
+        Item { name: "a58".into(), text: "b58".into(), size: 58 },
+        Item { name: "a59".into(), text: "b59".into(), size: 59 },
+    ]
+}

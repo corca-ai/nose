@@ -102,7 +102,11 @@ break.
   differently counted as `exact`, and `return` and `return n` did not match.
 - Compare more outer names by what they refer to: classes in `catch` and `rescue`, paths in Rust
   macros and format strings, names in Ruby, and `Set` or `Map` tables that a file sets once.
-- Score and group candidates with less work, and more of it on all threads.
+- Fix `exact` results that depended on the order of the functions in a file, if some of them call
+  each other or themselves.
+- Fix cached results that could show another one of two nested tags with the same lines.
+- Score and group candidates with less work, and more of it on all threads. Conditions of `exact`
+  claims are only worked out for functions whose value another function has too.
 - Keep a proven `exact` pair visible when a similar copy exists: the pair is now also reported
   as a family of its own instead of only as part of a `similar` family.
 - Fix analysis that never finished on short nested source: runs of `-` or `+`,
@@ -263,6 +267,23 @@ break.
 - Report functions as `exact` that differ only in a variable that nothing reads, and in an early
   `return` in one or the other branch of an `if`.
 - Lower the type of a C declaration such as `item_t *a = b;` as a type, not as a second variable.
+- Fix `exact` claims for functions that differ in what fails and when: `xs[i]`, `a / b` or a field of
+  something that may be null before or after a call, what a handler or `finally` then sees, and calls
+  on one side of `and`, `or` or a conditional expression.
+- Fix `exact` claims for functions that differ in what a name stands for: an import whose name is
+  only used inside an argument, a closure or an anonymous class; a Rust type with other
+  `impl` blocks; what a called function calls in turn, and long called functions; another
+  version of a Java class with the same name; and functions with one name in several Go programs of a
+  directory.
+- Report functions as `exact` that are compared as written and differ in comments, layout or the names
+  of local variables, and more functions with `assert`, `async` or `defer` in them.
+- Read C variables of an inner block as variables of their own, and an assignment as a value.
+- Read files with CRLF line ends or a byte order mark like any other.
+- Fix three ends of the whole run by one file: Ruby text of more than 255 bytes right after `<<`
+  (`out <<"..."`), a `#[test]` with nothing after it, and `{:w$}` after some characters in a Rust
+  format.
+- Fix analysis that took minutes for a chain of Go or C calls that take `&x`, for many `n++` and for
+  many `a = b && f(a)` in one function.
 
 ## [0.22.1] - 2026-11-22
 

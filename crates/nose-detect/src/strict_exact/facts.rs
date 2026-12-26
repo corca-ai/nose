@@ -8,7 +8,7 @@ pub(crate) struct StrictFacts<'a> {
     /// The value of each other variable of the file that is set once and never changed.
     single_values: FxHashMap<Symbol, NodeId>,
     function_roots: FxHashSet<NodeId>,
-    function_spans: FxHashSet<Span>,
+    function_spans: FxHashMap<Span, NodeId>,
     decorated_definition_spans: FxHashSet<Span>,
     /// The start of each function whose decorators are part of the comparison.
     known_decorations: FxHashSet<u32>,
@@ -43,7 +43,7 @@ impl<'a> StrictFacts<'a> {
             immutable_names: FxHashSet::default(),
             single_values: FxHashMap::default(),
             function_roots: FxHashSet::default(),
-            function_spans: FxHashSet::default(),
+            function_spans: FxHashMap::default(),
             decorated_definition_spans: FxHashSet::default(),
             known_decorations: FxHashSet::default(),
             scoped_decorations: FxHashSet::default(),
@@ -82,14 +82,16 @@ impl<'a> StrictFacts<'a> {
         })
     }
 
+    /// Whether the call is known to be of a function whose value is part of the fingerprint.
     pub(super) fn direct_function_target_at_call(
         &self,
         il: &Il,
         interner: &Interner,
         call: NodeId,
     ) -> bool {
-        direct_function_call_target_span_at_call(il, interner, call)
-            .is_some_and(|span| self.function_spans.contains(&span))
+        let target = direct_function_call_target_span_at_call(il, interner, call);
+        let root = target.and_then(|span| self.function_spans.get(&span));
+        root.is_some_and(|&root| nose_normalize::is_pure_callable(il, root))
     }
 
     pub(super) fn direct_method_target_at_call(
@@ -99,7 +101,7 @@ impl<'a> StrictFacts<'a> {
         call: NodeId,
     ) -> bool {
         direct_method_call_target_span_at_call(il, interner, call)
-            .is_some_and(|span| self.function_spans.contains(&span))
+            .is_some_and(|span| self.function_spans.contains_key(&span))
     }
 
     pub(super) fn receiver_satisfies_domain(
@@ -208,7 +210,8 @@ impl<'a> StrictFacts<'a> {
             }
             if function_binding_safe(il, interner, self, unit.root, unit.root) {
                 self.function_roots.insert(unit.root);
-                self.function_spans.insert(il.node(unit.root).span);
+                self.function_spans
+                    .insert(il.node(unit.root).span, unit.root);
             }
         }
     }

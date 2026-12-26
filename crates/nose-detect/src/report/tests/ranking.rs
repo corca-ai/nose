@@ -147,3 +147,27 @@ fn mixed_test_prod_is_not_discounted() {
         "test↔prod duplication is not discounted"
     );
 }
+
+#[test]
+fn families_with_the_same_lines_do_not_depend_on_the_order_of_the_groups() {
+    // `<a><b>` and the `<b>` inside it, which begin and end on the same lines.
+    let group = |sem: usize| Group {
+        score: 1.0,
+        members: ["a.html", "b.html"]
+            .map(|file| Loc {
+                sem,
+                ..loc(file, 1, 10, "html")
+            })
+            .into(),
+        semantic_laws: Vec::new(),
+        abstraction_witness: None,
+        witness: None,
+    };
+    let kept = |groups: Vec<Group>| {
+        let families = rank_families(&report(groups));
+        let sizes = families.iter().map(|family| family.mean_sem);
+        sizes.collect::<Vec<_>>()
+    };
+    assert_eq!(kept(vec![group(40), group(41)]), [41.0]);
+    assert_eq!(kept(vec![group(41), group(40)]), [41.0]);
+}

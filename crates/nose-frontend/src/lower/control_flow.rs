@@ -167,7 +167,7 @@ fn for_clause(
     let mut cursor = node.walk();
     let parts: Vec<TsNode> = node
         .children_by_field_name(field, &mut cursor)
-        .filter(|part| part.is_named() && !is_trivia(part.kind()))
+        .filter(|part| part.is_named() && !is_comment(*part))
         .collect();
     let lowered: Vec<NodeId> = parts.into_iter().filter_map(|p| lower(lo, p)).collect();
     match lowered.as_slice() {

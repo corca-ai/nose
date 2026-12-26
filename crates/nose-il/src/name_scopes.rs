@@ -49,6 +49,8 @@ pub enum DefinitionKind {
     /// Something imported.
     Import(u64),
     Constant(u64),
+    /// A constant of the type around it, which these bytes declare.
+    Member(u32, u32),
     /// A field with this type, which the receiver holds.
     Field(u64),
     /// The function that starts at this byte.

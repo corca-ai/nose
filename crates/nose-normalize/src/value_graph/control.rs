@@ -8,6 +8,7 @@ mod block_return;
 mod containers;
 mod entry;
 mod guards;
+pub(in crate::value_graph) use guards::branch_returns;
 mod iteration_exits;
 mod live_out;
 mod loop_idioms;

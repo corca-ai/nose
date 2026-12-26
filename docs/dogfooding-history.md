@@ -2581,3 +2581,19 @@ the other walks over the value graph. That ends one reviewed relation of product
 lines that read the name of a variable in the exact check keep their members and get another content
 fingerprint. The budget moves from forty-three down to forty-two to match the reviewed set. New,
 missing and over-budget relations still fail.
+
+## Failures, names and order in exact claims (2026-12-27)
+
+What can fail and when, and which name a variable has, are now part of the values that nose compares.
+So the values of its own code changed as well: fifteen reviewed relations ended or have another
+content fingerprint, and twenty-three show up. By their members:
+
+- one for one, the same places with another shared part, such as `lower_assignment` of C and Java,
+  the loaders of change witnesses, and the null check in the exact facts;
+- larger relations that fell apart into smaller ones, such as the walks that collect bound names and
+  the statement lowering of C, Java, JavaScript, Go and Rust;
+- two of new code: `failures` and the search for what a function asks for null walk the same trees
+  as other code in `call_order`. One list of the nodes of a unit would end both.
+
+No other relation has a place in code that is new. The budget moves from forty-two up to fifty to
+match the reviewed set, which is more than before. New, missing and over-budget relations still fail.

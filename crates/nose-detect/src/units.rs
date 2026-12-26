@@ -4,6 +4,7 @@
 //! tags for alignment, and a **MinHash** signature for candidate generation.
 
 mod dags;
+mod deferred;
 mod features;
 mod fragments;
 mod gates;
@@ -21,6 +22,8 @@ pub(crate) use crate::exact_policy::EXACT_VALUE_MIN;
 use crate::fragment::{FragmentKind, ProofFacts};
 use crate::strict_exact::{outer_names, strict_exact_safe_tree, OuterNames, StrictFacts};
 pub use dags::unit_dags_at;
+use deferred::DeferredUnit;
+pub(crate) use deferred::{DeferredExact, Extracted, SharedValues};
 use features::{unit_minhash, unit_shape_features};
 #[cfg(test)]
 pub(crate) use fragments::exact_statement_fragment_root;
@@ -44,6 +47,7 @@ pub use product::{
     default_product_value_fingerprint_context, ProductOracleFragment, ProductUnitAdmissionInput,
 };
 use roots::{collect_unit_roots, value_fingerprint_context_for_roots, UnitRoot};
+use std::cell::RefCell;
 use std::time::Instant;
 use timing::{UnitTimer, UnitTimingSample, UnitTimingSkipSample};
 pub(crate) use tree::{build_parent_index, collect_pre, shape_children, subtree_spans_within};
@@ -54,6 +58,8 @@ pub(crate) struct ExtractFeatures {
     pub(crate) shape_features: bool,
     pub(crate) abstraction_witnesses: bool,
     pub(crate) connected_witnesses: bool,
+    /// Whether the terms for `exact` may wait until the values of all files are known.
+    pub(crate) defers_exact: bool,
 }
 
 /// Per-file inputs shared by every unit extraction in [`extract`].
@@ -69,6 +75,8 @@ struct UnitExtractCtx<'a> {
     facts: &'a StrictFacts<'a>,
     value_context: Option<&'a nose_normalize::ValueFingerprintContext>,
     large_test_file: bool,
+    /// Collects the units whose terms for `exact` can wait. `None` computes them at once.
+    deferred: Option<&'a RefCell<Vec<DeferredUnit>>>,
 }
 
 /// A unit root that survived the size/semantic gates, with the semantic
@@ -94,7 +102,8 @@ struct GatedUnit {
     value_ms: Option<f64>,
 }
 
-/// Extract all units of `il` passing the size gates, with features computed.
+/// Extract all units of `il` passing the size gates, with features computed. With `defers`, the
+/// terms for `exact` of most units wait for [`Extracted::defer`].
 pub(crate) fn extract(
     il: &Il,
     interner: &Interner,
@@ -103,31 +112,7 @@ pub(crate) fn extract(
     min_tokens: usize,
     block_units: bool,
     features: ExtractFeatures,
-) -> Vec<UnitFeat> {
-    extract_with_context(
-        il,
-        interner,
-        seeds,
-        min_lines,
-        min_tokens,
-        block_units,
-        features,
-    )
-    .0
-}
-
-pub(crate) fn extract_with_context(
-    il: &Il,
-    interner: &Interner,
-    seeds: Option<&[u64]>,
-    min_lines: u32,
-    min_tokens: usize,
-    block_units: bool,
-    features: ExtractFeatures,
-) -> (
-    Vec<UnitFeat>,
-    Option<nose_normalize::ValueFingerprintContext>,
-) {
+) -> Extracted {
     // Frontend-tagged functions/methods/classes, and (when enabled) substantial
     // sub-function blocks (loops / ifs / try) plus exact-safe statement fragments.
     // The ceiling funnel showed ~56% of gold pairs have a region that is a
@@ -137,9 +122,10 @@ pub(crate) fn extract_with_context(
     // expression without expanding the fuzzy surface.
     let (roots, parents) = collect_unit_roots(il, interner, block_units);
     if roots.is_empty() {
-        return (Vec::new(), None);
+        return Extracted::default();
     }
 
+    let deferred = RefCell::default();
     let facts = StrictFacts::collect(il, interner);
     let value_context = value_fingerprint_context_for_roots(il, interner, roots.len());
     let (mut out, emitted_roots, unit_timer) = {
@@ -154,6 +140,7 @@ pub(crate) fn extract_with_context(
             facts: &facts,
             value_context: value_context.as_ref(),
             large_test_file: large_test_file(il),
+            deferred: features.defers_exact.then_some(&deferred),
         };
         let mut unit_timer = UnitTimer::new();
         let mut out = Vec::new();
@@ -169,7 +156,10 @@ pub(crate) fn extract_with_context(
     };
     if out.is_empty() {
         unit_timer.report_summary(&il.meta.path);
-        return (out, value_context);
+        return Extracted {
+            value_context,
+            ..Extracted::default()
+        };
     }
     let test_module_spans = test_context_spans(il, interner);
     for unit in &mut out {
@@ -180,7 +170,17 @@ pub(crate) fn extract_with_context(
     fill_called_helper_returns(il, interner, &mut out, &emitted_roots);
     unproven::bind_units(&mut out);
     unit_timer.report_summary(&il.meta.path);
-    (out, value_context)
+    // Both have the order of the roots.
+    let mut places = emitted_roots.iter().enumerate();
+    let deferred = deferred.into_inner().into_iter().filter_map(|unit| {
+        let (at, _) = places.find(|(_, &root)| root == unit.root)?;
+        Some((at, unit))
+    });
+    Extracted {
+        units: out,
+        value_context,
+        deferred: deferred.collect(),
+    }
 }
 
 /// Record, on every unit that could be a containment CONTAINER (it has anchors), the
@@ -350,7 +350,6 @@ fn gate_unit(
     let unit_start = unit_timer.start();
     let span = ctx.il.node(root).span;
     let lines = span.line_count();
-
     let pre_start = unit_timer.start();
     let mut pre = Vec::new();
     collect_pre(ctx.il, ctx.interner, root, &mut pre);
@@ -446,8 +445,8 @@ fn gate_unit(
         skip(unit_timer, safe_ms, value_ms);
         return None;
     }
-    let shape = (exact_safe, pre.len());
-    let (unread, outer) = pairwise::conditions(ctx, &unit_root, &unused_params, shape, &mut value);
+    let known = pairwise::Known::new(&unused_params, exact_safe, pre.len(), &review_value);
+    let (unread, outer) = pairwise::conditions(ctx, &unit_root, &known, &mut value);
     Some(GatedUnit {
         span,
         pre,

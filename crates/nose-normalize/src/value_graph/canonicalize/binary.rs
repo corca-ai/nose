@@ -275,13 +275,16 @@ impl<'a> Builder<'a> {
         }
         self.compact_formula(Op::Add as u32, &values)
     }
-    /// Flatten an associative-commutative chain of value nodes into `out`.
+    /// Flatten an associative-commutative chain of value nodes into `out`. A long one, such as
+    /// what `n++` makes of `n` in a long function, stays whole: each step would copy it.
     pub(in crate::value_graph) fn flatten_into(
         &mut self,
         vid: ValueId,
         opc: u32,
         out: &mut Vec<ValueId>,
     ) {
+        const LONGEST_CHAIN: usize = 200;
+        let before = out.len();
         let mut stack = vec![vid];
         while let Some(value) = stack.pop() {
             if let ValOp::Bin(o) = self.nodes[value as usize].op {
@@ -293,6 +296,11 @@ impl<'a> Builder<'a> {
                 }
             }
             out.push(value);
+            if out.len() - before > LONGEST_CHAIN {
+                out.truncate(before);
+                out.push(vid);
+                return;
+            }
         }
     }
     pub(in crate::value_graph) fn collect_add_sub_expr_operands(

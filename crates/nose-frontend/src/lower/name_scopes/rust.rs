@@ -23,6 +23,7 @@ pub(super) fn scan(scan: &mut Scan) {
     // The members of each type by its module and name.
     let mut fields: FxHashMap<(usize, u64), Vec<(u64, TsNode)>> = FxHashMap::default();
     let mut globs = Vec::new();
+    let blocks = blocks_of_types(scan);
     for at in tree.of_kinds(ITEMS) {
         let node = tree.nodes[at];
         let around = scan.scope_around(node);
@@ -31,7 +32,13 @@ pub(super) fn scan(scan: &mut Scan) {
         let is_local = node
             .parent()
             .is_some_and(|it| !matches!(it.kind(), "source_file" | "declaration_list"));
-        let whole = |scan: &Scan| unread_hash(scan.hash(node), attributes(scan, node));
+        let whole = |scan: &Scan| {
+            let own = unread_hash(scan.hash(node), attributes(scan, node));
+            match name.and_then(|name| blocks.get(&name)) {
+                Some(&blocks) => unread_hash(own, blocks),
+                None => own,
+            }
+        };
         let kind = match node.kind() {
             "use_declaration" => {
                 if let Some(argument) = node.child_by_field_name("argument") {
@@ -67,23 +74,7 @@ pub(super) fn scan(scan: &mut Scan) {
             "struct_item" | "union_item" => {
                 if let (Some(name), Some(body)) = (name, node.child_by_field_name("body")) {
                     let members = fields.entry((around, name)).or_default();
-                    let mut place = 0;
-                    let is_tuple = body.kind() == "ordered_field_declaration_list";
-                    for field in Lowering::named_children(body) {
-                        if is_tuple
-                            && !matches!(field.kind(), "visibility_modifier" | "attribute_item")
-                        {
-                            members.push((stable_symbol_hash(&place.to_string()), field));
-                            place += 1;
-                        }
-                        let parts = (
-                            field.child_by_field_name("name"),
-                            field.child_by_field_name("type"),
-                        );
-                        if let (Some(name), Some(of_type)) = parts {
-                            members.push((scan.name(name), of_type));
-                        }
-                    }
+                    members.extend(members_of(scan, body));
                 }
                 DefinitionKind::Type(whole(scan))
             }
@@ -107,15 +98,58 @@ pub(super) fn scan(scan: &mut Scan) {
             scan.scopes[around].define(name, kind);
         }
     }
-    for (scope, glob) in globs {
+    for (scope, path) in globs {
+        let glob = shown_by_glob(scan, scope, &path);
         let beyond = &mut scan.scopes[scope].beyond;
         *beyond = match (*beyond, glob) {
-            (Beyond::Unknown, _) | (_, None) => Beyond::Unknown,
-            (Beyond::From(before), Some(path)) => Beyond::From(unread_hash(before, path)),
-            (_, Some(path)) => Beyond::From(path),
+            (before, Beyond::Nowhere) => before,
+            (Beyond::Nowhere, glob) => glob,
+            (Beyond::From(before), Beyond::From(path)) => Beyond::From(unread_hash(before, path)),
+            (
+                Beyond::From(before) | Beyond::Directory(before),
+                Beyond::From(path) | Beyond::Directory(path),
+            ) => Beyond::Directory(unread_hash(before, path)),
+            _ => Beyond::Unknown,
         };
     }
     share_members(scan, fields);
+}
+
+/// The names and types of the fields of a struct or tuple.
+fn members_of<'t>(scan: &Scan, body: TsNode<'t>) -> Vec<(u64, TsNode<'t>)> {
+    let mut members = Vec::new();
+    let mut place = 0;
+    let is_tuple = body.kind() == "ordered_field_declaration_list";
+    for field in Lowering::named_children(body) {
+        if is_tuple && !matches!(field.kind(), "visibility_modifier" | "attribute_item") {
+            members.push((stable_symbol_hash(&place.to_string()), field));
+            place += 1;
+        }
+        let parts = (
+            field.child_by_field_name("name"),
+            field.child_by_field_name("type"),
+        );
+        if let (Some(name), Some(of_type)) = parts {
+            members.push((scan.name(name), of_type));
+        }
+    }
+    members
+}
+
+/// What the file implements for each type, which tells apart two types that are declared alike.
+fn blocks_of_types(scan: &Scan) -> FxHashMap<u64, u64> {
+    let mut blocks = FxHashMap::default();
+    for at in scan.tree.of_kind("impl_item") {
+        let node = scan.tree.nodes[at];
+        let Some(of_type) = node.child_by_field_name("type") else {
+            continue;
+        };
+        let name = scan.text(of_type).split('<').next().unwrap_or_default();
+        let name = name.rsplit("::").next().unwrap_or_default().trim();
+        let known = blocks.entry(stable_symbol_hash(name)).or_insert(0_u64);
+        *known = known.wrapping_add(scan.hash(node));
+    }
+    blocks
 }
 
 /// The outer attributes of an item, such as `#[repr(C)]`.
@@ -177,7 +211,7 @@ fn import(
     scope: usize,
     node: TsNode,
     before: String,
-    globs: &mut Vec<(usize, Option<u64>)>,
+    globs: &mut Vec<(usize, String)>,
 ) {
     let join = |path: &str| match before.is_empty() {
         true => path.to_string(),
@@ -203,7 +237,7 @@ fn import(
             let path = join(text.trim_end_matches('*').trim_end_matches("::"));
             // `use super::*` in a module of the file shows what is around the module.
             if path != "super" || scope == 0 {
-                globs.push((scope, absolute(&path)));
+                globs.push((scope, path));
             }
             return;
         }
@@ -228,9 +262,33 @@ fn import(
     scan.scopes[scope].define(name, kind);
 }
 
-/// A hash of a path that means the same in every crate.
-fn absolute(path: &str) -> Option<u64> {
+/// Whether the file starts a crate, or a module whose `super` is not the one of its neighbours.
+fn is_crate_root(path: &str) -> bool {
+    let mut parts = path.rsplit(['/', '\\']);
+    let file = parts.next().unwrap_or_default();
+    matches!(file, "mod.rs" | "lib.rs" | "main.rs" | "build.rs")
+        || matches!(parts.next(), Some("tests" | "benches" | "examples" | "bin"))
+}
+
+/// Where `use path::*` in a scope shows the same names.
+fn shown_by_glob(scan: &Scan, scope: usize, path: &str) -> Beyond {
     let first = path.split("::").next().unwrap_or("").trim();
-    let is_std = matches!(first, "std" | "core" | "alloc") || path.starts_with("::");
-    is_std.then(|| hash_words(path))
+    let shown = hash_words(path);
+    match first {
+        "" | "std" | "core" | "alloc" => Beyond::From(shown),
+        // The files of a directory are of one crate.
+        "crate" if !is_crate_root(scan.path) => Beyond::Directory(shown),
+        "super" if scope == 0 && !is_crate_root(scan.path) => Beyond::Directory(shown),
+        "crate" | "self" | "super" => Beyond::Unknown,
+        // Any other first name that the scope does not define is a crate, unless it is a type.
+        _ => {
+            let name = stable_symbol_hash(first);
+            let is_crate = first.starts_with(|c: char| c.is_lowercase())
+                && scan.scopes[scope].names.iter().all(|it| it.name != name);
+            match is_crate {
+                true => Beyond::From(shown),
+                false => Beyond::Unknown,
+            }
+        }
+    }
 }

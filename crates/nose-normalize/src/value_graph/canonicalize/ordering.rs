@@ -34,8 +34,11 @@ impl<'a> Builder<'a> {
             if is_commutative(o)
                 && args.len() == 2
                 && self.ac_chain_commutes(o, args, ValueLaw::AddCommutativity)
-                && self.reorder_safe(args[0])
-                && self.reorder_safe(args[1])
+                && if o == Op::Eq as u32 || o == Op::Ne as u32 {
+                    self.sides_may_swap(args[0], args[1])
+                } else {
+                    self.reorder_safe(args[0]) && self.reorder_safe(args[1])
+                }
                 && self.vhash[args[0] as usize] > self.vhash[args[1] as usize]
             {
                 args.swap(0, 1);
@@ -43,8 +46,9 @@ impl<'a> Builder<'a> {
         }
     }
     /// Whether no unproven call on one side of a comparison runs before instead of after
-    /// something on the other side that can observe it.
-    fn sides_may_swap(&mut self, left: ValueId, right: ValueId) -> bool {
+    /// something on the other side that can observe it. A place that is read before the call
+    /// shows that already.
+    pub(in crate::value_graph) fn sides_may_swap(&mut self, left: ValueId, right: ValueId) -> bool {
         if self.reorder_safe(left) && self.reorder_safe(right) {
             return true;
         }
@@ -52,12 +56,10 @@ impl<'a> Builder<'a> {
             matches!(op, ValOp::Call(tag) if *tag == 0
                 || *tag == builtin_tag(Builtin::Print)
                 || *tag == builtin_tag(Builtin::Append))
+                || matches!(op, ValOp::Opaque(tag) if *tag != UNSET_TAG)
         };
         let observes = |op: &ValOp| {
-            matches!(
-                op,
-                ValOp::Call(_) | ValOp::Hof(_) | ValOp::Field(_) | ValOp::Index
-            ) || is_division(op)
+            matches!(op, ValOp::Call(0) | ValOp::Hof(_) | ValOp::Opaque(_)) || is_division(op)
         };
         !(self.any_in_value(left, calls) && self.any_in_value(right, observes)
             || self.any_in_value(right, calls) && self.any_in_value(left, observes))

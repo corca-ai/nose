@@ -582,3 +582,131 @@ def bb(a, b):
     if a in tab:
         return b * 3 + 1
     return b - 2
+=== same: a function that calls equal functions
+def demo(a):
+    return a + 1
+
+def via(b):
+    print(demo(b))
+    return demo(b)
+
+def aa(x, y):
+    via(x)
+    return y
+---
+def demo(a):
+    return a + 1
+
+def via(b):
+    print(demo(b))
+    return demo(b)
+
+def bb(x, y):
+    via(x)
+    return y
+=== other: what a called function calls
+def demo(a):
+    return a + 1
+
+def via(b):
+    print(demo(b))
+    return demo(b)
+
+def aa(x, y):
+    via(x)
+    return y
+---
+def demo(a):
+    return a + 2
+
+def via(b):
+    print(demo(b))
+    return demo(b)
+
+def bb(x, y):
+    via(x)
+    return y
+=== same: an import inside an argument
+from q import Table
+from q import Column
+
+def aa(m, z):
+    z.go(m)
+    return Table(m, Column(m, 5))
+---
+from q import Table
+from q import Column
+
+def bb(m, z):
+    z.go(m)
+    return Table(m, Column(m, 5))
+=== other: an import inside an argument
+from q import Table
+from q import Column
+
+def aa(m, z):
+    z.go(m)
+    return Table(m, Column(m, 5))
+---
+from q import Table
+from r import Column
+
+def bb(m, z):
+    z.go(m)
+    return Table(m, Column(m, 5))
+=== other: an import inside a lambda
+from q import code
+
+def aa(m, z):
+    z.go(m)
+    return z.each(lambda x: code(x, m))
+---
+from r import code
+
+def bb(m, z):
+    z.go(m)
+    return z.each(lambda x: code(x, m))
+=== same: comments and local names in a function that is compared as written
+from q import ready
+
+def aa(client, url):
+    answer = client.get(url)
+    # what it says
+    assert ready()
+    said = answer.text()
+
+    return said.strip() + client.tail(url)
+---
+from q import ready
+
+def bb(session, place):
+    found = session.get(place)
+    assert ready()
+    body = found.text()
+    return body.strip() + session.tail(place)
+=== other: another local name in a function that is compared as written
+from q import ready
+
+def aa(client, url):
+    answer = client.get(url)
+    # what it says
+    assert ready()
+    said = answer.text()
+
+    return said.strip() + client.tail(url)
+---
+from q import ready
+
+def bb(session, place):
+    found = session.get(place)
+    assert ready()
+    body = found.text()
+    return body.strip() + session.tail(body)
+=== other: a keyword named like a local variable
+async def aa(session, url):
+    async with session.get(url) as answer:
+        return answer.go(url=url)
+---
+async def bb(session, path):
+    async with session.get(path) as answer:
+        return answer.go(path=path)

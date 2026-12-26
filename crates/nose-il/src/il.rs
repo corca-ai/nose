@@ -9,6 +9,7 @@ use crate::unit::Unit;
 use serde::{Deserialize, Serialize};
 
 mod evidence_index;
+mod waiting;
 use evidence_index::EvidenceIndex;
 mod evidence_edit;
 pub use evidence_edit::EvidenceEdit;
@@ -212,6 +213,18 @@ impl Il {
     /// Append a record while preserving the incrementally extended evidence index.
     pub fn push_evidence(&mut self, record: EvidenceRecord) {
         self.contents.evidence.push(record);
+    }
+
+    /// Take over what `old`, whose arena this one replaces, knows about the source, with the
+    /// lookups for its evidence.
+    pub fn take_over(&mut self, old: Il) {
+        let known = old.contents;
+        self.evidence_index = old.evidence_index;
+        self.contents.evidence = known.evidence;
+        self.contents.unread = known.unread;
+        self.contents.global_names = known.global_names;
+        self.contents.name_scopes = known.name_scopes;
+        self.contents.cid_names = known.cid_names;
     }
 
     pub fn into_contents(self) -> IlContents {

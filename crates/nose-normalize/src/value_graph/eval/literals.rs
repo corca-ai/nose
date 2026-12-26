@@ -15,10 +15,11 @@ impl<'a> Builder<'a> {
                     self.numbered_object(held, number)
                 }
                 None => {
-                    let unset = self.mk(ValOp::Input(c), vec![]);
                     if self.is_fragment || self.unit_root.is_none() {
-                        return unset;
+                        return self.mk(ValOp::Input(c), vec![]);
                     }
+                    let number = self.unset_number(c);
+                    let unset = self.mk(ValOp::Input(number), vec![]);
                     // Not the parameter with the same number.
                     self.mk(ValOp::Opaque(UNSET_TAG), vec![unset])
                 }
@@ -42,12 +43,16 @@ impl<'a> Builder<'a> {
                         return self.undefined_const();
                     }
                 }
-                self.mk(ValOp::Input(self.free_name_key(s)), vec![])
+                let key = self.free_name_key(s);
+                if crate::shows_when_read(self.il, name) {
+                    self.outer_variables.insert(key);
+                }
+                self.mk(ValOp::Input(key), vec![])
             }
             _ => self.fresh_opaque(),
         }
     }
-    pub(super) fn eval_lit_expr(&mut self, payload: Payload) -> ValueId {
+    pub(in crate::value_graph) fn eval_lit_expr(&mut self, payload: Payload) -> ValueId {
         // Behavior-defining constants are distinct values: `0` ≠ `1`, `"p"` ≠ `"q"`,
         // `true` ≠ `false`, `3.14` ≠ `2.71`. The kind is carried EXPLICITLY and `bits`
         // holds the FULL value/hash, so nothing wraps a class boundary or truncates

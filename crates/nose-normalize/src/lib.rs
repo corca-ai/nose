@@ -35,6 +35,7 @@ mod markup_names;
 pub mod module_facts;
 mod recursion;
 mod state_reads;
+pub use state_reads::shows_when_read;
 mod value_graph;
 mod variable_writes;
 
@@ -61,11 +62,11 @@ pub use value_graph::{
     ValueFingerprintContext, ANCHOR_MIN_WEIGHT, CONTAINMENT_ANCHOR_MIN_WEIGHT,
 };
 pub use value_graph::{
-    bin_is_commutative, value_dag, FileReferents, ProtocolWords, ValueDag, VgNode, VgOp,
-    VgReferent, VgSink, VgSinkKind, VG_PROTOCOL_AWAIT,
+    bin_is_commutative, is_pure_callable, value_dag, FileReferents, ProtocolWords, ValueDag,
+    VgNode, VgOp, VgReferent, VgSink, VgSinkKind, VG_PROTOCOL_AWAIT,
 };
 
-use nose_il::{FileMeta, Il, IlBuilder, Interner, NodeId, NodeKind, Payload, Symbol, Unit};
+use nose_il::{FileMeta, Il, IlBuilder, Interner, NodeId, NodeKind, Payload, Unit};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Instant;
 
@@ -82,29 +83,23 @@ pub(crate) fn combine(a: u64, b: u64) -> u64 {
     (a.rotate_left(7) ^ b).wrapping_mul(SEED)
 }
 
-/// Copy a node from `old` into `b` with the given (already-rebuilt) children,
-/// preserving its kind/payload/span. The rebuild passes' identical "generic" node
-/// copy delegates here (the pass-specific part is only the child recursion).
-pub(crate) fn rebuild_like(b: &mut IlBuilder, old: &Il, old_id: NodeId, kids: &[NodeId]) -> NodeId {
-    let n = *old.node(old_id);
-    b.add(n.kind, n.payload, n.span, kids)
-}
-
 /// The `generic` node-copy method every rewrite pass needs verbatim: recurse into the
-/// children via the pass's own `go`, then [`rebuild_like`]. A macro rather than a trait
+/// children via the pass's own `go`, then copy the node. A macro rather than a trait
 /// because the body borrows the pass's `self.old` and `self.b` fields *disjointly* — which
 /// trait accessor methods can't express (they'd each borrow all of `self`) — while `go` is
 /// the only pass-specific part. Each pass writes `crate::rebuild_generic!();` in its impl.
 macro_rules! rebuild_generic {
     () => {
         fn generic(&mut self, old_id: NodeId) -> NodeId {
-            let child_count = self.old.children(old_id).len();
-            let mut kids = Vec::with_capacity(child_count);
-            for idx in 0..child_count {
-                let child = self.old.children(old_id)[idx];
-                kids.push(self.go(child));
+            let old = self.old;
+            let from = self.b.waiting();
+            for &child in old.children(old_id) {
+                let child = self.go(child);
+                self.b.wait(child);
             }
-            crate::rebuild_like(&mut self.b, self.old, old_id, &kids)
+            let node = old.node(old_id);
+            self.b
+                .add_with_waiting(from, node.kind, node.payload, node.span)
         }
     };
 }
@@ -163,11 +158,22 @@ pub(crate) fn is_pure(il: &Il, node: NodeId) -> bool {
 /// only in the `cid_names` they preserve (most clone `old.cid_names`; desugar resets to empty
 /// because it rewrites canonical ids), so that stays a caller-supplied argument.
 pub(crate) fn finalize_rebuild(
+    old: Il,
+    remap: &FxHashMap<u32, NodeId>,
+    builder: IlBuilder,
+    new_root: NodeId,
+) -> Il {
+    let mut out = rebuilt(&old, remap, builder, new_root);
+    out.take_over(old);
+    out
+}
+
+/// The new arena with the units of `old`, but without what `old` knows about the source.
+pub(crate) fn rebuilt(
     old: &Il,
     remap: &FxHashMap<u32, NodeId>,
     builder: IlBuilder,
     new_root: NodeId,
-    cid_names: Vec<Symbol>,
 ) -> Il {
     let units: Vec<Unit> = old
         .units
@@ -185,12 +191,7 @@ pub(crate) fn finalize_rebuild(
         path: old.meta.path.clone(),
         lang: old.meta.lang,
     };
-    let mut out = builder.finish(new_root, meta, units, cid_names);
-    (*out.evidence_mut()) = old.evidence.clone();
-    out.edit().unread = old.unread.clone();
-    out.edit().global_names = old.global_names.clone();
-    out.edit().name_scopes = old.name_scopes.clone();
-    out
+    builder.finish(new_root, meta, units, Vec::new())
 }
 
 /// A control-flow terminator: a statement that unconditionally diverts control out of the
@@ -319,21 +320,21 @@ fn normalize_inner(il: &Il, interner: &Interner, opts: &NormalizeOptions) -> Il 
     // (the oracle interprets the original recursion to validate this rewrite). First in the
     // phase, so the loops it emits flow through dataflow / cfg-norm / the value graph and
     // converge with hand-written iteration.
-    out = recursion::run(&out, interner);
+    out = recursion::run(out, interner);
     timer.lap("recursion");
     if opts.dataflow {
-        out = dataflow::run(&out, interner);
+        out = dataflow::run(out, interner);
         timer.lap("dataflow");
     }
     if opts.dce {
-        out = dce::run(&out);
+        out = dce::run(out);
         timer.lap("dce");
     }
     if opts.cfg_norm {
-        out = cfg_norm::structure(&out, interner);
+        out = cfg_norm::structure(out, interner);
         timer.lap("cfg-structure");
     }
-    out = algebra::run(&out, interner);
+    out = algebra::run(out, interner);
     timer.lap("algebra");
     if opts.cfg_norm {
         cfg_norm::run(&mut out, interner);

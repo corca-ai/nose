@@ -31,11 +31,32 @@ impl<'a> Builder<'a> {
             match node.op {
                 ValOp::Elem(_) => return true,
                 ValOp::Recurrence(_) => {}
+                _ if self.before_loop.contains(&v) => {}
                 _ if seen.insert(v) => stack.extend(&node.args),
                 _ => {}
             }
         }
         false
+    }
+
+    /// The values that the variables have before a loop over `bound`.
+    pub(super) fn values_before(
+        &mut self,
+        bound: &[ValueId],
+        env: &FxHashMap<u32, ValueId>,
+    ) -> FxHashSet<ValueId> {
+        let held = env.iter().map(|(&cid, &value)| self.held_value(cid, value));
+        let mut values: FxHashSet<ValueId> = held.collect();
+        values.extend(env.values());
+        values.retain(|value| {
+            let node = &self.nodes[*value as usize];
+            // What an earlier loop made once per element is no element of the loops around.
+            let of_loop =
+                |&source: &ValueId| matches!(self.nodes[source as usize].op, ValOp::Opaque(_));
+            let is_element = matches!(node.op, ValOp::Elem(_)) && !node.args.iter().any(of_loop);
+            !node.args.is_empty() && !is_element && !bound.contains(value)
+        });
+        values
     }
 
     /// An ELEMENT-FREE effect under a loop is keyed by WHAT is iterated: wrap it
@@ -65,7 +86,9 @@ impl<'a> Builder<'a> {
                 SinkKind::Effect => !has_element || !self.shows_element(sink.value),
                 // `for x in xs { return 1 }` returns only if there is an element.
                 SinkKind::Return | SinkKind::Throw => {
-                    self.shown_of(sink.value, bound.iter().copied()).is_empty()
+                    let bound = bound.iter().copied();
+                    let shown = self.shown_outside(sink.value, bound, &self.before_loop);
+                    shown.is_empty()
                 }
                 // The test of an inner loop that makes a call.
                 SinkKind::Cond => {
@@ -129,7 +152,7 @@ impl<'a> Builder<'a> {
         seed: Option<ValueId>,
         body_value: ValueId,
         placeholder: ValueId,
-        bindings: &[(u32, ValueId)],
+        (test, bindings): (Option<ValueId>, &[(u32, ValueId)]),
         sources: &[IteratedSource],
         cache: &mut ReductionCache,
     ) -> (ValueId, ValueId) {
@@ -149,6 +172,11 @@ impl<'a> Builder<'a> {
             // must reach the fingerprint. The builtins build a seedless
             // 1-arg `Reduce`, so they can never merge with a seeded loop.
             let fold = self.mk(ValOp::Reduce(op), vec![seed, contribution]);
+            // `while f() { s += x }` in a loop over `x` adds it any number of times.
+            if let Some(test) = test.filter(|_| bindings.is_empty() && self.loop_depth > 1) {
+                let contribution = self.per_iteration(contribution, vec![test]);
+                return (fold, self.mk(ValOp::Reduce(op), vec![seed, contribution]));
+            }
             let numeric = cache.numeric.contains(&placeholder);
             if self.accumulation_commutes(op, &[contribution], numeric) {
                 let nested = std::mem::take(&mut self.nested_elements);
@@ -281,6 +309,7 @@ impl<'a> Builder<'a> {
 
     /// Whether `target` is part of `value`, also inside a compact recurrence.
     fn mentions(&self, value: ValueId, target: ValueId) -> bool {
-        value == target || !self.shown_of(value, std::iter::once(target)).is_empty()
+        let shown = self.shown_outside(value, std::iter::once(target), &self.before_loop);
+        value == target || !shown.is_empty()
     }
 }

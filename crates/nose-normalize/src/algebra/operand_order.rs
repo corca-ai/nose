@@ -25,6 +25,18 @@ pub(super) fn any_order(il: &Il, interner: &Interner, operands: &[NodeId]) -> bo
         .all(|n| n == first || !(observes_effects(il, *n) || writes.change(il, *n)))
 }
 
+/// The same for the two sides of a comparison. The value graph orders them again and knows what a
+/// variable holds, so `x == f()` keeps the order that `g() == f()` has.
+pub(super) fn any_side_first(il: &Il, interner: &Interner, sides: &[NodeId]) -> bool {
+    let variable = |&side: &NodeId| il.kind(side) == NodeKind::Var;
+    any_order(il, interner, sides)
+        && !(sides.iter().any(variable) && sides.iter().any(|&side| has_call(il, side)))
+}
+
+fn has_call(il: &Il, node: NodeId) -> bool {
+    crate::state_reads::is_unknown_call(il, node) || children_any(il, node, has_call)
+}
+
 fn has_effect(il: &Il, node: NodeId) -> bool {
     match (il.kind(node), il.node(node).payload) {
         (NodeKind::Call, Payload::Builtin(Builtin::Print | Builtin::Append)) => true,

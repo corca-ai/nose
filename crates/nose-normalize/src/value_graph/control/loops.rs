@@ -1,6 +1,7 @@
 use super::super::*;
 use super::loop_results::IteratedSource;
 use super::loop_updates::{guard_variables, CarriedUpdate};
+use crate::state_reads::iteration_has_effect;
 use crate::variable_writes::changed_variables;
 
 /// Holds the element of a loop without a variable (`for range xs`), which still iterates `xs`.
@@ -22,7 +23,7 @@ impl<'a> Builder<'a> {
         // iteration), and a forward installed inside is invalid after. Clear on both edges.
         self.index_env.clear();
         self.loop_depth += 1;
-        let before = env.clone();
+        let before = (env.clone(), self.reads.clone());
         let (entry_sinks, entry_slot) = (self.sinks.len(), self.effect_slot);
         self.process_loop_inner(stmt, env);
         let new = self.sinks.get(entry_sinks..).unwrap_or_default();
@@ -34,7 +35,7 @@ impl<'a> Builder<'a> {
             // function.
             self.effect_slot = self.effect_slot.saturating_add(1);
         }
-        self.hold_changed_reads(&before, env);
+        self.hold_changed_reads((&before.0, &before.1), env);
         self.loop_depth -= 1;
         self.index_env.clear();
     }
@@ -114,6 +115,8 @@ impl<'a> Builder<'a> {
         let outer_recurrence = self.loop_recurrence.replace(recurrence);
         let pre_body_env = body_env.clone();
         let outer_elements = std::mem::take(&mut self.nested_elements);
+        let before = self.values_before(&bound, env);
+        let outer_before = std::mem::replace(&mut self.before_loop, before);
         let ran = self.loop_ran(kind, &kids, &pattern_bindings, env);
         let fields = self.enter_loop_fields(body);
         self.enter_loop_calls(ran);
@@ -154,17 +157,13 @@ impl<'a> Builder<'a> {
         let mut reduction_cache = ReductionCache::default();
         let mut updates = Vec::new();
         let guard_cids = guard_variables(self.il, kind, &kids);
-        let tested = self.tested_values(&guard_cids, env);
+        let tested = self.tested_values(kind, &kids, env);
         for &cid in &carried {
             let init = env.get(&cid).copied();
-            if let Some(v) = self.carried_special_value(
-                body,
-                cid,
-                flag_break_reduction,
-                init,
-                &pre_body_env,
-                &index_vals,
-            ) {
+            let flag = flag_break_reduction;
+            let special =
+                self.carried_special_value(body, cid, flag, init, &pre_body_env, &index_vals);
+            if let Some(v) = special {
                 let v = self.show_reduced_sources(v, &sources);
                 env.insert(cid, v);
                 continue;
@@ -177,18 +176,17 @@ impl<'a> Builder<'a> {
             };
             // A place read before an effect of the same iteration.
             let newv = self.held_value(cid, newv);
-            let loopv = loop_vals[&cid];
             let (update, exit) = self.carried_values(
                 init,
                 newv,
-                loopv,
-                &pattern_bindings,
+                loop_vals[&cid],
+                (ran, &pattern_bindings),
                 &sources,
                 &mut reduction_cache,
             );
             updates.push(CarriedUpdate {
                 in_guard: guard_cids.contains(&cid),
-                placeholder: loopv,
+                placeholder: loop_vals[&cid],
                 seed: init,
                 value: update,
                 exit,
@@ -205,6 +203,7 @@ impl<'a> Builder<'a> {
         self.loop_sources_from = outer_loop_sources;
         let entry = (entry_sinks, calls);
         self.emit_live_loop_updates(&updates, &tested, entry, &builder_cands, env);
+        self.before_loop = outer_before;
     }
 
     /// The loop's pattern and index variables with their values, the values that act as an
@@ -276,13 +275,27 @@ impl<'a> Builder<'a> {
         kids: &[NodeId],
         carried: &[u32],
         pattern_bindings: &[(u32, ValueId)],
-        env: &FxHashMap<u32, ValueId>,
+        env: &mut FxHashMap<u32, ValueId>,
     ) -> (FxHashMap<u32, ValueId>, LoopRecurrenceScope) {
         // Seed each loop-carried variable with a symbolic "previous iteration" value
         // so the body expresses its update as a *recurrence* over `Loop(cid)`.
         let mut body_env = env.clone();
+        for cid in carried {
+            if let Some(value) = env.get(cid).copied() {
+                env.insert(*cid, self.held_value(*cid, value));
+            }
+        }
         let (loop_values, loop_keys, loop_key_set) =
             self.seed_loop_carried(kids, carried, &mut body_env);
+        // In all but the first iteration, the effects of the loop have happened.
+        let building: Vec<u32> = self.building.keys().copied().collect();
+        if kids
+            .iter()
+            .any(|&part| iteration_has_effect(self.il, part, &building))
+        {
+            self.end_calls();
+            self.pass_effect();
+        }
         // Pattern/index bindings override the `Loop` placeholder for iteration vars.
         body_env.extend(pattern_bindings.iter().copied());
         if kind != LoopKind::ForEach && kids.len() >= 2 {

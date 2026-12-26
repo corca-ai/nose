@@ -23,6 +23,7 @@ use nose_semantics::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod for_loops;
+mod value_arms;
 
 pub(crate) fn run(old: &Il, interner: &Interner, opts: &NormalizeOptions) -> Il {
     let unit_root_set: FxHashSet<u32> = old.units.iter().map(|u| u.root.0).collect();
@@ -39,7 +40,13 @@ pub(crate) fn run(old: &Il, interner: &Interner, opts: &NormalizeOptions) -> Il 
     let new_root = rb.go(old.root);
 
     // Remap unit roots; drop units whose root somehow vanished.
-    crate::finalize_rebuild(old, &rb.remap, rb.b, new_root, Vec::new())
+    let mut out = crate::rebuilt(old, &rb.remap, rb.b, new_root);
+    let known = out.edit();
+    known.evidence.clone_from(&old.evidence);
+    known.unread.clone_from(&old.unread);
+    known.global_names.clone_from(&old.global_names);
+    known.name_scopes.clone_from(&old.name_scopes);
+    out
 }
 
 struct Rebuilder<'a> {
@@ -137,6 +144,7 @@ impl Rebuilder<'_> {
                 let inner = self.old.children(old_id)[0];
                 self.emit_stmt(inner, out);
             }
+            _ if self.emit_value_arms(old_id, out) => {}
             _ => out.push(self.go(old_id)),
         }
     }

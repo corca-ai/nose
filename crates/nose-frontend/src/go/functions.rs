@@ -11,6 +11,14 @@ pub(super) fn lower_func(lo: &mut Lowering, node: TsNode, method: bool) -> NodeI
     })
 }
 pub(super) fn lower_params(lo: &mut Lowering, params: TsNode, out: &mut Vec<NodeId>) {
+    let method = params
+        .parent()
+        .filter(|it| it.kind() == "method_declaration");
+    let receiver = method.and_then(|it| it.child_by_field_name("receiver"));
+    if let Some(receiver) = receiver.filter(|it| it.id() != params.id()) {
+        // `func (q *Queue) Len(all bool)` is `func Len(q *Queue, all bool)` with another call.
+        lower_params(lo, receiver, out);
+    }
     for decl in Lowering::named_children(params) {
         // a parameter_declaration may bind several names sharing one type
         let mut cur = decl.walk();

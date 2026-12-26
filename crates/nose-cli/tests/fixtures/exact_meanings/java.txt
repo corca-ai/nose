@@ -899,3 +899,205 @@ class B {
     return next;
   }
 }
+=== same: two versions of a class, in two directories
+package p;
+class A {
+ static final int LIMIT = 3;
+ int more(int x) { log(x); return x * 2; }
+ int aa(Foo by) {
+ by.go(LIMIT);
+ return by.size() + 1;
+ }
+}
+---
+package p;
+class A {
+ static final int LIMIT = 3;
+ int more(int x) { log(x); return x * 3; }
+ int bb(Foo by) {
+ by.go(LIMIT);
+ return by.size() + 1;
+ }
+}
+=== other: versions of a class with another constant, in two directories
+package p;
+class A {
+ static final int LIMIT = 3;
+ int more(int x) { log(x); return x * 2; }
+ int aa(Foo by) {
+ by.go(LIMIT);
+ return by.size() + 1;
+ }
+}
+---
+package p;
+class A {
+ static final int LIMIT = 4;
+ int more(int x) { log(x); return x * 2; }
+ int bb(Foo by) {
+ by.go(LIMIT);
+ return by.size() + 1;
+ }
+}
+=== other: versions of a class with another method, in two directories
+package p;
+class A extends I {
+ void step(Foo x) { if (x.one()) { x.go(TWO); } }
+ void aa(Foo by) {
+ by.start(this);
+ if (by.ready()) { step(by); }
+ }
+}
+---
+package p;
+class A extends I {
+ void step(Foo x) { if (x.two()) { x.go(TWO); } }
+ void bb(Foo by) {
+ by.start(this);
+ if (by.ready()) { step(by); }
+ }
+}
+=== same: an import in an anonymous class
+package p;
+import static q.S.asList;
+class A {
+ Foo aa(Foo z) {
+ z.go(1);
+ return z.foo(new Gen() { List k(String e) { return asList(e); } });
+ }
+}
+---
+package p;
+import static q.S.asList;
+class A {
+ Foo bb(Foo z) {
+ z.go(1);
+ return z.foo(new Gen() { List k(String e) { return asList(e); } });
+ }
+}
+=== other: an import in an anonymous class
+package p;
+import static q.S.asList;
+class A {
+ Foo aa(Foo z) {
+ z.go(1);
+ return z.foo(new Gen() { List k(String e) { return asList(e); } });
+ }
+}
+---
+package p;
+import static r.S.asList;
+class A {
+ Foo bb(Foo z) {
+ z.go(1);
+ return z.foo(new Gen() { List k(String e) { return asList(e); } });
+ }
+}
+=== same: an exception by its whole name
+package p;
+import java.io.IOException;
+class A extends I {
+ private void fail(boolean now) throws IOException { if (now) { throw new IOException(); } }
+ void aa(Foo by) throws IOException {
+ by.go(1);
+ fail(by.isDone());
+ }
+}
+---
+package p;
+import java.io.IOException;
+class A extends O {
+ private void fail(boolean now) throws IOException { if (now) { throw new IOException(); } }
+ void bb(Foo by) throws IOException {
+ by.go(1);
+ fail(by.isDone());
+ }
+}
+=== same: a method that calls an inherited one, in two directories
+package p;
+class A extends I {
+ void step(Foo x) { if (x.one()) { drop(x); } }
+ int aa(Foo by) {
+ by.start(this);
+ if (by.ready()) { step(by); }
+ return by.size() + 1;
+ }
+}
+---
+package p;
+class A extends I {
+ void step(Foo x) { if (x.one()) { drop(x); } }
+ int bb(Foo by) {
+ by.start(this);
+ if (by.ready()) { step(by); }
+ return by.size() + 1;
+ }
+}
+=== other: another method that calls an inherited one, in two directories
+package p;
+class A extends I {
+ void step(Foo x) { if (x.one()) { drop(x); } }
+ int aa(Foo by) {
+ by.start(this);
+ if (by.ready()) { step(by); }
+ return by.size() + 1;
+ }
+}
+---
+package p;
+class A extends I {
+ void step(Foo x) { if (x.two()) { drop(x); } }
+ int bb(Foo by) {
+ by.start(this);
+ if (by.ready()) { step(by); }
+ return by.size() + 1;
+ }
+}
+=== same: a method of a circle, whatever its order, in two directories
+package p;
+class A {
+ int size;
+ int aa(int n, Foo by) {
+ by.start(n);
+ if (by.ready()) { return cc(n, by) + 1; }
+ return by.size();
+ }
+ int cc(int n, Foo by) { by.start(n); return n == 0 ? 1 : odd(n - 1, by); }
+ int odd(int n, Foo by) { by.note(n); return n == 0 ? size : cc(n - 1, by); }
+}
+---
+package p;
+class A {
+ int size;
+ int odd(int n, Foo by) { by.note(n); return n == 0 ? size : cc(n - 1, by); }
+ int cc(int n, Foo by) { by.start(n); return n == 0 ? 1 : odd(n - 1, by); }
+ int bb(int n, Foo by) {
+ by.start(n);
+ if (by.ready()) { return cc(n, by) + 1; }
+ return by.size();
+ }
+}
+=== other: a method of a circle with another one in it, in two directories
+package p;
+class A {
+ int size;
+ int aa(int n, Foo by) {
+ by.start(n);
+ if (by.ready()) { return cc(n, by) + 1; }
+ return by.size();
+ }
+ int cc(int n, Foo by) { by.start(n); return n == 0 ? 1 : odd(n - 1, by); }
+ int odd(int n, Foo by) { by.note(n); return n == 0 ? size : cc(n - 1, by); }
+}
+---
+package p;
+class A {
+ int size;
+ int odd(int n, Foo by) { by.note(n); return n == 0 ? 3 : cc(n - 1, by); }
+ int cc(int n, Foo by) { by.start(n); return n == 0 ? 1 : odd(n - 1, by); }
+ int bb(int n, Foo by) {
+ by.start(n);
+ if (by.ready()) { return cc(n, by) + 1; }
+ return by.size();
+ }
+}

@@ -14,11 +14,41 @@ pub(super) struct FieldStateKey {
     field: u64,
 }
 
+/// The last value stored in a field.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct StoredField {
+    pub(super) value: ValueId,
+    /// The effects before the store. A later one can read the field or change it.
+    at: u32,
+}
+
 impl<'a> Builder<'a> {
+    /// What the field holds if nothing can have changed it since the last store.
+    pub(super) fn stored_field(&self, key: FieldStateKey) -> Option<ValueId> {
+        let stored = self.field_env.get(&key)?;
+        (stored.at == self.reads.effects_so_far()).then_some(stored.value)
+    }
+
+    /// `stored`, with its place among the effects if some come after it.
+    fn placed_store(&mut self, stored: StoredField) -> ValueId {
+        if stored.at == self.reads.effects_so_far() {
+            return stored.value;
+        }
+        let kind = self.sentinel_const(sentinel::CALL_ORDER);
+        let at = self.int_const(stored.at);
+        self.mk(ValOp::Call(0), vec![kind, stored.value, at])
+    }
+
+    fn sink_field(&mut self, key: FieldStateKey, stored: StoredField) {
+        let value = self.placed_store(stored);
+        let f = self.mk(ValOp::Field(key.field), vec![key.receiver, value]);
+        self.sinks.push(Sink::new(SinkKind::Effect, f));
+    }
+
     /// Flush accumulated exact field writes to sinks: one (receiver, field-name, final-value)
     /// sink per distinct proven place, in canonical place order. See `field_env`.
     pub(super) fn flush_fields(&mut self) {
-        let mut entries: Vec<(FieldStateKey, ValueId)> = self.field_env.drain().collect();
+        let mut entries: Vec<(FieldStateKey, StoredField)> = self.field_env.drain().collect();
         entries.sort_unstable_by_key(|(key, _)| {
             (
                 self.vhash[key.receiver as usize],
@@ -26,16 +56,22 @@ impl<'a> Builder<'a> {
                 key.receiver as u64,
             )
         });
-        for (key, v) in entries {
-            let f = self.mk(ValOp::Field(key.field), vec![key.receiver, v]);
-            self.sinks.push(Sink::new(SinkKind::Effect, f));
+        for (key, stored) in entries {
+            self.sink_field(key, stored);
         }
     }
 
     /// Store `rhs` in a place. Under a branch condition the earlier value stays on the other
     /// path.
     pub(super) fn write_field(&mut self, key: FieldStateKey, rhs: ValueId) {
-        let value = match (self.field_env.get(&key).copied(), self.path_cond()) {
+        self.end_calls();
+        let at = self.reads.effects();
+        let mut earlier = self.field_env.get(&key).copied();
+        if let Some(seen) = earlier.filter(|stored| stored.at != at) {
+            self.sink_field(key, seen);
+            earlier = None;
+        }
+        let value = match (earlier.map(|stored| stored.value), self.path_cond()) {
             (_, None) => rhs,
             (None, Some(_)) => self.guarded(rhs),
             (Some(earlier), Some(taken)) => {
@@ -49,7 +85,7 @@ impl<'a> Builder<'a> {
                 self.mk(ValOp::Phi, arms)
             }
         };
-        self.field_env.insert(key, value);
+        self.field_env.insert(key, StoredField { value, at });
     }
 
     /// The part of `value` that is left once `condition` is known to be `holds`.
@@ -88,7 +124,10 @@ impl<'a> Builder<'a> {
 
     /// Enter a loop body. A place it writes holds an earlier iteration's value there, not the
     /// value from before the loop. Returns the state for [`Self::leave_loop_fields`].
-    pub(super) fn enter_loop_fields(&mut self, body: NodeId) -> FxHashMap<FieldStateKey, ValueId> {
+    pub(super) fn enter_loop_fields(
+        &mut self,
+        body: NodeId,
+    ) -> FxHashMap<FieldStateKey, StoredField> {
         let before = self.field_env.clone();
         let mut stack = vec![body];
         while let (Some(node), false) = (stack.pop(), self.field_env.is_empty()) {
@@ -107,9 +146,9 @@ impl<'a> Builder<'a> {
     pub(super) fn leave_loop_fields(
         &mut self,
         ran: Option<ValueId>,
-        mut before: FxHashMap<FieldStateKey, ValueId>,
+        mut before: FxHashMap<FieldStateKey, StoredField>,
     ) {
-        let mut stored: Vec<(FieldStateKey, ValueId)> = self
+        let mut stored: Vec<(FieldStateKey, StoredField)> = self
             .field_env
             .drain()
             .filter(|(key, value)| before.get(key) != Some(value))
@@ -118,9 +157,13 @@ impl<'a> Builder<'a> {
         for (key, value) in stored {
             let ran = ran.unwrap_or_else(|| self.sentinel_const(sentinel::LOOP_UPDATE));
             let earlier = before.get(&key).copied();
-            let earlier = earlier.unwrap_or_else(|| self.sentinel_const(sentinel::BOTTOM));
-            let value = self.mk(ValOp::Phi, vec![ran, value, earlier]);
-            before.insert(key, value);
+            let earlier = match earlier {
+                Some(earlier) => self.placed_store(earlier),
+                None => self.sentinel_const(sentinel::BOTTOM),
+            };
+            let at = value.at;
+            let value = self.mk(ValOp::Phi, vec![ran, value.value, earlier]);
+            before.insert(key, StoredField { value, at });
         }
         self.field_env = before;
     }

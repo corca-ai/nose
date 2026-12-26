@@ -3,6 +3,7 @@
 //! proof-obligation: normalize.value_graph.free_monoid
 // proof-claim: nose.claim.normalize.value_graph.free_monoid
 
+use super::imported_names::imported_name;
 use super::*;
 
 impl<'a> Builder<'a> {
@@ -545,7 +546,9 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn free_name_key(&self, sym: Symbol) -> u32 {
-        0x8000_0000u32 | (self.interner.symbol_hash(sym) as u32)
+        let imported = imported_name(self.il, self.interner, sym);
+        let hash = imported.unwrap_or_else(|| self.interner.symbol_hash(sym));
+        0x8000_0000u32 | (hash as u32)
     }
 
     pub(super) fn is_free_name_value(&self, value: ValueId, name: &str) -> bool {

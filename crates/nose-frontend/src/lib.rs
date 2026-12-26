@@ -153,6 +153,8 @@ pub fn lower_source_with_policy(
     interner: &Interner,
     policy: InlineSuppression,
 ) -> anyhow::Result<Il> {
+    let original = src;
+    let src = &*without_mark(src, lang);
     let mut il = match lang {
         Lang::Python => python::lower(file, path, src, interner),
         Lang::JavaScript | Lang::TypeScript => js_ts::lower(file, path, src, lang, interner),
@@ -170,9 +172,21 @@ pub fn lower_source_with_policy(
         swift_cross_file_shadows::close_local_dictionary_default_subscript(&mut il, interner);
     }
     il.source = Some(std::sync::Arc::new(nose_il::SourceDocument::new(
-        src.to_vec(),
+        original.to_vec(),
     )));
     Ok(il)
+}
+
+/// The source with spaces for a byte order mark, which markup would take for text. The parsers of
+/// programs skip it.
+pub(crate) fn without_mark(src: &[u8], lang: Lang) -> std::borrow::Cow<'_, [u8]> {
+    const MARK: &[u8] = b"\xef\xbb\xbf";
+    let is_markup = matches!(lang, Lang::Css | Lang::Vue | Lang::Svelte | Lang::Html);
+    let mut source = std::borrow::Cow::Borrowed(src);
+    if is_markup && src.starts_with(MARK) {
+        source.to_mut()[..MARK.len()].fill(b' ');
+    }
+    source
 }
 
 /// Parse a Java conformance fixture with the product grammar and reject error

@@ -199,7 +199,7 @@ pub(crate) use imports::*;
 pub(crate) use number_types::{has_exact_value, is_comparison, NumberUse};
 pub(crate) use outer_names::{
     declared_names, is_outer_place, mark_outer_store, name_place, names_assigned_in, outer_place,
-    with_names, with_outer_names, NameAt, NameUse, OuterNames, PatternUses,
+    with_names, NameAt, NameUse, OuterNames, PatternUses,
 };
 pub(crate) use parse::*;
 pub(crate) use precedence::{group_operators, OperatorPart, Precedence};

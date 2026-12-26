@@ -97,8 +97,10 @@ fn lowered_java_units_with_features(
             shape_features,
             abstraction_witnesses,
             connected_witnesses: false,
+            defers_exact: false,
         },
     )
+    .units
 }
 
 fn lowered_java_units(src: &str, interner: &Interner) -> Vec<UnitFeat> {
@@ -215,8 +217,10 @@ function check(input) {
             shape_features: opts.shape_features,
             abstraction_witnesses: opts.abstraction_witnesses,
             connected_witnesses: opts.connected_witnesses,
+            defers_exact: false,
         },
     )
+    .units
     .into_iter()
     .find(|unit| unit.kind == UnitKind::Function && unit.name.as_deref() == Some("check"))
     .expect("product function unit");
@@ -262,8 +266,10 @@ fn lowered_fragment_units(src: &str, lang: Lang, interner: &Interner) -> Vec<Uni
             shape_features: false,
             abstraction_witnesses: false,
             connected_witnesses: false,
+            defers_exact: false,
         },
     )
+    .units
     .into_iter()
     .filter(|unit| unit.fragment_kind.is_some())
     .collect()

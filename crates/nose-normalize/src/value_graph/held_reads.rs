@@ -23,6 +23,11 @@ impl HeldReads {
     pub(super) fn effects(&self) -> u32 {
         self.effects
     }
+
+    /// The same with the calls of the current statement.
+    pub(super) fn effects_so_far(&self) -> u32 {
+        self.effects + u32::from(self.call_made)
+    }
 }
 
 impl<'a> Builder<'a> {
@@ -31,20 +36,27 @@ impl<'a> Builder<'a> {
         self.reads.bound.insert(cid, self.reads.effects);
     }
 
-    /// The variables that a loop changed have their values from its end.
+    /// The variables that a loop changed have their values from its end. One that it set to what it
+    /// held `before` may still have that from then.
     pub(super) fn hold_changed_reads(
         &mut self,
-        before: &FxHashMap<u32, ValueId>,
+        (before, reads): (&FxHashMap<u32, ValueId>, &HeldReads),
         after: &FxHashMap<u32, ValueId>,
     ) {
+        self.end_calls();
+        if self.reads.effects != reads.effects {
+            self.pass_effect();
+        }
         for (cid, value) in after {
             if before.get(cid) != Some(value) {
                 self.hold_reads(*cid);
+            } else if let Some(&at) = reads.bound.get(cid) {
+                self.reads.bound.insert(*cid, at);
             }
         }
     }
 
-    /// At the end of an `if`: a variable that the branches leave with different values shows in
+    /// At the end of an `if`: a variable that the branches leave with different values, or bound at different times, shows in
     /// each when it was bound there. The code after it cannot tell which one ran.
     pub(super) fn show_reads_of_branches(
         &mut self,
@@ -57,7 +69,9 @@ impl<'a> Builder<'a> {
         }
         let effects = then.effects.max(self.reads.effects);
         for (cid, in_then) in env_then {
-            let Some(in_else) = env_else.get_mut(cid).filter(|value| *value != in_then) else {
+            let rebound = then.bound.get(cid) != self.reads.bound.get(cid);
+            let differ = |value: &&mut ValueId| rebound || *value != in_then;
+            let Some(in_else) = env_else.get_mut(cid).filter(differ) else {
                 continue;
             };
             if let Some(at) = then
@@ -106,7 +120,7 @@ impl<'a> Builder<'a> {
     /// The value of the variable `cid`, which was bound to `value`.
     pub(super) fn held_value(&mut self, cid: u32, value: ValueId) -> ValueId {
         match self.reads.bound.get(&cid) {
-            Some(&at) if at < self.reads.effects => self.read_earlier(value, at),
+            Some(&at) if at < self.reads.effects_so_far() => self.read_earlier(value, at),
             _ => value,
         }
     }
@@ -114,7 +128,12 @@ impl<'a> Builder<'a> {
     /// The value of an operand that is evaluated before a call beside it. It is what a variable
     /// bound to it before the statement holds.
     pub(super) fn read_before_call(&mut self, value: ValueId) -> ValueId {
-        self.read_earlier(value, self.reads.effects)
+        // Go and C leave open which of the two comes first.
+        let at = match self.il.meta.lang {
+            Lang::Go | Lang::C => u32::MAX,
+            _ => self.reads.effects,
+        };
+        self.read_earlier(value, at)
     }
 
     /// The value inside a [`Self::read_earlier`], which is no larger computation than that.
@@ -136,19 +155,25 @@ impl<'a> Builder<'a> {
         }
         let node = &self.nodes[value as usize];
         let (op, args) = (node.op.clone(), node.args.clone());
+        // What a loop made, once per element.
+        let of_loop = matches!(op, ValOp::Elem(_))
+            && matches!(self.nodes[args[0] as usize].op, ValOp::Opaque(_));
         let earlier = if self.reads_place(&op, &args) {
             let kind = self.sentinel_const(sentinel::READ_EARLIER);
             let at = self.int_const(at);
             self.mk(ValOp::Call(0), vec![kind, value, at])
-        } else if matches!(
-            op,
-            ValOp::Bin(_)
-                | ValOp::Un(_)
-                | ValOp::Phi
-                | ValOp::Seq(_)
-                | ValOp::KwArg(_)
-                | ValOp::Call(1..)
-        ) {
+        } else if of_loop
+            || matches!(
+                op,
+                ValOp::Bin(_)
+                    | ValOp::Un(_)
+                    | ValOp::Phi
+                    | ValOp::Seq(_)
+                    | ValOp::KwArg(_)
+                    | ValOp::Opaque(_)
+                    | ValOp::Call(1..)
+            )
+        {
             let changed: Vec<ValueId> = args.iter().map(|&v| self.read_earlier(v, at)).collect();
             if changed == args {
                 value
@@ -172,10 +197,11 @@ impl<'a> Builder<'a> {
                 Some(ValOp::ImportNamespace { .. } | ValOp::ImportBinding { .. })
             ),
             // `x = xs[i]` in a loop over the indices is the loop's element.
+            ValOp::Input(key) => self.outer_variables.contains(key),
             ValOp::Index => !matches!(operand(1), Some(ValOp::Idx(_))),
             ValOp::Bin(op) => *op == Op::In as u32,
-            // `sum(xs)` and `[f(x) for x in xs]` read all elements of `xs`.
-            ValOp::Reduce(_) | ValOp::Hof(_) => true,
+            // `sum(xs)`, `[f(x) for x in xs]` and what a loop over `xs` made read its elements.
+            ValOp::Reduce(_) | ValOp::Hof(_) | ValOp::Recurrence(_) => true,
             ValOp::Call(tag) => [
                 Builtin::Len,
                 Builtin::Contains,

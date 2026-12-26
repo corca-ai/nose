@@ -102,8 +102,9 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   counts as the same if it is spelled the same and its names stand for the same, as above.
 - **The same source** in the same scope of one file does the same, even if nose does not model
   every construct in it. In other scopes it does if every name in it is known and stands for the
-  same. Two such functions that differ only in their name, and in the comments
-  above them, are `exact`. Excluded are functions that stand inside another function, that keep
+  same. Two such functions that differ only in their name, in comments and layout, and in the names
+  of local variables are `exact`. A local name counts if it also stands in a string or for a field.
+  Excluded are functions that stand inside another function, that keep
   state of their own (a C `static` variable that is not `const`, a Python default such as `seen=[]`), or whose meaning
   depends on their place, as above.
 - **Literal values** are handled deliberately on two axes. The *behavioral* fingerprint

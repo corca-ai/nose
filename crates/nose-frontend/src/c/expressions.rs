@@ -124,7 +124,7 @@ fn lower_expr_core(lo: &mut Lowering, node: TsNode, span: Span) -> Option<NodeId
             if lo.text(node) == "NULL" {
                 lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[])
             } else if node.kind() == "identifier" {
-                crate::lower::name_place(lo, lo.text(node), span)
+                crate::lower::name_place(lo, &lo.scoped_name(node), span)
             } else {
                 lo.var(lo.text(node), span)
             }

@@ -248,7 +248,9 @@ fn define_fields(scan: &mut Scan, node: TsNode) {
         let kind = match (is_static, identity) {
             (false, _) => DefinitionKind::Field(of_type),
             (true, 0) => DefinitionKind::Unknown,
-            (true, _) if is_final => DefinitionKind::Constant(unread_hash(identity, name)),
+            (true, _) if is_final => {
+                DefinitionKind::Member(node.start_byte() as u32, node.end_byte() as u32)
+            }
             (true, _) => DefinitionKind::Field(unread_hash(identity, name)),
         };
         scan.scopes[around].define(name, kind);

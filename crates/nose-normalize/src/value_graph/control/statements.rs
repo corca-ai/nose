@@ -95,7 +95,9 @@ impl<'a> Builder<'a> {
                 // runs to completion, and two loops breaking on different conditions stay
                 // distinct.
                 let marker = self.sentinel_const(sentinel::BREAK);
+                let marker = self.after_calls(marker);
                 let g = self.guarded(marker);
+                let g = self.in_current_loops(g);
                 self.sinks.push(Sink::new(SinkKind::Break, g));
                 self.record_iteration_exit(env);
             }
@@ -133,12 +135,18 @@ impl<'a> Builder<'a> {
             return;
         }
         let calls = self.call_point();
+        let value_first = matches!(self.il.meta.lang, Lang::Python | Lang::Rust);
+        if !value_first && has_call(self.il, kids[0]) {
+            // The calls in `d[f()] = v` run before `v` is read.
+            self.eval(kids[0], env);
+        }
         let rhs = self.eval(kids[1], env);
         self.note_early_reads(rhs);
         if self.il.kind(kids[0]) == NodeKind::Var {
             if let Payload::Cid(c) = self.il.node(kids[0]).payload {
+                self.hold_failures(kids[1], rhs, env);
                 self.apply_nested_writes(kids[1], env);
-                self.hold_calls(calls);
+                self.hold_calls(calls, rhs);
                 self.hold_reads(c);
                 let rhs = self.compact_coupled_recurrence(c, rhs);
                 env.insert(c, rhs);
@@ -175,7 +183,7 @@ impl<'a> Builder<'a> {
                 frame.poisoned = true;
                 return;
             }
-            self.hold_calls(calls);
+            self.hold_calls(calls, rhs);
             self.write_field(key, rhs);
             return;
         }
@@ -184,6 +192,7 @@ impl<'a> Builder<'a> {
         if self.try_record_index_assign(stmt, rhs, env) {
             return;
         }
+        let rhs = self.held_before_target(kids[0], rhs, calls);
         // store into an index / computed target → an ordered effect. Element WRITES stay
         // ORDERED effects (order-sensitive — sound even when two indices alias at runtime).
         // Additionally version the `(base, index)` place for READ-forwarding (#337): a later
@@ -193,8 +202,13 @@ impl<'a> Builder<'a> {
         if self.il.kind(kids[0]) == NodeKind::Index {
             let ik = self.il.children(kids[0]).to_vec();
             if ik.len() == 2 {
-                let base = self.eval(ik[0], env);
-                let index = self.eval(ik[1], env);
+                let mut base = self.eval(ik[0], env);
+                let mut index = self.eval(ik[1], env);
+                let value_first = matches!(self.il.meta.lang, Lang::Python | Lang::Rust);
+                if !value_first && self.reads_before_call.contains(&kids[0]) {
+                    base = self.read_before_call(base);
+                    index = self.read_before_call(index);
+                }
                 let place = self.mk(ValOp::Index, vec![base, index]);
                 let st = self.mk(ValOp::Call(0), vec![place, rhs]);
                 self.push_effect(st);
@@ -205,6 +219,16 @@ impl<'a> Builder<'a> {
         let target = self.eval(kids[0], env);
         let st = self.mk(ValOp::Call(0), vec![target, rhs]);
         self.push_effect(st);
+    }
+
+    /// Python and Rust evaluate `f()` before `g()` in `xs[g()] = f()`, as if a variable held it.
+    fn held_before_target(&mut self, target: NodeId, rhs: ValueId, calls: CallPoint) -> ValueId {
+        let is_first = matches!(self.il.meta.lang, Lang::Python | Lang::Rust);
+        if !is_first || !has_call(self.il, target) {
+            return rhs;
+        }
+        self.hold_calls(calls, rhs);
+        self.read_before_call(rhs)
     }
 
     pub(in crate::value_graph) fn process_if(
@@ -224,6 +248,7 @@ impl<'a> Builder<'a> {
         // still evaluated — for the path stack and so its sub-values are interned.)
         let calls = self.call_point();
         let cond = self.eval(kids[0], env);
+        self.test_failures(kids[0], cond, env);
         self.apply_condition_writes(kids[0], cond, env);
         let tested = self.test_calls(calls, cond);
         self.mark_early_reads(cond);
@@ -285,7 +310,7 @@ impl<'a> Builder<'a> {
         self.show_reads_of_branches(&mut then_reads, &mut env_then, &mut env_else);
         self.join_reads(then_reads, then_leaves, else_leaves);
         if self.effect_slot == effect_slot_base {
-            self.hold_tested_calls(&tested);
+            self.hold_tested_calls(tested);
         }
 
         // A branch that returns or ends the iteration does not reach the code after the `if`.
@@ -346,4 +371,8 @@ impl<'a> Builder<'a> {
             }
         }
     }
+}
+
+fn has_call(il: &Il, node: NodeId) -> bool {
+    il.kind(node) == NodeKind::Call || il.children(node).iter().any(|&kid| has_call(il, kid))
 }

@@ -20,11 +20,7 @@ impl<'a> Builder<'a> {
         if let Some(value) = self.statements_value(&[node], env) {
             return Some(value);
         }
-        let mut read: Vec<u32> = mentioned_cids(self.il, node).into_iter().collect();
-        read.sort_unstable();
-        let read = read.iter().filter_map(|cid| env.get(cid).copied());
-        let args = read.collect();
-        let content = self.valued_subtree_hash(node);
+        let (content, args) = self.unevaluated(node, env);
         Some(self.mk(ValOp::Opaque(combine(OPAQUE_BODY_TAG, content)), args))
     }
 

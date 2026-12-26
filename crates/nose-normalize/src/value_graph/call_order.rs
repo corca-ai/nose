@@ -8,11 +8,16 @@
 //! counts as a use of the call nor gives a unit content of its own.
 
 use super::*;
+use crate::state_reads::{fails_itself, may_fail};
+use std::rc::Rc;
 
 mod conditions;
 mod loops;
+mod nullable;
+mod placing;
 
 use conditions::are_conditions;
+use placing::keep_unplaced;
 
 /// Nodes one search for a call's position may visit; a call it misses gets its marker.
 const PLACE_BUDGET: usize = 1 << 10;
@@ -45,6 +50,10 @@ pub(super) struct CallHistory {
     loops: Vec<ValueId>,
     /// What calls read from an earlier iteration, and what that variable holds in the end.
     operands: Vec<(ValueId, ValueId)>,
+    /// What the unit asks for null, by its text, once something needed it.
+    nullable: Option<FxHashSet<u64>>,
+    /// What a Go unit asks for a key, by its text, once something needed it.
+    go_maps: Option<FxHashSet<u64>>,
 }
 
 struct TestedCall {
@@ -64,12 +73,16 @@ struct WaitingCall {
     /// The calls before it that can have an effect.
     order: u32,
     guard: Option<ValueId>,
-    conditions: Vec<ValueId>,
+    conditions: Rc<[ValueId]>,
     loop_depth: u32,
     /// What decides whether the bodies of the loops around it run.
-    loops: Vec<ValueId>,
+    loops: Rc<[ValueId]>,
     /// It ran in a loop that has ended. Only what happens after the loop needs its place.
     in_past_loop: bool,
+    /// The loop ran it any number of times.
+    repeated: bool,
+    /// It is no call but an operation that can fail.
+    fails: bool,
 }
 
 /// A point in the history, where two branches part.
@@ -87,6 +100,11 @@ pub(super) struct BranchCalls {
 }
 
 impl<'a> Builder<'a> {
+    /// The inlined body that is being evaluated, 0 outside.
+    pub(super) fn activation(&self) -> u32 {
+        self.calls.activation
+    }
+
     /// The value of the call `expr`, whose operands alone make it `call`.
     pub(super) fn call_made(&mut self, expr: NodeId, call: ValueId) -> ValueId {
         let span = self.il.node(expr).span;
@@ -100,10 +118,14 @@ impl<'a> Builder<'a> {
         let mut value = call;
         if earlier > 0 && !self.makes_collection(call) {
             let again = self.call_marker(sentinel::CALL_AGAIN, call, earlier);
-            if self.calls.bound.contains(&call) {
+            let decided = |&test: &ValueId| !self.shown_of(test, std::iter::once(call)).is_empty();
+            if self.calls.bound.contains(&call) || self.path.iter().any(decided) {
                 value = again;
             }
+            let order = self.calls_so_far();
+            let again = self.call_marker(sentinel::CALL_ORDER, again, order);
             let again = self.guarded(again);
+            let again = self.in_current_loops(again);
             self.calls.markers.push(again);
         }
         self.calls.sites.insert(site, (call, value));
@@ -203,17 +225,122 @@ impl<'a> Builder<'a> {
         self.calls.orders[at]
     }
 
-    /// The calls made since `from` are now held in a variable or a field.
-    pub(super) fn hold_calls(&mut self, from: CallPoint) {
+    /// The number of calls so far that can have an effect.
+    fn calls_so_far(&mut self) -> u32 {
+        let Some(last) = self.calls.made.len().checked_sub(1) else {
+            return 0;
+        };
+        let (call, _) = self.calls.made[last];
+        self.call_order(last) + u32::from(!self.makes_collection(call))
+    }
+
+    /// The calls made since `from` for `value` are now held in a variable or a field.
+    pub(super) fn hold_calls(&mut self, from: CallPoint, value: ValueId) {
         if from.made == self.calls.made.len() {
             return;
         }
-        let guard = self.path_cond();
-        let conditions = self.conjuncts(&self.path);
+        let made: Vec<ValueId> = self.calls_made_since(from).collect();
+        let within = self.conditions_within(value, &made);
+        let mut calls = Vec::new();
         for at in from.made..self.calls.made.len() {
             let (call, value) = self.calls.made[at];
-            let order = self.call_order(at);
             self.calls.bound.insert(call);
+            calls.push((value, self.call_order(at)));
+        }
+        self.wait_for_uses(&calls, &within, false);
+    }
+
+    /// `xs[i]` and `a / b` in the new value of a variable, or `p.x` when `p` may be null, fail here or not at all, wherever the
+    /// variable is read.
+    pub(super) fn hold_failures(
+        &mut self,
+        expr: NodeId,
+        value: ValueId,
+        env: &FxHashMap<u32, ValueId>,
+    ) {
+        let failing = self.failures(expr, env);
+        if failing.is_empty() {
+            return;
+        }
+        let within = self.conditions_within(value, &failing);
+        let order = self.calls_so_far();
+        let failing: Vec<_> = failing.into_iter().map(|value| (value, order)).collect();
+        self.wait_for_uses(&failing, &within, true);
+    }
+
+    /// The values in `expr` that end the function when there is no such element or divisor.
+    pub(super) fn failures(&mut self, expr: NodeId, env: &FxHashMap<u32, ValueId>) -> Vec<ValueId> {
+        let mut failing = Vec::new();
+        if !may_fail(self.il, expr) && !self.reads_nullable(expr) {
+            return failing;
+        }
+        let mut nodes = vec![expr];
+        while let Some(node) = nodes.pop() {
+            if self.il.kind(node) == NodeKind::Lambda {
+                continue;
+            }
+            let nullable = self.reads_member(node) && self.is_nullable(self.il.children(node)[0]);
+            if nullable || fails_itself(self.il, node) && !self.reads_go_map(node) {
+                let value = self.eval(node, env);
+                let node = &self.nodes[value as usize];
+                let is_element =
+                    |&at: &ValueId| matches!(self.nodes[at as usize].op, ValOp::Idx(_));
+                let fails = match node.op {
+                    ValOp::Index => !node.args.get(1).is_some_and(is_element),
+                    ValOp::Bin(_) => true,
+                    ValOp::Field(_) | ValOp::Call(1..) => nullable,
+                    _ => false,
+                };
+                if fails {
+                    failing.push(value);
+                }
+            }
+            nodes.extend(self.il.children(node));
+        }
+        failing
+    }
+
+    /// A Go map has a value for every key.
+    fn reads_go_map(&mut self, expr: NodeId) -> bool {
+        if self.il.meta.lang != Lang::Go || self.il.kind(expr) != NodeKind::Index {
+            return false;
+        }
+        let map = self.il.children(expr)[0];
+        // The `ok` of `v, ok := m[k]` asks whether `k` is in `m`.
+        if self.calls.go_maps.is_none() {
+            let mut maps = FxHashSet::default();
+            let mut nodes: Vec<NodeId> = self.unit_root.into_iter().collect();
+            while let Some(node) = nodes.pop() {
+                let kids = self.il.children(node);
+                nodes.extend(kids);
+                if self.il.node(node).payload == Payload::Builtin(Builtin::Contains) {
+                    maps.extend(kids.last().map(|&of| self.subtree_hash(of)));
+                }
+            }
+            self.calls.go_maps = Some(maps);
+        }
+        let is_empty = self.calls.go_maps.as_ref().is_none_or(FxHashSet::is_empty);
+        let hash = if is_empty { 0 } else { self.subtree_hash(map) };
+        let mut maps = self.calls.go_maps.iter();
+        maps.any(|maps| maps.contains(&hash)) || self.is_map_param_expr(map)
+    }
+
+    /// `calls`, each with its place among all calls, wait for the code that uses their results.
+    fn wait_for_uses(
+        &mut self,
+        calls: &[(ValueId, u32)],
+        within: &FxHashMap<ValueId, Vec<ValueId>>,
+        fails: bool,
+    ) {
+        let guard = self.path_cond();
+        let conditions: Rc<[ValueId]> = self.conjuncts(&self.path).into();
+        let loops: Rc<[ValueId]> = self.calls.loops[..].into();
+        for &(value, order) in calls {
+            let (mut guard, mut conditions) = (guard, conditions.clone());
+            if let Some(within) = within.get(&value) {
+                conditions = self.conjuncts(&[&self.path[..], within].concat()).into();
+                guard = self.all_of(guard, within);
+            }
             self.calls.held += 1;
             self.calls.waiting.push(WaitingCall {
                 number: self.calls.held,
@@ -221,12 +348,24 @@ impl<'a> Builder<'a> {
                 position: self.effect_slot,
                 order,
                 guard,
-                conditions: conditions.clone(),
+                conditions,
                 loop_depth: self.loop_depth,
-                loops: self.calls.loops.clone(),
+                loops: loops.clone(),
                 in_past_loop: false,
+                repeated: false,
+                fails,
             });
         }
+    }
+
+    fn all_of(&mut self, mut all: Option<ValueId>, conditions: &[ValueId]) -> Option<ValueId> {
+        for &condition in conditions {
+            all = Some(match all {
+                Some(all) => self.mk(ValOp::Bin(Op::And as u32), vec![all, condition]),
+                None => condition,
+            });
+        }
+        all
     }
 
     /// `value` is evaluated here. A held call that sits in it unconditionally could as well
@@ -252,194 +391,10 @@ impl<'a> Builder<'a> {
         env: &FxHashMap<u32, ValueId>,
     ) {
         if kind == LoopKind::ForEach && kids.len() >= 3 {
+            let calls = self.call_point();
             let source = self.eval(kids[1], env);
-            self.use_calls(source);
+            self.test_calls(calls, source);
         }
-    }
-
-    /// The function can end here, or something else observable happens: a held call that it does
-    /// not use ran before it.
-    pub(super) fn settle_calls(&mut self, used_by: Option<ValueId>) {
-        if let Some(value) = used_by {
-            self.use_calls(value);
-        }
-        let waiting = std::mem::take(&mut self.calls.waiting);
-        self.mark_calls(waiting);
-    }
-
-    /// At the end of a unit: a call is used by a sink pushed since `from`, or marked.
-    pub(super) fn finish_calls(&mut self, from: usize) {
-        for at in from..self.sinks.len() {
-            self.use_calls(self.sinks[at].value);
-        }
-        self.forget_past_loops();
-        self.settle_calls(None);
-        self.mark_lost_calls();
-    }
-
-    fn mark_calls(&mut self, mut waiting: Vec<WaitingCall>) {
-        // `f(x)` inside a marked `g(f(x))` needs no marker of its own.
-        while let Some(last) = waiting.pop() {
-            if self.makes_collection(last.value) {
-                continue;
-            }
-            let marker = self.call_marker(sentinel::CALL_ORDER, last.value, last.position);
-            let marker = if last.order == 0 {
-                marker
-            } else {
-                self.call_marker(sentinel::CALL_ORDER, marker, last.order)
-            };
-            let marker = self.guarded_by(last.guard, marker);
-            let marker = self.marked_with(marker, &last.loops);
-            self.calls.markers.push(marker);
-            if waiting.is_empty() {
-                break;
-            }
-            let conditions = last.conditions.clone();
-            let placed = self.calls_in_place(last.value, conditions, last.loop_depth, &waiting);
-            waiting = keep_unplaced(waiting, &placed);
-        }
-    }
-
-    /// The calls that ran after the first of `waiting`, by value, with their places.
-    fn orders_since(&mut self, waiting: &[WaitingCall]) -> FxHashMap<ValueId, u32> {
-        let mut orders = FxHashMap::default();
-        let first = waiting.iter().map(|call| call.order).min().unwrap_or(0);
-        for at in (0..self.calls.made.len()).rev() {
-            let order = self.call_order(at);
-            if order < first {
-                break;
-            }
-            orders.insert(self.calls.made[at].1, order);
-        }
-        orders.extend(waiting.iter().map(|call| (call.value, call.order)));
-        orders
-    }
-
-    /// Which of `waiting` run exactly when `value` is evaluated under `conditions`.
-    fn calls_in_place(
-        &mut self,
-        value: ValueId,
-        conditions: Vec<ValueId>,
-        loop_depth: u32,
-        waiting: &[WaitingCall],
-    ) -> Vec<bool> {
-        let mut placed = vec![false; waiting.len()];
-        let Some(floor) = waiting.iter().map(|call| call.value).min() else {
-            return placed;
-        };
-        let orders = self.orders_since(waiting);
-        // The calls in `value`, the last one to be evaluated first.
-        let mut evaluated: Vec<(ValueId, u32)> = Vec::new();
-        let mut by_value: Vec<(ValueId, usize)> = waiting
-            .iter()
-            .enumerate()
-            .map(|(at, call)| (call.value, at))
-            .collect();
-        by_value.sort_unstable();
-        let mut paths = vec![Conditions {
-            around: None,
-            added: conditions,
-        }];
-        let mut seen = FxHashSet::default();
-        // A node, the conditions it is evaluated under, and whether that is once per element.
-        let mut stack = vec![(value, 0, false)];
-        while let Some(step) = stack.pop() {
-            let (v, at, repeated) = step;
-            // Arguments precede their parent, so no call is reachable below the first one.
-            if v < floor || !seen.insert(step) {
-                continue;
-            }
-            if seen.len() > PLACE_BUDGET {
-                break;
-            }
-            if !repeated {
-                evaluated.extend(orders.get(&v).map(|&order| (v, order)));
-                let first = by_value.partition_point(|&(value, _)| value < v);
-                let held = by_value[first..].iter().take_while(|it| it.0 == v);
-                for &(_, index) in held {
-                    let call = &waiting[index];
-                    placed[index] |= call.loop_depth == loop_depth
-                        && are_conditions(&paths, at, &call.conditions);
-                }
-            }
-            let node = &self.nodes[v as usize];
-            let (op, args) = (node.op.clone(), node.args.clone());
-            match (op, args.as_slice()) {
-                (ValOp::Elem(_) | ValOp::Idx(_), [source, ..]) => {
-                    stack.push((*source, at, false));
-                }
-                (ValOp::Phi, &[test, when_true, when_false]) => {
-                    stack.push((test, at, repeated));
-                    let otherwise = self.mk(ValOp::Un(Op::Not as u32), vec![test]);
-                    for (arm, test) in [(when_true, test), (when_false, otherwise)] {
-                        paths.push(self.with_condition(at, test));
-                        stack.push((arm, paths.len() - 1, repeated));
-                    }
-                }
-                (ValOp::Bin(op), &[left, right]) if op == Op::And as u32 || op == Op::Or as u32 => {
-                    stack.push((left, at, repeated));
-                    let reached = if op == Op::And as u32 {
-                        left
-                    } else {
-                        self.mk(ValOp::Un(Op::Not as u32), vec![left])
-                    };
-                    paths.push(self.with_condition(at, reached));
-                    stack.push((right, paths.len() - 1, repeated));
-                }
-                // The value from before the loop, then what each iteration makes of it.
-                (ValOp::Reduce(_) | ValOp::Recurrence(_), &[seed, step]) => {
-                    stack.push((seed, at, repeated));
-                    stack.push((step, at, true));
-                }
-                (
-                    ValOp::Hof(_)
-                    | ValOp::Reduce(_)
-                    | ValOp::Lambda(_)
-                    | ValOp::Opaque(SOURCE_INDEPENDENT_MAP_TAG),
-                    args,
-                ) => {
-                    stack.extend(args.iter().map(|&arg| (arg, at, true)));
-                }
-                (_, args) => stack.extend(args.iter().map(|&arg| (arg, at, repeated))),
-            }
-        }
-        // `b = h(x); a = g(x); return f(a, b)` is not `f(g(x), h(x))`.
-        let mut latest = 0;
-        for (value, order) in evaluated.into_iter().rev() {
-            if order < latest {
-                let first = by_value.partition_point(|&(other, _)| other < value);
-                let held = by_value[first..].iter().take_while(|it| it.0 == value);
-                held.for_each(|&(_, index)| placed[index] = false);
-            }
-            latest = latest.max(order);
-        }
-        placed
-    }
-
-    fn with_condition(&self, around: usize, condition: ValueId) -> Conditions {
-        Conditions {
-            around: Some(around),
-            added: self.conjuncts(&[condition]),
-        }
-    }
-
-    /// The set of conditions that hold on `path`, with `a and b` taken apart.
-    fn conjuncts(&self, path: &[ValueId]) -> Vec<ValueId> {
-        let mut stack = path.to_vec();
-        let mut out = Vec::new();
-        while let Some(v) = stack.pop() {
-            match &self.nodes[v as usize] {
-                ValNode {
-                    op: ValOp::Bin(op),
-                    args,
-                } if *op == Op::And as u32 => stack.extend(args.iter().copied()),
-                _ => out.push(v),
-            }
-        }
-        out.sort_unstable();
-        out.dedup();
-        out
     }
 
     /// Start `body` of an inlined function: its calls are new ones, and what the caller
@@ -571,11 +526,4 @@ pub(super) struct CallScope {
 struct Conditions {
     around: Option<usize>,
     added: Vec<ValueId>,
-}
-
-fn keep_unplaced(waiting: Vec<WaitingCall>, placed: &[bool]) -> Vec<WaitingCall> {
-    let calls = waiting.into_iter().zip(placed);
-    calls
-        .filter_map(|(call, &placed)| (!placed).then_some(call))
-        .collect()
 }

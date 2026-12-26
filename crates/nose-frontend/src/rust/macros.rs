@@ -12,8 +12,9 @@ pub(super) fn lower_macro(lo: &mut Lowering, node: TsNode) -> NodeId {
     let mut shape = Vec::new();
     for c in Lowering::named_children(node) {
         if c.kind() == "token_tree" {
-            collect_macro_atoms(lo, c, &mut args);
-            collect_macro_shape(lo, c, &mut shape);
+            let has_labels = macro_name.is_some_and(reads_expressions);
+            collect_macro_atoms(lo, c, has_labels, &mut args);
+            collect_macro_shape(lo, c, has_labels, &mut shape);
         }
     }
     let is_plain = is_plain_macro_shape(&shape);
@@ -44,6 +45,33 @@ pub(super) fn lower_macro(lo: &mut Lowering, node: TsNode) -> NodeId {
     kids.extend(args);
     lo.add(NodeKind::Call, Payload::None, span, &kids)
 }
+/// Whether a macro of the language takes expressions and patterns. In those, `a:` names a field;
+/// in `json!({ a: 1 })` it reads `a`.
+fn reads_expressions(name: &str) -> bool {
+    matches!(
+        name,
+        "assert"
+            | "assert_eq"
+            | "assert_ne"
+            | "dbg"
+            | "debug_assert"
+            | "debug_assert_eq"
+            | "debug_assert_ne"
+            | "eprint"
+            | "eprintln"
+            | "format"
+            | "matches"
+            | "panic"
+            | "print"
+            | "println"
+            | "todo"
+            | "unimplemented"
+            | "unreachable"
+            | "vec"
+            | "write"
+            | "writeln"
+    )
+}
 /// `{x}` in a format reads `x`, which no token says.
 fn captured_names(lo: &mut Lowering, call: TsNode) -> Vec<NodeId> {
     let (span, text) = (lo.span(call), lo.text(call));
@@ -59,8 +87,8 @@ fn captured_names(lo: &mut Lowering, call: TsNode) -> Vec<NodeId> {
             .split_inclusive('$')
             .filter_map(|part| part.strip_suffix('$'));
         let widths = widths.map(|part| {
-            let start = part.rfind(|c: char| !c.is_alphanumeric() && c != '_');
-            &part[start.map_or(0, |start| start + 1)..]
+            let mut words = part.rsplit(|c: char| !c.is_alphanumeric() && c != '_');
+            words.next().unwrap_or("")
         });
         names.extend(std::iter::once(name).chain(widths));
     }
@@ -100,7 +128,7 @@ pub(super) fn lower_macro_rule_body_unit(
     let right = rule.child_by_field_name("right").unwrap_or(rule);
     let span = lo.span(right);
     let mut atoms = Vec::new();
-    collect_macro_atoms(lo, right, &mut atoms);
+    collect_macro_atoms(lo, right, false, &mut atoms);
     // A macro_rules! RHS is still token-tree syntax, not normal Rust statements.
     // Keep a Raw boundary so strict semantic reporting cannot treat the atom
     // sequence as an exact runtime proof, while still giving syntax/near channels
@@ -142,14 +170,21 @@ pub(super) fn rust_macro_definition_name<'a>(
 /// `token_tree`s, not expressions. Recurse through them collecting only real atoms
 /// (names, literals) as call args — skipping delimiters/punctuation — so a macro
 /// never leaves `Raw` token_tree nodes that would corrupt the value graph.
-pub(super) fn collect_macro_atoms(lo: &mut Lowering, tt: TsNode, kids: &mut Vec<NodeId>) {
+/// With `has_labels`, the `a` of `P { a: 1 }` is no atom but part of the shape.
+pub(super) fn collect_macro_atoms(
+    lo: &mut Lowering,
+    tt: TsNode,
+    has_labels: bool,
+    kids: &mut Vec<NodeId>,
+) {
     let tokens = (0..tt.child_count()).filter_map(|index| child_at(tt, index));
     let tokens: Vec<TsNode> = tokens.filter(|token| !is_trivia(token.kind())).collect();
     let kind = |at: usize| tokens.get(at).map_or("", |token| token.kind());
     let mut at = 0;
     while let Some(&token) = tokens.get(at) {
         if is_macro_token_container(token.kind()) {
-            collect_macro_atoms(lo, token, kids);
+            collect_macro_atoms(lo, token, has_labels, kids);
+        } else if has_labels && token.kind() == "identifier" && kind(at + 1) == ":" {
         } else if is_macro_atom(token.kind()) {
             let is_member = at > 0 && kind(at - 1) == "." && token.kind() == "identifier";
             // `a::b` arrives as three tokens, and is one name.
@@ -191,11 +226,20 @@ fn is_path_segment(kind: &str) -> bool {
     matches!(kind, "identifier" | "self" | "crate" | "super")
 }
 /// The token stream with `_` for each atom, which is what [`collect_macro_atoms`] skips.
-fn collect_macro_shape<'a>(lo: &Lowering<'a>, tt: TsNode<'a>, shape: &mut Vec<&'a str>) {
+fn collect_macro_shape<'a>(
+    lo: &Lowering<'a>,
+    tt: TsNode<'a>,
+    has_labels: bool,
+    shape: &mut Vec<&'a str>,
+) {
     let tokens = (0..tt.child_count()).filter_map(|index| child_at(tt, index));
-    for token in tokens.filter(|token| !is_trivia(token.kind())) {
+    let mut tokens = tokens.filter(|token| !is_trivia(token.kind())).peekable();
+    while let Some(token) = tokens.next() {
+        let is_label = has_labels && tokens.peek().is_some_and(|next| next.kind() == ":");
         if is_macro_token_container(token.kind()) {
-            collect_macro_shape(lo, token, shape);
+            collect_macro_shape(lo, token, has_labels, shape);
+        } else if is_label && token.kind() == "identifier" {
+            shape.push(lo.text(token));
         } else if is_macro_atom(token.kind()) {
             shape.push("_");
         } else if token.kind() != "&" || !matches!(shape.last(), Some(&("(" | "[" | "{" | ","))) {

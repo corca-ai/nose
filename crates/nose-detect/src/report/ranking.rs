@@ -224,6 +224,8 @@ fn rank(report: &Report, with_covered: bool) -> Vec<RefactorFamily> {
                 .then_with(|| family_min_loc(a).cmp(&family_min_loc(b)))
                 .then_with(|| site_ranges(a).cmp(&site_ranges(b)))
                 .then_with(|| site_kinds(a).cmp(&site_kinds(b)))
+                // `<a><b>` can have the lines of the `<b>` inside.
+                .then(b.mean_sem.total_cmp(&a.mean_sem))
         })
     });
     // Keep a family unless an already-kept (larger) one covers it. The index compares only

@@ -1,11 +1,24 @@
 //! Expressions without effects whose place in the program still matters: they read state that
 //! a later statement may change, or they can fail.
 
-use nose_il::{Il, Lang, NodeId, NodeKind, Op, Payload};
+use nose_il::{stable_symbol_hash, Builtin, Il, Lang, NodeId, NodeKind, Op, Payload};
 
-/// Whether moving `read` past `between` could change what it returns.
+/// Whether moving `read` past `between` could change what it returns or what ran before it fails.
 pub(crate) fn effect_may_change_read(il: &Il, between: &[NodeId], read: NodeId) -> bool {
-    reads_state(il, read) && between.iter().any(|&stmt| has_effect(il, stmt))
+    (reads_state(il, read) || may_fail(il, read))
+        && between.iter().any(|&stmt| has_effect(il, stmt))
+}
+
+/// Whether a fingerprint says between which calls and stores the outer variable `name` was read.
+/// Names that hardly ever change have no such mark, as `Types` and `LIMITS` by convention.
+pub fn shows_when_read(il: &Il, name: &str) -> bool {
+    !matches!(name, "this" | "self" | "super" | "cls")
+        && name.starts_with(|c: char| c.is_lowercase() || matches!(c, '_' | '$' | '@'))
+        && !name.contains(['\\', ':', '!', '.'])
+        && il
+            .global_names
+            .binary_search(&stable_symbol_hash(name))
+            .is_err()
 }
 
 fn reads_state(il: &Il, node: NodeId) -> bool {
@@ -31,8 +44,36 @@ fn has_effect(il: &Il, node: NodeId) -> bool {
     }
 }
 
+/// Whether a part of a loop does something that a read in a later iteration may notice. A collection
+/// in `building` is known to nobody else yet.
+pub(crate) fn iteration_has_effect(il: &Il, part: NodeId, building: &[u32]) -> bool {
+    let kids = il.children(part);
+    let builds = |target: &NodeId| match il.node(*target).payload {
+        Payload::Cid(cid) => building.contains(&cid),
+        _ => false,
+    };
+    match il.kind(part) {
+        NodeKind::ExprStmt => match kids.first() {
+            Some(&call) if il.node(call).payload == Payload::Builtin(Builtin::Append) => {
+                let mut parts = il.children(call).iter();
+                !parts.next().is_some_and(builds)
+                    || parts.any(|&item| iteration_has_effect(il, item, building))
+            }
+            _ => true,
+        },
+        NodeKind::If | NodeKind::Block | NodeKind::Loop | NodeKind::Try => kids
+            .iter()
+            .any(|&part| iteration_has_effect(il, part, building)),
+        _ => has_effect(il, part),
+    }
+}
+
 pub(crate) fn is_unknown_call(il: &Il, node: NodeId) -> bool {
     il.kind(node) == NodeKind::Call && !matches!(il.node(node).payload, Payload::Builtin(_))
+}
+
+fn any_unknown_call(il: &Il, node: NodeId) -> bool {
+    is_unknown_call(il, node) || any_child(il, node, any_unknown_call)
 }
 
 /// Whether evaluating `parts` in order runs a call before it comes to `place`, which could change
@@ -44,13 +85,16 @@ pub(crate) fn call_may_change_read(il: &Il, parts: &[NodeId], place: NodeId, rea
         }
         let mut parts = il.children(node).iter();
         if parts.any(|&part| reaches(il, part, place, called)) {
+            // Go and C leave open whether an operand is read before a call after it.
+            let unordered = matches!(il.meta.lang, Lang::Go | Lang::C);
+            *called |= unordered && parts.any(|&part| any_unknown_call(il, part));
             return true;
         }
         *called |= is_unknown_call(il, node);
         false
     }
     let mut called = false;
-    reads_state(il, read)
+    (reads_state(il, read) || may_fail(il, read))
         && parts
             .iter()
             .any(|&part| reaches(il, part, place, &mut called))
@@ -60,12 +104,16 @@ pub(crate) fn call_may_change_read(il: &Il, parts: &[NodeId], place: NodeId, rea
 /// Whether evaluating `node`, whose value nobody reads, can still raise an error: `xs[i]`
 /// past the end, `a / b` by zero.
 pub(crate) fn may_fail(il: &Il, node: NodeId) -> bool {
+    il.kind(node) != NodeKind::Lambda && (fails_itself(il, node) || any_child(il, node, may_fail))
+}
+
+/// The same for `node` alone, when its operands have their values.
+pub(crate) fn fails_itself(il: &Il, node: NodeId) -> bool {
     let checked = matches!(
         il.meta.lang,
         Lang::Python | Lang::Go | Lang::Java | Lang::Rust | Lang::Swift
     );
-    let fails = match (il.kind(node), il.node(node).payload) {
-        (NodeKind::Lambda, _) => return false,
+    match (il.kind(node), il.node(node).payload) {
         (NodeKind::Index, _) => checked,
         (
             NodeKind::BinOp,
@@ -77,9 +125,14 @@ pub(crate) fn may_fail(il: &Il, node: NodeId) -> bool {
                     .last()
                     .is_some_and(|&v| is_nonzero_literal(il, v))
         }
+        // By a negative number.
+        (NodeKind::BinOp, Payload::Op(Op::Shl | Op::Shr)) => {
+            let count = il.children(node).last();
+            matches!(il.meta.lang, Lang::Python | Lang::Go)
+                && !count.is_some_and(|&v| matches!(il.node(v).payload, Payload::LitInt(_)))
+        }
         _ => false,
-    };
-    fails || any_child(il, node, may_fail)
+    }
 }
 
 fn is_nonzero_literal(il: &Il, node: NodeId) -> bool {

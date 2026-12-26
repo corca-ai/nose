@@ -59,7 +59,8 @@ pub(super) fn lower_item(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
 /// Find the binding identifier inside a (possibly pointer/array) C declarator.
 pub(super) fn declarator_name(lo: &Lowering, node: TsNode) -> Option<nose_il::Symbol> {
     match node.kind() {
-        "identifier" | "field_identifier" | "type_identifier" => Some(lo.sym(lo.text(node))),
+        "identifier" => Some(lo.sym(&lo.scoped_name(node))),
+        "field_identifier" | "type_identifier" => Some(lo.sym(lo.text(node))),
         _ => node
             .child_by_field_name("declarator")
             .or_else(|| first_named_non_comment(node))
@@ -298,7 +299,7 @@ pub(super) fn lower_decl(lo: &mut Lowering, node: TsNode) -> NodeId {
                     .and_then(|x| declarator_name(lo, x)),
                 d.child_by_field_name("value"),
             ),
-            "identifier" => (Some(lo.sym(lo.text(d))), None),
+            "identifier" => (Some(lo.sym(&lo.scoped_name(d))), None),
             _ => (declarator_name(lo, d), None),
         };
         if let Some(sym) = name {

@@ -21,7 +21,7 @@ const DESTRUCTURED_TAG: u64 = 0x4445_5354_5255;
 const MAYBE_WRITTEN_TAG: u64 = 0x4D41_5942_4557;
 /// `[result]`: an operator whose operand reads memory after an earlier operand stored to it.
 const READ_AFTER_STORE_TAG: u64 = 0x5245_4144_5354;
-/// `[old, closure]`: a closure that assigns the variable exists.
+/// `[old, closure, position]`: a closure that assigns the variable exists.
 const CAPTURED_TAG: u64 = 0x4341_5054_5552;
 /// `[old]`: a call that may have run such a closure.
 const CALLED_TAG: u64 = 0x4341_4C4C_4544;
@@ -44,22 +44,27 @@ impl<'a> Builder<'a> {
         let kids = self.il.children(node);
         let mut all = OperandUse::default();
         let mut read_later = false;
-        let mut readers: Vec<NodeId> = Vec::new();
+        let readers = self.operand_readers.len();
         for (position, &kid) in kids.iter().enumerate() {
             read_later |= all.writes;
             let used = self.note_operand_writes(kid);
             if used.calls {
-                self.reads_before_call.extend(readers.drain(..));
+                if self.reads_before_call.is_empty() {
+                    self.reads_before_call.reserve(64);
+                }
+                self.reads_before_call
+                    .extend(self.operand_readers.drain(readers..));
             }
             // `a.b.push(f(x))` is `y = f(x); a.b.push(y)` by convention.
             let callee = position == 0 && self.il.kind(node) == NodeKind::Call;
             if used.reads && !callee {
-                readers.push(kid);
+                self.operand_readers.push(kid);
             }
             all.writes |= used.writes;
             all.reads |= used.reads;
             all.calls |= used.calls;
         }
+        self.operand_readers.truncate(readers);
         all.writes = match self.il.kind(node) {
             NodeKind::Assign => true,
             NodeKind::Func
@@ -131,9 +136,16 @@ impl<'a> Builder<'a> {
         expr: NodeId,
         env: &FxHashMap<u32, ValueId>,
     ) {
+        // Each level of `f(&a, g(&b, ..))` asks for the ones below it more than once.
+        let place = (self.activation(), expr);
+        if self.sequenced.get(&place) == Some(env) {
+            return;
+        }
+        self.sequenced.insert(place, env.clone());
         let mut env = env.clone();
         let mut changed = false;
-        for kid in self.il.children(expr).to_vec() {
+        let il = self.il;
+        for &kid in il.children(expr) {
             if changed {
                 self.operand_env.insert(kid, Rc::new(env.clone()));
             }
@@ -197,7 +209,8 @@ impl<'a> Builder<'a> {
         certain: bool,
         env: &mut FxHashMap<u32, ValueId>,
     ) -> bool {
-        let kids = self.il.children(node).to_vec();
+        let il = self.il;
+        let kids = il.children(node);
         let payload = self.il.node(node).payload;
         self.captured_writes
             .extend(stored_references(self.il, self.interner, node));
@@ -221,7 +234,7 @@ impl<'a> Builder<'a> {
             NodeKind::Call => {
                 let passed = self.passed_by_reference(node, env);
                 let mut changed = !passed.is_empty();
-                for &kid in &kids {
+                for &kid in kids {
                     changed |= self.nested_writes(kid, certain, env);
                 }
                 env.extend(passed);
@@ -239,7 +252,7 @@ impl<'a> Builder<'a> {
                         _ => true,
                     };
                 let mut changed = false;
-                for kid in kids {
+                for &kid in kids {
                     changed |= self.nested_writes(kid, certain, env);
                 }
                 changed
@@ -339,15 +352,32 @@ impl<'a> Builder<'a> {
         if written.is_empty() {
             return false;
         }
-        written.sort_unstable();
+        // Which of its variables: the closure alone does not tell `n` from `s` here.
+        let mut mentioned = Vec::new();
+        self.add_mentioned(closure, &mut mentioned);
+        written.sort_unstable_by_key(|cid| mentioned.iter().position(|it| it == cid));
         let value = self.eval(closure, env);
-        for &cid in &written {
+        for (position, &cid) in written.iter().enumerate() {
             let old = env[&cid];
-            let new = self.mk(ValOp::Opaque(CAPTURED_TAG), vec![old, value]);
+            let position = self.int_const(position as u32);
+            let new = self.mk(ValOp::Opaque(CAPTURED_TAG), vec![old, value, position]);
             env.insert(cid, new);
             self.captured_writes.insert(cid);
         }
         true
+    }
+
+    /// The variables below `node` in the order in which it mentions them.
+    pub(super) fn add_mentioned(&self, node: NodeId, found: &mut Vec<u32>) {
+        if let (NodeKind::Var, Payload::Cid(cid)) = (self.il.kind(node), self.il.node(node).payload)
+        {
+            if !found.contains(&cid) {
+                found.push(cid);
+            }
+        }
+        for &kid in self.il.children(node) {
+            self.add_mentioned(kid, found);
+        }
     }
 
     fn run_captured_writes(&mut self, env: &mut FxHashMap<u32, ValueId>) -> bool {

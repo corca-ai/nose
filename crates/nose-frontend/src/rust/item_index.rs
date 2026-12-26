@@ -97,9 +97,9 @@ fn collect_test_functions(lo: &Lowering, tree: &FlatTree) -> FxHashSet<usize> {
         if !is_test_attribute(text(at)) {
             continue;
         }
-        let siblings = std::iter::successors(Some(tree.items[at].end as usize), |&next| {
-            Some(tree.items[next].end as usize)
-        });
+        // Nothing has to follow in a file that is cut off here.
+        let end_of = |at: usize| tree.items.get(at).map(|item| item.end as usize);
+        let siblings = std::iter::successors(end_of(at), |&next| end_of(next));
         let end = tree.items[tree.items[at].parent as usize].end as usize;
         for next in siblings.take_while(|&next| next < end) {
             if !tree.items[next].is_named() {

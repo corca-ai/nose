@@ -15,6 +15,17 @@ pub(in crate::value_graph) struct CarriedUpdate {
     pub(in crate::value_graph) exit: ValueId,
 }
 
+/// What the guard of a loop reads before the first iteration.
+#[derive(Default)]
+pub(super) struct Tested {
+    /// The values of its variables and literals, and what those are made of.
+    values: FxHashSet<ValueId>,
+    /// Values that several of its variables and literals have.
+    shared: FxHashSet<ValueId>,
+    /// The hash of the guard.
+    guard: u64,
+}
+
 impl<'a> Builder<'a> {
     /// Give each carried variable a value that stands for what it holds from the iteration
     /// before. A variable that only its own updates read has no part in the numbering, so the
@@ -26,9 +37,9 @@ impl<'a> Builder<'a> {
         body_env: &mut FxHashMap<u32, ValueId>,
     ) -> (FxHashMap<u32, ValueId>, FxHashMap<u32, u32>, FxHashSet<u32>) {
         const UNREAD: u32 = 1 << 31;
-        let mut read = FxHashSet::default();
+        let (mut set, mut read) = (Vec::new(), FxHashSet::default());
         for &part in parts {
-            self.add_variables_read(part, None, &mut read);
+            self.add_variables_read(part, None, &mut set, &mut read);
         }
         let mut loop_vals: FxHashMap<u32, ValueId> = FxHashMap::default();
         let mut loop_keys: FxHashMap<u32, u32> = FxHashMap::default();
@@ -50,14 +61,21 @@ impl<'a> Builder<'a> {
         (loop_vals, loop_keys, loop_key_set)
     }
 
-    /// The variables that `node` reads, but not `x` in `x = x + 1`, where `own` is `x`.
-    fn add_variables_read(&self, node: NodeId, own: Option<u32>, read: &mut FxHashSet<u32>) {
+    /// The variables that `node` may read from before it, except for those in `set` and `x` in
+    /// `x = x + 1`, where `own` is `x`.
+    fn add_variables_read(
+        &self,
+        node: NodeId,
+        own: Option<u32>,
+        set: &mut Vec<u32>,
+        read: &mut FxHashSet<u32>,
+    ) {
         let variable = |node: NodeId| match (self.il.kind(node), self.il.node(node).payload) {
             (NodeKind::Var, Payload::Cid(cid)) => Some(cid),
             _ => None,
         };
         if let Some(cid) = variable(node) {
-            if own != Some(cid) {
+            if own != Some(cid) && !set.contains(&cid) {
                 read.insert(cid);
             }
             return;
@@ -65,11 +83,20 @@ impl<'a> Builder<'a> {
         let kids = self.il.children(node);
         match (self.il.kind(node), kids) {
             (NodeKind::Assign, &[target, value]) if variable(target).is_some() => {
-                self.add_variables_read(value, variable(target), read);
+                self.add_variables_read(value, variable(target), set, read);
+                set.extend(variable(target));
+            }
+            (NodeKind::Block, _) => {
+                for &kid in kids {
+                    self.add_variables_read(kid, own, set, read);
+                }
             }
             _ => {
                 for &kid in kids {
-                    self.add_variables_read(kid, own, read);
+                    let before = set.len();
+                    self.add_variables_read(kid, own, set, read);
+                    // Only sometimes.
+                    set.truncate(before);
                 }
             }
         }
@@ -87,7 +114,7 @@ impl<'a> Builder<'a> {
     pub(super) fn emit_live_loop_updates(
         &mut self,
         updates: &[CarriedUpdate],
-        tested: &FxHashSet<ValueId>,
+        tested: &Tested,
         (entry_sinks, entry_calls): (usize, CallPoint),
         builders: &[BuilderCandidate],
         env: &FxHashMap<u32, ValueId>,
@@ -110,7 +137,7 @@ impl<'a> Builder<'a> {
                     .flat_map(|&(contribution, guard)| [Some(contribution), guard])
                     .flatten(),
             )
-            .chain(self.field_env.values().copied())
+            .chain(self.field_env.values().map(|stored| stored.value))
             .collect();
         let mut live = self.placeholders_read_by(observed, floor);
         for update in updates {
@@ -132,26 +159,53 @@ impl<'a> Builder<'a> {
                 .unwrap_or_else(|| self.sentinel_const(sentinel::BOTTOM));
             let value = self.countdown_step(update, seed).unwrap_or(update.value);
             let mut args = vec![marker, update.placeholder, seed, value];
-            if !update.in_guard && tested.contains(&seed) {
+            if !update.in_guard && tested.values.contains(&seed) {
                 // `while (n)` after `p = n`: the test reads the same as `while (p)`.
                 args.push(self.sentinel_const(sentinel::BOTTOM));
+            } else if update.in_guard && tested.shared.contains(&seed) {
+                // `while (x < n && y < 2)` after `n = 2` reads the same as with the two swapped.
+                args.push(self.mk(ValOp::Opaque(tested.guard), vec![]));
             }
             let value = self.mk(ValOp::Call(0), args);
             self.sinks.push(Sink::new(SinkKind::Cond, value));
         }
     }
 
-    /// What the variables of the loop's guard hold before the loop, and what that is made of.
+    /// What the guard of a conditional loop reads before the loop.
     pub(super) fn tested_values(
-        &self,
-        guard: &FxHashSet<u32>,
+        &mut self,
+        kind: LoopKind,
+        kids: &[NodeId],
         env: &FxHashMap<u32, ValueId>,
-    ) -> FxHashSet<ValueId> {
-        let mut tested = FxHashSet::default();
-        let mut stack: Vec<ValueId> = guard.iter().filter_map(|c| env.get(c).copied()).collect();
-        while let Some(value) = stack.pop() {
-            if tested.insert(value) {
-                stack.extend(self.nodes[value as usize].args.iter().copied());
+    ) -> Tested {
+        let mut tested = Tested::default();
+        let (LoopKind::While | LoopKind::CStyle, [guard, _, ..]) = (kind, kids) else {
+            return tested;
+        };
+        tested.guard = self.valued_subtree_hash(*guard);
+        let mut readers: FxHashMap<ValueId, Payload> = FxHashMap::default();
+        let mut nodes = vec![*guard];
+        while let Some(node) = nodes.pop() {
+            let payload = self.il.node(node).payload;
+            let value = match (self.il.kind(node), payload) {
+                (NodeKind::Var, Payload::Cid(cid)) => env.get(&cid).copied(),
+                (NodeKind::Lit, _) => Some(self.eval_lit_expr(payload)),
+                _ => None,
+            };
+            if let Some(value) = value {
+                if readers
+                    .insert(value, payload)
+                    .is_some_and(|other| other != payload)
+                {
+                    tested.shared.insert(value);
+                }
+            }
+            nodes.extend(self.il.children(node));
+        }
+        let mut values: Vec<ValueId> = readers.into_keys().collect();
+        while let Some(value) = values.pop() {
+            if tested.values.insert(value) {
+                values.extend(self.nodes[value as usize].args.iter().copied());
             }
         }
         tested

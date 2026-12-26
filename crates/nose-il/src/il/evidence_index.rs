@@ -81,6 +81,9 @@ impl EvidenceIndex {
     }
 
     pub(super) fn extend_from(&mut self, evidence: &[EvidenceRecord]) {
+        let more = evidence.len().saturating_sub(self.indexed_len);
+        self.next_at_span.reserve(more);
+        self.by_anchor_span.reserve(more);
         for (idx, record) in evidence.iter().enumerate().skip(self.indexed_len) {
             let span = record.anchor.span();
             let at = idx as u32;

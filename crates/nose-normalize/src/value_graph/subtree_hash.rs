@@ -1,4 +1,5 @@
 //! Hashes of whole IL subtrees, for constructs that are compared as they are written.
+use super::imported_names::imported_name;
 use super::*;
 
 impl<'a> Builder<'a> {
@@ -11,6 +12,72 @@ impl<'a> Builder<'a> {
                 .get_or_insert_with(|| valued_subtree_hashes(il, interner)),
         };
         hashes.get(expr.0 as usize).copied().unwrap_or(0)
+    }
+
+    /// `expr`, which runs later or is not taken apart, over the values that it reads. Its hash
+    /// numbers the variables by their places in it, so one more variable of the function around
+    /// it changes nothing.
+    pub(super) fn unevaluated(
+        &mut self,
+        expr: NodeId,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> (u64, Vec<ValueId>) {
+        let js = is_js(self.il);
+        let mut variables: FxHashMap<u32, (u32, u32)> = FxHashMap::default();
+        let mut order = Vec::new();
+        let mut hash = 0;
+        let mut stack = vec![expr];
+        while let Some(node) = stack.pop() {
+            let kids = self.il.children(node);
+            if let Payload::Cid(cid) = self.il.node(node).payload {
+                let next = order.len() as u32;
+                let (number, count) = variables.entry(cid).or_insert((next, 0));
+                *count += 1;
+                if *number == next {
+                    order.push(cid);
+                }
+                hash = combine(hash, self.il.kind(node) as u64);
+                hash = combine(hash, u64::from(*number));
+            } else {
+                hash = combine(hash, own_hash(self.il, self.interner, node, js));
+            }
+            hash = combine(hash, kids.len() as u64);
+            stack.extend(kids.iter().rev());
+        }
+        let mut values = Vec::new();
+        for cid in order {
+            let (number, count) = variables[&cid];
+            if let Some(&value) = env.get(&cid) {
+                values.push(value);
+                hash = combine(hash, u64::from(number));
+            } else if self.mentions_in_unit(cid) != count {
+                // The function around it knows the variable, which has no value yet.
+                hash = combine(combine(hash, u64::from(number)), 1 + u64::from(cid));
+            }
+        }
+        (hash, values)
+    }
+
+    fn mentions_in_unit(&mut self, cid: u32) -> u32 {
+        if self.unit_mentions.is_none() {
+            let mut mentions: FxHashMap<u32, u32> = FxHashMap::default();
+            let mut stack = vec![self.unit_root.unwrap_or(self.il.root)];
+            while let Some(node) = stack.pop() {
+                if let Payload::Cid(cid) = self.il.node(node).payload {
+                    *mentions.entry(cid).or_default() += 1;
+                }
+                stack.extend(self.il.children(node));
+            }
+            self.unit_mentions = Some(mentions);
+        }
+        let mentions = self.unit_mentions.as_ref();
+        mentions.and_then(|all| all.get(&cid)).copied().unwrap_or(0)
+    }
+
+    /// The number of a variable without a value among those that the function has read so far.
+    pub(super) fn unset_number(&mut self, cid: u32) -> u32 {
+        let next = self.unset_numbers.len() as u32;
+        *self.unset_numbers.entry(cid).or_insert(next)
     }
 
     pub(super) fn source_salted_hash(&mut self, expr: NodeId, tag: u64) -> u64 {
@@ -55,27 +122,39 @@ fn is_loose(il: &Il, comparison: NodeId) -> bool {
 
 /// Per node: its kind, literals and operators and those below it.
 pub(super) fn valued_subtree_hashes(il: &Il, interner: &Interner) -> Vec<u64> {
-    let js = semantics(il.meta.lang)
-        .modules()
-        .js_like_shadowed_module_bindings();
+    let js = is_js(il);
     let mut hashes = vec![0u64; il.nodes.len()];
     for i in 0..il.nodes.len() {
         let id = NodeId(i as u32);
-        let node = il.node(id);
-        let mut h = crate::node_tag_valued(node.kind, node.payload, interner);
-        // The text of markup, which has no other shape than any text.
-        if let (NodeKind::Lit | NodeKind::HtmlText | NodeKind::HtmlElement, Payload::Name(text)) =
-            (node.kind, node.payload)
-        {
-            h = combine(h, interner.symbol_hash(text));
-        }
-        if js && matches!(node.payload, Payload::Op(Op::Eq | Op::Ne)) && is_loose(il, id) {
-            h = combine(h, LOOSE_EQUALITY);
-        }
+        let mut h = own_hash(il, interner, id, js);
         for &child in il.children(id) {
             h = combine(h, hashes[child.0 as usize]);
         }
         hashes[i] = h;
     }
     hashes
+}
+
+fn is_js(il: &Il) -> bool {
+    semantics(il.meta.lang)
+        .modules()
+        .js_like_shadowed_module_bindings()
+}
+
+fn own_hash(il: &Il, interner: &Interner, id: NodeId, js: bool) -> u64 {
+    let node = il.node(id);
+    let mut h = crate::node_tag_valued(node.kind, node.payload, interner);
+    // The text of markup, which has no other shape than any text.
+    if let (NodeKind::Lit | NodeKind::HtmlText | NodeKind::HtmlElement, Payload::Name(text)) =
+        (node.kind, node.payload)
+    {
+        h = combine(h, interner.symbol_hash(text));
+    }
+    if let (NodeKind::Var, Payload::Name(name)) = (node.kind, node.payload) {
+        h = combine(h, imported_name(il, interner, name).unwrap_or(0));
+    }
+    if js && matches!(node.payload, Payload::Op(Op::Eq | Op::Ne)) && is_loose(il, id) {
+        h = combine(h, LOOSE_EQUALITY);
+    }
+    h
 }

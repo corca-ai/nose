@@ -536,3 +536,29 @@ end
         "generic Ruby block calls must not become DSL units: {units:?}"
     );
 }
+
+/// The scanner of the grammar ends the process when such a text has more than 255 bytes.
+#[test]
+fn a_long_text_after_an_append_is_no_heredoc() {
+    let text = "word ".repeat(60);
+    let long = [
+        format!("x <<\"{text}\"\n"),
+        format!("x<<'{text}'\n"),
+        format!("x << \"{text}\"\n"),
+    ];
+    for source in long {
+        let appends = |node: &&nose_il::Node| node.payload == Payload::Op(Op::Shl);
+        assert_eq!(nodes(&source).iter().filter(appends).count(), 1, "{source}");
+        assert!(raw_name_set(&source).is_empty(), "{source}");
+    }
+    let name = "W".repeat(300);
+    for source in [
+        format!("y = <<~{name}\n  a\n{name}\n"),
+        format!("f(<<\"{text}"),
+    ] {
+        assert!(!nodes(&source).is_empty());
+    }
+    // This quote ends the string.
+    let source = format!("a = \"x <<\"\nb = {}\n", ["c"; 200].join(" + "));
+    assert!(raw_name_set(&source).is_empty());
+}

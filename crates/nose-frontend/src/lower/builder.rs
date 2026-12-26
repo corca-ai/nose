@@ -158,7 +158,10 @@ impl<'a> Lowering<'a> {
             // Prefixes and escapes require language-specific decoding. Preserve
             // exact source and fail closed rather than treating token spelling
             // as a runtime string value (which can alias a quoted token).
-            _ => self.raw(&format!("string_literal:{:?}:{text}", self.lang), span, &[]),
+            _ => {
+                let text = text.replace("\r\n", "\n");
+                self.raw(&format!("string_literal:{:?}:{text}", self.lang), span, &[])
+            }
         }
     }
 
@@ -172,7 +175,11 @@ impl<'a> Lowering<'a> {
 
     /// Already delimited content (template fragments, symbols, generated keys).
     pub(crate) fn str_content(&mut self, content: &str, span: Span) -> NodeId {
-        let h = stable_symbol_hash(content);
+        // Where the lines of the file end in CRLF, those of the value end in LF.
+        let h = match content.contains("\r\n") {
+            true => stable_symbol_hash(&content.replace("\r\n", "\n")),
+            false => stable_symbol_hash(content),
+        };
         self.b.add(NodeKind::Lit, Payload::LitStr(h), span, &[])
     }
 
@@ -225,7 +232,7 @@ impl<'a> Lowering<'a> {
         let mut leaves = Vec::new();
         let mut stack = vec![node];
         while let Some(node) = stack.pop() {
-            if is_trivia(node.kind()) {
+            if is_comment(node) {
                 continue;
             }
             if node.child_count() == 0 {
@@ -317,7 +324,7 @@ impl<'a> Lowering<'a> {
         if count <= 3 {
             // A cursor allocates, which costs more than to count from the first child again.
             let children = (0..count).filter_map(|i| n.named_child(i));
-            return children.filter(|c| !is_trivia(c.kind())).collect();
+            return children.filter(|&c| !is_comment(c)).collect();
         }
         let mut cursor = n.walk();
         let mut children = Vec::with_capacity(count as usize);
@@ -327,7 +334,7 @@ impl<'a> Lowering<'a> {
             let child = cursor.node();
             if child.is_named() {
                 to_come -= 1;
-                if !is_trivia(child.kind()) {
+                if !is_comment(child) {
                     children.push(child);
                 }
             }

@@ -74,11 +74,41 @@ pub(super) fn lower_match(lo: &mut Lowering, node: TsNode) -> NodeId {
         let chain_span = crate::lower::arm_chain_span(lo, span, &arms, arm);
         branches.push((chain_span, cond, body));
     }
+    if default_body.is_none() && completes_variants(lo, &arms) {
+        default_body = branches.pop().map(|(_, _, body)| body);
+    }
     let mut acc = default_body.unwrap_or_else(|| lo.empty_block(span));
     for (chain_span, cond, body) in branches.into_iter().rev() {
         acc = lo.add(NodeKind::If, Payload::None, chain_span, &[cond, body, acc]);
     }
     acc
+}
+/// Whether the last arm takes what `Some(..)`, `Ok(..)`, `true` or their counterpart left. Its test
+/// says nothing then. The compiler checks that no other value is left.
+fn completes_variants(lo: &Lowering, arms: &[TsNode]) -> bool {
+    let has_guard = |arm: &TsNode| {
+        let parts = Lowering::named_children(*arm);
+        parts.iter().any(|&part| is_match_guard(part))
+            || arm
+                .child_by_field_name("pattern")
+                .is_some_and(|it| it.child_by_field_name("condition").is_some())
+    };
+    let Some(last) = arms.last().filter(|arm| !has_guard(arm)) else {
+        return false;
+    };
+    let pattern = last.child_by_field_name("pattern");
+    let text = pattern.map_or("", |pattern| lo.text(pattern));
+    let variant = text.split('(').next().unwrap_or_default().trim();
+    let is_whole = |inside: &str| {
+        let name = inside.trim_start_matches("mut ").trim_start_matches("ref ");
+        name.chars().all(|c| c.is_alphanumeric() || c == '_')
+            && !name.starts_with(char::is_uppercase)
+    };
+    let inside = text
+        .split_once('(')
+        .and_then(|(_, rest)| rest.strip_suffix(')'));
+    matches!(variant, "None" | "true" | "false")
+        || matches!(variant, "Some" | "Ok" | "Err") && inside.is_some_and(is_whole)
 }
 pub(super) fn is_match_guard(node: TsNode) -> bool {
     matches!(node.kind(), "match_arm_guard" | "match_guard")

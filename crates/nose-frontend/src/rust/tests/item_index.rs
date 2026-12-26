@@ -71,3 +71,16 @@ mod other { impl One { fn f(&self) { self.rt.go(1) } } }
         .collect();
     assert_eq!(lines, [3]);
 }
+
+#[test]
+fn a_test_attribute_with_nothing_after_it() {
+    for source in ["fn a() {}\n#[test]", "mod a {\n#[cfg(test)]\n}\nfn a() {}"] {
+        assert_eq!(unit_names(source).len(), 1);
+    }
+}
+
+#[test]
+fn a_width_in_a_format_can_follow_any_character() {
+    let (interner, il) = lower_rust("fn a(w: usize) { println!(\"{:\u{a0}w$}\", 1); }");
+    assert!(var_names(&il, &interner).contains(&"w".to_string()));
+}

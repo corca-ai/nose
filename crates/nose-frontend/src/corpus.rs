@@ -67,7 +67,8 @@ pub fn try_lower_source_regions_with_policy(
 ) -> anyhow::Result<Vec<Il>> {
     let mut regions = match lang {
         Lang::Vue | Lang::Svelte | Lang::Html => {
-            embedded::lower_regions(file, path, src, lang, interner, policy)
+            let readable = crate::without_mark(src, lang);
+            embedded::lower_regions(file, path, &readable, lang, interner, policy)
         }
         _ => {
             return lower_source_with_policy(file, path, src, lang, interner, policy)

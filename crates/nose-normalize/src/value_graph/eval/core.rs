@@ -128,19 +128,7 @@ impl<'a> Builder<'a> {
             NodeKind::Var => self.eval_var_expr(expr, node.payload, env),
             NodeKind::Lit => self.eval_lit_expr(node.payload),
             NodeKind::BinOp => self.eval_binop_expr(expr, node.payload, env),
-            NodeKind::UnOp => {
-                let kids = self.il.children(expr).to_vec();
-                let mut a: Vec<ValueId> = kids.iter().map(|&k| self.eval(k, env)).collect();
-                let op = op_code(node.payload);
-                // JS `~x` is `~ToInt32(x)`, an int32 — narrow the operand so it fingerprints
-                // distinctly from arbitrary-precision `~` (#283-D).
-                if op == Op::BitNot as u32 {
-                    for v in a.iter_mut() {
-                        *v = self.js_int32_narrow(*v);
-                    }
-                }
-                self.mk(ValOp::Un(op), a)
-            }
+            NodeKind::UnOp => self.eval_unop_expr(expr, node.payload, env),
             NodeKind::Field => self.eval_field_expr(expr, node.payload, env),
             NodeKind::Index => self.eval_index_expr(expr, env),
             NodeKind::Call => self.eval_call_expr(expr, node.payload, env),
@@ -148,8 +136,7 @@ impl<'a> Builder<'a> {
             NodeKind::Seq => self.eval_seq_expr(expr, node.payload, env),
             NodeKind::If => self.eval_if_expr(expr, env),
             NodeKind::Lambda => {
-                let hash = self.valued_subtree_hash(expr);
-                let captured = self.captured_values(expr, env);
+                let (hash, captured) = self.unevaluated(expr, env);
                 self.mk(ValOp::Lambda(hash), captured)
             }
             // `*xs` / `**xs` keep their operand's value under the marker, so the spread stays
@@ -189,8 +176,7 @@ impl<'a> Builder<'a> {
             }
             // It runs later, on what it reads here.
             NodeKind::Raw if self.await_is_exact && self.raw_is(expr, "async_block") => {
-                let hash = self.valued_subtree_hash(expr);
-                let captured = self.captured_values(expr, env);
+                let (hash, captured) = self.unevaluated(expr, env);
                 self.mk(ValOp::Opaque(hash), captured)
             }
             NodeKind::Raw if self.is_async_protocol_raw(&node.payload) => {
@@ -225,15 +211,57 @@ impl<'a> Builder<'a> {
             {
                 self.source_salted_opaque(expr, MARKUP_TAG, env)
             }
+            NodeKind::Assign => self.eval_assign_expr(expr, env),
             // A statement-like node in value position (a Rust `loop` that breaks with a value, a
             // JS `f(y = x)`) can still be exact-safe, so its literals and the values it reads
             // must stay visible: the subtree hash alone names variables, not what they hold.
             _ => {
-                let hash = self.valued_subtree_hash(expr);
-                let captured = self.captured_values(expr, env);
+                let (hash, captured) = self.unevaluated(expr, env);
                 self.mk(ValOp::Opaque(hash), captured)
             }
         }
+    }
+
+    fn eval_unop_expr(
+        &mut self,
+        expr: NodeId,
+        payload: Payload,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> ValueId {
+        let kids = self.il.children(expr).to_vec();
+        let mut a: Vec<ValueId> = kids.iter().map(|&k| self.eval(k, env)).collect();
+        let op = op_code(payload);
+        // JS `~x` is `~ToInt32(x)`, an int32 — narrow the operand so it fingerprints
+        // distinctly from arbitrary-precision `~` (#283-D).
+        if op == Op::BitNot as u32 {
+            for v in a.iter_mut() {
+                *v = self.js_int32_narrow(*v);
+            }
+        }
+        self.mk(ValOp::Un(op), a)
+    }
+
+    /// `(x = f())` is what `x` holds from here on. `(o.x = f())` runs the call as well.
+    fn eval_assign_expr(&mut self, expr: NodeId, env: &FxHashMap<u32, ValueId>) -> ValueId {
+        if self.sets_variable(expr) {
+            return self.eval(self.il.children(expr)[1], env);
+        }
+        let (hash, mut args) = self.unevaluated(expr, env);
+        for &kid in self.il.children(expr) {
+            args.push(self.eval(kid, env));
+        }
+        let store = self.mk(ValOp::Opaque(hash), args);
+        // Like a call it has an effect, once and in its place.
+        self.call_made(expr, store)
+    }
+
+    /// Whether `assignment` gives one variable a value. A Rust assignment is `()`.
+    fn sets_variable(&self, assignment: NodeId) -> bool {
+        let kids = self.il.children(assignment);
+        self.il.meta.lang != Lang::Rust
+            && kids.len() == 2
+            && matches!(self.il.node(kids[0]).payload, Payload::Cid(_))
+            && self.il.kind(kids[0]) == NodeKind::Var
     }
 
     /// The values that an unevaluated construct reads from its surroundings, once per variable in

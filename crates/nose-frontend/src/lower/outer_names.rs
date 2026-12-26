@@ -15,12 +15,6 @@ pub(crate) enum NameUse {
     Assigned,
     /// Declared for the whole function.
     Declared,
-    /// Declared for the nearest node around the name that is one of `scopes`: from its start, or
-    /// from the name on.
-    DeclaredIn {
-        scopes: &'static [&'static str],
-        from_start: bool,
-    },
     Other,
 }
 
@@ -30,7 +24,7 @@ pub(crate) enum NameUse {
 pub(crate) struct PatternUses(std::cell::RefCell<FxHashMap<usize, NameUse>>);
 
 impl PatternUses {
-    /// The use of `child`, for a `name_use` of [`with_outer_names`]. `binding` tells what `node`
+    /// The use of `child`, for a `name_use` of [`super::with_scoped_names`]. `binding` tells what `node`
     /// does with it, or `None` when `node` is itself part of a pattern.
     pub(crate) fn of(
         &self,
@@ -116,26 +110,6 @@ impl Ranges {
         let after = self.0.partition_point(|range| range.start <= at);
         after > 0 && at < self.0[after - 1].end
     }
-}
-
-/// Lower `function` with [`name_place`] aware of the names that it assigns but does not declare.
-/// `name_use` gets a parent node, a child of it, and the field that the child is in. A nested
-/// function decides for itself: it is a unit of its own, and a variable of the enclosing function
-/// outlives it. `may_bind` tells for the kind of a parent whether `name_use` ever finds something
-/// in it.
-pub(crate) fn with_outer_names<T>(
-    lo: &mut Lowering,
-    function: TsNode,
-    may_bind: impl Fn(&str) -> bool,
-    name_use: impl Fn(TsNode, TsNode, Option<&str>) -> NameUse,
-    lower: impl FnOnce(&mut Lowering) -> T,
-) -> T {
-    // One scan serves the nested functions too, however deep they are.
-    if lo.global_decls.is_empty() {
-        lo.name_uses = name_uses(lo, function, may_bind, name_use);
-    }
-    let outer = names_assigned_in(&lo.name_uses, function);
-    with_names(lo, outer, lower)
 }
 
 /// Lower with [`name_place`] aware that the names in `outer` are outside the function.
@@ -227,14 +201,6 @@ fn name_uses(
             NameUse::Other => continue,
             NameUse::Assigned => None,
             NameUse::Declared => Some(0..usize::MAX),
-            NameUse::DeclaredIn { scopes, from_start } => {
-                let mut around = above;
-                while around != root && !scopes.contains(&tree.nodes[around].kind()) {
-                    around = tree.items[around].parent as usize;
-                }
-                let scope = tree.nodes[around].byte_range();
-                Some(if from_start { scope } else { start..scope.end })
-            }
         };
         uses.push(NameAt {
             start,

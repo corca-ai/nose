@@ -94,9 +94,9 @@ use hof::{
     strict_exact_terminal_reduction_arg_safe,
 };
 use identity::{strict_exact_call_args_safe, strict_exact_callee_identity};
-pub(crate) use outer::outer_names;
 pub(crate) use outer::OuterNames;
 use outer::OuterRecorder;
+pub(crate) use outer::{chooses_by_type, outer_names};
 use primitives::{
     caught_names, exact_literal_safe, strict_exact_class_variable, strict_exact_known_raw,
     strict_exact_nullish_global_safe, strict_exact_own_static, strict_exact_rust_option_none_safe,

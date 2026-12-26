@@ -190,12 +190,7 @@ fn classify_param_hints_value_class() {
 fn line_diff_preserves_lcs_output_order() {
     assert_eq!(
         line_diff(&["a", "b", "c"], &["a", "x", "c"]),
-        vec![
-            (' ', "a".to_string()),
-            ('-', "b".to_string()),
-            ('+', "x".to_string()),
-            (' ', "c".to_string()),
-        ]
+        vec![(' ', "a"), ('-', "b"), ('+', "x"), (' ', "c"),]
     );
 }
 

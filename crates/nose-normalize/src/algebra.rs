@@ -33,13 +33,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 mod operand_order;
 
-pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
+pub(crate) fn run(old: Il, interner: &Interner) -> Il {
     if !old
         .nodes
         .iter()
         .any(|node| matches!(node.kind, NodeKind::BinOp | NodeKind::UnOp))
     {
-        return old.clone();
+        return old;
     }
     let unit_root_set: FxHashSet<u32> = old.units.iter().map(|u| u.root.0).collect();
     // Values that could be FLOAT: a `+`/`*` chain over them is non-associative (#283 C-float),
@@ -58,7 +58,7 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
         .filter(|(_, node)| node.kind == NodeKind::Param)
         .filter_map(|(i, node)| match node.payload {
             Payload::Cid(c) => {
-                let ev = nose_semantics::domain_evidence_for_param(old, NodeId(i as u32));
+                let ev = nose_semantics::domain_evidence_for_param(&old, NodeId(i as u32));
                 ((dynamic && ev.is_none())
                     || ev.is_some_and(|d| d.is_float() || d == nose_il::DomainEvidence::Number))
                 .then_some(c)
@@ -84,7 +84,7 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
                 continue;
             };
             if old.kind(lhs) == NodeKind::Var
-                && il_node_may_be_float(old, rhs, &possibly_float_cids)
+                && il_node_may_be_float(&old, rhs, &possibly_float_cids)
                 && possibly_float_cids.insert(cid)
             {
                 changed = true;
@@ -95,7 +95,7 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
         }
     }
     let mut rw = Rewriter {
-        old,
+        old: &old,
         b: IlBuilder::with_capacity(old.file, old.nodes.len(), old.edges.len()),
         hashes: Vec::with_capacity(old.nodes.len()),
         remap: FxHashMap::default(),
@@ -104,7 +104,8 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
         interner,
     };
     let (new_root, _) = rw.rewrite(old.root);
-    crate::finalize_rebuild(old, &rw.remap, rw.b, new_root, old.cid_names.clone())
+    let (remap, builder) = (rw.remap, rw.b);
+    crate::finalize_rebuild(old, &remap, builder, new_root)
 }
 
 fn is_assoc_comm(op: Op) -> bool {
@@ -292,7 +293,7 @@ impl Rewriter<'_> {
         let operators = semantics(self.old.meta.lang).operators();
         let mirrored = operators
             .comparison_direction(op)
-            .filter(|_| operand_order::any_order(self.old, self.interner, &kids));
+            .filter(|_| operand_order::any_side_first(self.old, self.interner, &kids));
         if let Some(contract) = mirrored {
             // Canonicalize comparison direction by reflecting the order: `a > b` → `b < a`
             // (`normalize.value_graph.compare`), `a >= b` → `b <= a`.
@@ -339,7 +340,7 @@ impl Rewriter<'_> {
         let (r, rh) = self.rewrite(k1);
         let (a, ah, bb, bh) = if lh <= rh
             || is_type_test
-            || !operand_order::any_order(self.old, self.interner, &[k0, k1])
+            || !operand_order::any_side_first(self.old, self.interner, &[k0, k1])
         {
             (l, lh, r, rh)
         } else {

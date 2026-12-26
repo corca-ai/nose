@@ -13,11 +13,16 @@ use std::cell::{Cell, OnceCell, RefCell};
 
 mod decorators;
 mod every_name;
+mod following;
 mod meaning;
+mod member_code;
 mod parameters;
 mod parents;
 mod ruby;
+mod rust;
+pub(crate) use rust::chooses_by_type;
 mod same_source;
+mod unread_names;
 
 /// The outer names of a function and the scope that gives them their meaning.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
@@ -152,6 +157,22 @@ impl OuterRecorder {
             .any(|node| matches!(il.kind(node), NodeKind::Func | NodeKind::Lambda))
     }
 
+    /// What the source of the function at `root` says, except for its `name`.
+    fn source_of(
+        &self,
+        il: &Il,
+        interner: &Interner,
+        root: NodeId,
+        name: Option<&str>,
+    ) -> Option<u64> {
+        let read = || {
+            let redefined = |word: &str| self.redefines(il, word);
+            same_source::digest(il, interner, root, name, redefined)
+        };
+        let mut known = self.functions.sources.borrow_mut();
+        *known.entry(root).or_insert_with(read)
+    }
+
     /// Whether the text of the file defines `name` anew at some point.
     fn redefines(&self, il: &Il, name: &str) -> bool {
         let source = il
@@ -221,10 +242,9 @@ fn names_and_place(
     few: bool,
 ) -> Option<(OuterNames, bool)> {
     let source = || {
-        let undefined = |word: &str| facts.outer.redefines(il, word);
         let shared = facts.outer.shares_variables(il, root);
         let plain = !facts.is_more_than_its_body(il.node(root).span);
-        (shared && plain).then(|| same_source::digest(il, root, name, undefined))?
+        (shared && plain).then(|| facts.outer.source_of(il, interner, root, name))?
     };
     let by_names = names_and_uses(il, interner, facts, root, kind, few);
     let by_source = few || by_names.is_none_or(|it| it.is_unordered);
@@ -342,8 +362,17 @@ fn names_of(
     let names = facts.outer.names.borrow_mut().take()?;
     let text = |(name, how): &(Symbol, Use)| (interner.resolve(*name).to_string(), *how);
     let mut names: Vec<(String, Use)> = names.iter().map(text).collect();
+    names.extend(only_in_source(il, interner, root));
     names.sort_unstable();
+    names.dedup();
     safe.then_some(names)
+}
+
+/// Names that the values of the function do not show, though they matter.
+fn only_in_source(il: &Il, interner: &Interner, root: NodeId) -> Vec<(String, Use)> {
+    let types = rust::chosen_types(il, interner, root);
+    let names = types.into_iter().chain(unread_names::of(il, root));
+    names.map(|name| (name, Use::Called)).collect()
 }
 
 /// What the outer names of a function are.
@@ -352,7 +381,7 @@ struct Names {
     /// A hash of the names, their uses and their meanings.
     names: u64,
     reach: Reach,
-    /// The function reads a variable between calls or writes, and the hash does not say when.
+    /// The function reads a variable between calls or writes, and nothing says when.
     is_unordered: bool,
 }
 
@@ -370,7 +399,11 @@ fn names_and_uses(
     let by_source = read.is_none();
     let names = match read {
         Some(names) => names,
-        None => every_name(il, interner, root)?,
+        None => {
+            let mut names = every_name(il, interner, root)?;
+            names.extend(only_in_source(il, interner, root));
+            names
+        }
     };
     let forms = parameter_forms(il, interner, root).unwrap_or(0);
     let is_plain = names.is_empty() && forms == 0 && facts.outer.decorated.get().is_none();
@@ -386,7 +419,10 @@ fn names_and_uses(
     // The value of a global name does not change.
     let varies = |(at, (name, how)): (usize, &(String, Use))| {
         let meaning = meanings.get(at).copied().flatten();
-        *how == Use::Read && !is_global(il, name) && !meaning.is_some_and(|it| it.is_constant)
+        *how == Use::Read
+            && !is_global(il, name)
+            && !meaning.is_some_and(|it| it.is_constant)
+            && !nose_normalize::shows_when_read(il, name)
     };
     let is_unordered = by_source || names.iter().enumerate().any(varies) && changes_state(il, root);
     let js = matches!(il.meta.lang, Lang::JavaScript | Lang::TypeScript);
@@ -423,9 +459,6 @@ fn names_and_uses(
         None => Reach::of(il, facts, root, &names),
     };
     let mut hash = u64::from(of_type) | forms << 1;
-    for step in steps_in_order(il, interner, root) {
-        hash = nose_il::unread_hash(hash, step);
-    }
     for (name, how) in names {
         hash = nose_il::unread_hash(hash, stable_symbol_hash(&name));
         hash = nose_il::unread_hash(hash, how as u64);
@@ -475,44 +508,6 @@ fn nodes_of(il: &Il, root: NodeId) -> Vec<NodeId> {
         at += 1;
     }
     nodes
-}
-
-/// The calls, the reads of fields and elements, and the ends of the loops of the function in source
-/// order. The fingerprint says nothing about the order of two calls whose results are both held,
-/// and little about a held read that a call or a loop stands behind.
-fn steps_in_order(il: &Il, interner: &Interner, root: NodeId) -> Vec<u64> {
-    const LOOP_START: u64 = 1;
-    const LOOP_END: u64 = 2;
-    let mut steps = Vec::new();
-    for node in nodes_of(il, root) {
-        let span = il.node(node).span;
-        let mut step = |at, code| steps.push((at, std::cmp::Reverse(span.start_byte), code));
-        match il.kind(node) {
-            NodeKind::Loop => {
-                step(span.start_byte, LOOP_START);
-                step(span.end_byte, LOOP_END);
-            }
-            NodeKind::Field | NodeKind::Index => {
-                step(span.end_byte, called_or_read(il, interner, node));
-            }
-            NodeKind::Call if !is_plain_builtin(il.node(node).payload) => {
-                let callee = il.children(node).first();
-                let name = callee.map_or(0, |&callee| called_or_read(il, interner, callee));
-                step(span.end_byte, name.rotate_left(1));
-            }
-            _ => {}
-        }
-    }
-    steps.sort_unstable();
-    steps.into_iter().map(|(_, _, code)| code).collect()
-}
-
-/// The name in a node, 0 for a local variable or anything else.
-fn called_or_read(il: &Il, interner: &Interner, node: NodeId) -> u64 {
-    match il.node(node).payload {
-        Payload::Name(name) => stable_symbol_hash(interner.resolve(name)),
-        _ => 0,
-    }
 }
 
 /// Whether the function calls something or writes to something that others can see.

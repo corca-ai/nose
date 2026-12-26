@@ -262,3 +262,123 @@ func bb(a int, b int) int {
 	c := enable(a, b)
 	return c + a + 1
 }
+=== same: programs with equal functions
+package main
+
+import "fmt"
+
+func demo(a int) int {
+	return a + 1
+}
+
+func aa(b int) int {
+	fmt.Println(demo(b))
+	return demo(b) * 2
+}
+
+func main() { aa(1) }
+---
+package main
+
+import "fmt"
+
+func demo(a int) int {
+	return a + 1
+}
+
+func bb(b int) int {
+	fmt.Println(demo(b))
+	return demo(b) * 2
+}
+
+func main() { bb(1) }
+=== other: programs with a function of the same name
+package main
+
+import "fmt"
+
+func demo(a int) int {
+	return a + 1
+}
+
+func aa(b int) int {
+	fmt.Println(demo(b))
+	return demo(b) * 2
+}
+
+func main() { aa(1) }
+---
+package main
+
+import "fmt"
+
+func demo(a int) int {
+	return a + 2
+}
+
+func bb(b int) int {
+	fmt.Println(demo(b))
+	return demo(b) * 2
+}
+
+func main() { bb(1) }
+=== same: programs with equal functions that run at once
+package main
+
+func demo(a int, w *Group) {
+	w.Done(a + 1)
+}
+
+func aa(w *Group) {
+	w.Add(1)
+	go demo(1, w)
+	go demo(2, w)
+	w.Wait()
+}
+
+func main() { aa(nil) }
+---
+package main
+
+func demo(a int, w *Group) {
+	w.Done(a + 1)
+}
+
+func bb(w *Group) {
+	w.Add(1)
+	go demo(1, w)
+	go demo(2, w)
+	w.Wait()
+}
+
+func main() { bb(nil) }
+=== other: programs with another function that runs at once
+package main
+
+func demo(a int, w *Group) {
+	w.Done(a + 1)
+}
+
+func aa(w *Group) {
+	w.Add(1)
+	go demo(1, w)
+	go demo(2, w)
+	w.Wait()
+}
+
+func main() { aa(nil) }
+---
+package main
+
+func demo(a int, w *Group) {
+	w.Done(a + 2)
+}
+
+func bb(w *Group) {
+	w.Add(1)
+	go demo(1, w)
+	go demo(2, w)
+	w.Wait()
+}
+
+func main() { bb(nil) }

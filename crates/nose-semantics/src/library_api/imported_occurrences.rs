@@ -3,7 +3,6 @@ use super::*;
 #[derive(Default)]
 pub struct ImportedOccurrenceValidationCache {
     function_spans: Option<NestedSpans>,
-    function_span_by_span: FxHashMap<Span, Option<Span>>,
     var_cid_by_span: FxHashMap<Span, Option<u32>>,
     local_shadows_by_function: Option<FxHashMap<Span, LocalShadowIndex>>,
 }
@@ -188,15 +187,10 @@ pub(in crate::library_api) fn innermost_enclosing_function_span_with_cache(
     span: Span,
     cache: &mut ImportedOccurrenceValidationCache,
 ) -> Option<Span> {
-    if let Some(cached) = cache.function_span_by_span.get(&span) {
-        return *cached;
-    }
     let functions = cache
         .function_spans
         .get_or_insert_with(|| NestedSpans::of_functions(il));
-    let result = functions.innermost_around(span);
-    cache.function_span_by_span.insert(span, result);
-    result
+    functions.innermost_around(span)
 }
 
 pub(in crate::library_api) fn var_cid_at_span_with_cache(

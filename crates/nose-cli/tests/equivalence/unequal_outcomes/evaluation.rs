@@ -69,3 +69,14 @@ void g(void *p) { item *it; it = (item *)p; drop(it->n); drop_all(it); }
         true,
     );
 }
+
+/// Each level once took twice as long as the one inside it, so a regression shows up as a hang.
+#[test]
+fn nested_calls_that_change_their_arguments_are_read_once() {
+    let nested = (0..40).fold("a".to_string(), |inner, _| format!("{inner}.next(&b)"));
+    let source = |last: &str| format!("func {last}(a T, b int) int {{ return {nested}.{last} }}\n");
+    let source = format!("package p\n{}{}", source("f"), source("g"));
+    let interner = Interner::new();
+    let read = |name: &str| value_fp_named(&interner, &source, Lang::Go, name);
+    assert_ne!(read("f"), read("g"));
+}

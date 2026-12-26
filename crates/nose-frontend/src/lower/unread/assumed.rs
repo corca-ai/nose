@@ -19,8 +19,10 @@ impl Walk<'_> {
                 }
                 let name = self.interner.get(text);
                 let near = self.open.iter().rev().take(NAME_REACH);
-                let mut near = near.filter_map(|open| self.read.get(&open.span));
-                !near.any(|read| read.names(name))
+                let near = near.filter_map(|open| self.read.get(&open.span));
+                let (mut plain, mut hiding) = (near.clone(), near);
+                !plain.any(|read| read.names(name))
+                    && !hiding.any(|read| read.names_hiding(text, self.interner))
             }
             Role::Modifier => {
                 let before = self.src[..token.span.0 as usize].trim_ascii_end();

@@ -22,17 +22,18 @@ use rustc_hash::FxHashMap;
 // structure: conjoined-guard merge + continue-guard unwrap (a rebuild)
 // ----------------------------------------------------------------------------
 
-pub(crate) fn structure(old: &Il, interner: &Interner) -> Il {
+pub(crate) fn structure(old: Il, interner: &Interner) -> Il {
     let unit_root_set = old.units.iter().map(|u| u.root.0).collect();
     let mut rb = SRebuilder {
-        old,
+        old: &old,
         b: IlBuilder::with_capacity(old.file, old.nodes.len(), old.edges.len()),
         remap: FxHashMap::default(),
         unit_root_set,
         interner,
     };
     let new_root = rb.go(old.root);
-    crate::finalize_rebuild(old, &rb.remap, rb.b, new_root, old.cid_names.clone())
+    let (remap, builder) = (rb.remap, rb.b);
+    crate::finalize_rebuild(old, &remap, builder, new_root)
 }
 
 struct SRebuilder<'a> {

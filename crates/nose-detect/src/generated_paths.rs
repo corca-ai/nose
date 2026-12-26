@@ -1,5 +1,3 @@
-use crate::test_paths::lowercase_path;
-
 /// Directories that conventionally hold vendored, generated, or built code.
 const GENERATED_DIRECTORIES: [&str; 9] = [
     "vendor",
@@ -13,7 +11,7 @@ const GENERATED_DIRECTORIES: [&str; 9] = [
     "generated",
 ];
 
-/// File-name markers of generated output.
+/// File-name markers of generated output, each with a `.` or a `_` in front.
 const GENERATED_FILE_MARKERS: [&str; 6] = [
     ".min.",
     ".pb.",
@@ -29,23 +27,31 @@ const GENERATED_FILE_MARKERS: [&str; 6] = [
 /// ordinary source. The path is judged as given: pass one relative to the analyzed root, or
 /// the location of the checkout takes part in the answer.
 pub fn is_generated_path(path: &str) -> bool {
-    let path = lowercase_path(path);
-    let file = path.rsplit('/').next().unwrap_or(&path);
-    has_directory(&path, &GENERATED_DIRECTORIES)
-        || GENERATED_FILE_MARKERS
-            .iter()
-            .any(|marker| file.contains(marker))
+    let file = path.rsplit('/').next().unwrap_or(path).as_bytes();
+    has_directory(path, &GENERATED_DIRECTORIES)
+        || (0..file.len())
+            .filter(|&at| matches!(file[at], b'.' | b'_'))
+            .any(|at| {
+                let is_here = |marker: &&str| {
+                    let text = file[at..].get(..marker.len());
+                    text.is_some_and(|text| text.eq_ignore_ascii_case(marker.as_bytes()))
+                };
+                GENERATED_FILE_MARKERS.iter().any(is_here)
+            })
 }
 
 /// Dependency or output code whose nested blocks are too costly to mine as separate units.
 pub(crate) fn is_bulk_dependency_path(path: &str) -> bool {
-    is_generated_path(path) || has_directory(&lowercase_path(path), &["external"])
+    is_generated_path(path) || has_directory(path, &["external"])
 }
 
-fn has_directory(lowercase: &str, names: &[&str]) -> bool {
-    let mut components = lowercase.split('/');
+fn has_directory(path: &str, names: &[&str]) -> bool {
+    let mut components = path.split('/');
     components.next_back(); // the file itself
-    components.any(|component| names.contains(&component))
+    components.any(|component| {
+        let is_it = |name: &&str| name.eq_ignore_ascii_case(component);
+        names.iter().any(is_it)
+    })
 }
 
 #[cfg(test)]
@@ -62,6 +68,7 @@ mod tests {
             "web/dist/app.js",
             "Generated/Model.swift",
             "deps/lib.c",
+            "a/Third_Party/x.c",
         ] {
             assert!(is_generated_path(path), "generated: {path}");
         }
@@ -79,7 +86,13 @@ mod tests {
 
     #[test]
     fn file_markers_match_the_file_name_only() {
-        for path in ["a/app.min.js", "a/api.pb.go", "a/api_pb2.py", "a/x.d.ts"] {
+        for path in [
+            "a/app.min.js",
+            "a/api.pb.go",
+            "a/api_pb2.py",
+            "a/x.d.ts",
+            "a/App.Min.js",
+        ] {
             assert!(is_generated_path(path), "generated: {path}");
         }
         assert!(!is_generated_path("site.min.d/app.js"));

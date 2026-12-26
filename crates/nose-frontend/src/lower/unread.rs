@@ -159,6 +159,15 @@ impl Read {
     fn names(&self, name: Option<Symbol>) -> bool {
         name.is_some() && (self.name == name || name.is_some_and(|n| self.more_names.contains(&n)))
     }
+
+    /// Whether it is an inner variable `name` that hides an outer one.
+    fn names_hiding(&self, name: &str, interner: &Interner) -> bool {
+        let mut names = self.name.iter().chain(&self.more_names);
+        names.any(|&it| {
+            let hiding = interner.resolve(it).strip_prefix(nose_il::HIDING_VARIABLE);
+            hiding.is_some_and(|it| it.trim_start_matches(nose_il::HIDING_VARIABLE) == name)
+        })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

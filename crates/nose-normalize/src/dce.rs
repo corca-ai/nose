@@ -13,21 +13,22 @@
 use nose_il::{Il, IlBuilder, NodeId, NodeKind, Payload};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub(crate) fn run(old: &Il) -> Il {
+pub(crate) fn run(old: Il) -> Il {
     // drop[assign node id] = rhs_is_pure (pure → drop entirely; else → ExprStmt)
     let mut drop: FxHashMap<u32, bool> = FxHashMap::default();
-    analyze_scope(old, old.root, true, &mut drop);
+    analyze_scope(&old, old.root, true, &mut drop);
 
     let unit_root_set: FxHashSet<u32> = old.units.iter().map(|u| u.root.0).collect();
     let mut rb = Rebuilder {
-        old,
+        old: &old,
         b: IlBuilder::with_capacity(old.file, old.nodes.len(), old.edges.len()),
         drop,
         remap: FxHashMap::default(),
         unit_root_set,
     };
     let new_root = rb.go(old.root);
-    crate::finalize_rebuild(old, &rb.remap, rb.b, new_root, old.cid_names.clone())
+    let (remap, builder) = (rb.remap, rb.b);
+    crate::finalize_rebuild(old, &remap, builder, new_root)
 }
 
 fn analyze_scope(il: &Il, root: NodeId, is_root: bool, drop: &mut FxHashMap<u32, bool>) {

@@ -1,7 +1,7 @@
 //! Which names a C function assigns and which it declares.
 
 use super::*;
-use crate::lower::{NameUse, PatternUses};
+use crate::lower::{NameRules, NameUse, PatternUses, Scope};
 use nose_il::Symbol;
 use std::cell::Cell;
 
@@ -21,12 +21,30 @@ pub(super) fn with_outer_names<T>(
         let is_name = child.kind() == "identifier";
         patterns.of(node, child, is_name, || match node.kind() {
             // Not those of a prototype or a function pointer.
-            "parameter_list" if parameters.get() == Some(node.id()) => Some(DECLARED),
+            "parameter_list" if parameters.get() == Some(node.id()) => Some(NameUse::Declared),
             "declaration" if field == Some("declarator") => Some(declaration(source, node)),
             kind => binding(kind, field),
         })
     };
-    crate::lower::with_outer_names(lo, function, may_bind, name_use, lower)
+    let rules = NameRules {
+        may_bind: Some(may_bind),
+        name_use,
+        scope_of: declared_scope,
+    };
+    crate::lower::with_scoped_names(lo, function, &rules, lower)
+}
+
+/// C declares a name from its declarator to the end of the statement or block around it. `None`
+/// stands for a parameter.
+fn declared_scope(path: &[TsNode], name: TsNode) -> Option<Scope> {
+    let around = path.iter().rev().find(|node| {
+        matches!(
+            node.kind(),
+            "compound_statement" | "for_statement" | "function_definition"
+        )
+    })?;
+    let is_local = around.kind() != "function_definition";
+    is_local.then(|| name.end_byte()..around.end_byte())
 }
 
 /// Whether [`binding`] gives the names in a node of this kind a use, or leaves it to the node around.
@@ -43,17 +61,11 @@ fn may_bind(kind: &str) -> bool {
         )
 }
 
-/// C declares a name from its declaration to the end of the nearest of these.
-const DECLARED: NameUse = NameUse::DeclaredIn {
-    scopes: &["compound_statement", "for_statement", "function_definition"],
-    from_start: false,
-};
-
 /// An `extern` variable belongs to the file, and a `static` one outlives the call.
 fn declaration(source: &[u8], node: TsNode) -> NameUse {
     match has_specifier(source, node, "extern") || has_specifier(source, node, "static") {
         true => NameUse::Other,
-        false => DECLARED,
+        false => NameUse::Declared,
     }
 }
 

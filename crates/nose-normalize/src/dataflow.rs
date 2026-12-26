@@ -17,23 +17,23 @@
 //! different scopes merge safely. The rewrite is a deterministic rebuild.
 
 use crate::variable_writes::{closure_writes, reference_argument, stored_references, Writes};
-use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Payload};
+use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Op, Payload};
 use nose_semantics::js_like_lang;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::state_reads::{call_may_change_read, effect_may_change_read, may_fail};
 
-pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
+pub(crate) fn run(old: Il, interner: &Interner) -> Il {
     let mut analysis = Analysis::default();
-    analyze_scope(old, interner, old.root, true, &mut analysis);
+    analyze_scope(&old, interner, old.root, true, &mut analysis);
     if analysis.inline_at.is_empty() && analysis.drop_defs.is_empty() && analysis.unread.is_empty()
     {
-        return old.clone();
+        return old;
     }
 
     let unit_root_set: FxHashSet<u32> = old.units.iter().map(|u| u.root.0).collect();
     let mut rb = Rebuilder {
-        old,
+        old: &old,
         b: IlBuilder::with_capacity(old.file, old.nodes.len(), old.edges.len()),
         inline_at: analysis.inline_at,
         drop_defs: analysis.drop_defs,
@@ -43,7 +43,8 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
     };
     let new_root = rb.go(old.root);
 
-    crate::finalize_rebuild(old, &rb.remap, rb.b, new_root, old.cid_names.clone())
+    let (remap, builder) = (rb.remap, rb.b);
+    crate::finalize_rebuild(old, &remap, builder, new_root)
 }
 
 #[derive(Default)]
@@ -288,6 +289,7 @@ fn mark_owner(
             || kind == NodeKind::Loop
             || kind == NodeKind::Try
             || (kind == NodeKind::If && ci > 0)
+            || (ci > 0 && matches!(il.node(node).payload, Payload::Op(Op::And | Op::Or)))
             // The callee writes through `&t`; it must not write through the temp's source.
             || reference_argument(il, interner, node).is_some();
         mark_owner(il, interner, c, idx, child_lazy, owner, lazy);
@@ -440,7 +442,7 @@ mod tests {
         let func = b.add(NodeKind::Func, Payload::None, sp, &[param, block]);
         let il = b.finish(func, test_file_meta(), Vec::new(), Vec::new());
 
-        let out = run(&il, &Interner::new());
+        let out = run(il, &Interner::new());
         let func_children = out.children(out.root);
         let outer_block = *func_children.last().expect("function body");
         let outer_stmts = out.children(outer_block);
@@ -470,7 +472,7 @@ mod tests {
         let func = b.add(NodeKind::Func, Payload::None, sp, &[param, block]);
         let il = b.finish(func, test_file_meta(), Vec::new(), Vec::new());
 
-        let out = run(&il, &Interner::new());
+        let out = run(il, &Interner::new());
         let outer_block = *out.children(out.root).last().expect("function body");
         let try_node = out.children(outer_block)[0];
         let try_body = out.children(try_node)[0];

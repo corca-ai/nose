@@ -68,7 +68,11 @@ impl<'a> Builder<'a> {
         }
         positional.extend(keyword);
         if let Payload::Builtin(b) = payload {
-            return self.mk(ValOp::Call(builtin_tag(b)), positional);
+            let call = self.mk(ValOp::Call(builtin_tag(b)), positional);
+            return match b {
+                Builtin::Print => self.call_made(expr, call),
+                _ => call,
+            };
         }
         if let (Some(&callee), Some(function)) = (kids.first(), positional.first_mut()) {
             *function = self.with_receiver(callee, *function, env);

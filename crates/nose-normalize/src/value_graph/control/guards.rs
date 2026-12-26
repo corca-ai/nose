@@ -223,19 +223,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(in crate::value_graph) fn branch_returns(&self, node: NodeId) -> bool {
-        match self.il.kind(node) {
-            NodeKind::Return => true,
-            NodeKind::Block => self
-                .il
-                .children(node)
-                .iter()
-                .any(|&c| self.branch_returns(c)),
-            NodeKind::If => {
-                let k = self.il.children(node);
-                k.len() >= 3 && self.branch_returns(k[1]) && self.branch_returns(k[2])
-            }
-            _ => false,
-        }
+        branch_returns(self.il, node)
     }
 
     /// Does this returning branch provably evaluate WITHOUT raising? Conservative:
@@ -278,12 +266,14 @@ impl<'a> Builder<'a> {
 
     pub(in crate::value_graph) fn is_effect_free_throw_body(&self, node: NodeId) -> bool {
         match self.il.kind(node) {
-            NodeKind::Throw => true,
-            NodeKind::ExprStmt => self
+            NodeKind::Throw => self
                 .il
                 .children(node)
-                .first()
-                .is_some_and(|&expr| self.il.kind(expr) == NodeKind::Throw),
+                .iter()
+                .all(|&error| self.only_makes_error(error)),
+            NodeKind::ExprStmt => self.il.children(node).first().is_some_and(|&expr| {
+                self.il.kind(expr) == NodeKind::Throw && self.is_effect_free_throw_body(expr)
+            }),
             NodeKind::Block => {
                 let Some((&last, prefix)) = self.il.children(node).split_last() else {
                     return false;
@@ -294,6 +284,22 @@ impl<'a> Builder<'a> {
                         .all(|&stmt| self.is_effect_free_throw_prefix(stmt))
             }
             _ => false,
+        }
+    }
+
+    /// `ValueError("no key")`, by convention of a class, or an error made before.
+    fn only_makes_error(&self, error: NodeId) -> bool {
+        let is_pure = |node: &NodeId| crate::is_pure(self.il, *node);
+        let kids = self.il.children(error);
+        match (self.il.kind(error), kids.split_first()) {
+            (NodeKind::Call, Some((&class, operands))) => {
+                let name = match self.il.node(class).payload {
+                    Payload::Name(name) => self.interner.resolve(name),
+                    _ => "",
+                };
+                name.starts_with(|c: char| c.is_uppercase()) && operands.iter().all(is_pure)
+            }
+            _ => is_pure(&error),
         }
     }
 
@@ -312,5 +318,18 @@ impl<'a> Builder<'a> {
             NodeKind::Seq => self.il.children(node).is_empty(),
             _ => false,
         }
+    }
+}
+
+/// Whether every path through `node` ends in a return.
+pub(in crate::value_graph) fn branch_returns(il: &Il, node: NodeId) -> bool {
+    let kids = il.children(node);
+    match il.kind(node) {
+        NodeKind::Return => true,
+        NodeKind::Block => kids.iter().any(|&kid| branch_returns(il, kid)),
+        NodeKind::If => {
+            kids.len() >= 3 && branch_returns(il, kids[1]) && branch_returns(il, kids[2])
+        }
+        _ => false,
     }
 }

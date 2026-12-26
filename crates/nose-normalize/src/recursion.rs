@@ -42,7 +42,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 mod structural_fold;
 mod tail;
 
-pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
+pub(crate) fn run(old: Il, interner: &Interner) -> Il {
     // Direct self-recursion is recognized only through call-target evidence. The spelling used
     // by the callee node is a producer-side selector, not proof that a call reaches this unit.
     // Methods remain additionally gated to receiver/field-free bodies. First-party producers do
@@ -54,18 +54,18 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
         .filter_map(|u| {
             let admit = match u.kind {
                 UnitKind::Function => true,
-                UnitKind::Method => method_recursion_safe(old, u.root),
+                UnitKind::Method => method_recursion_safe(&old, u.root),
                 _ => false,
             };
             admit.then_some(u.root.0)
         })
         .collect();
-    if recursion_targets.is_empty() || !has_possible_self_call(old, interner, &recursion_targets) {
-        return old.clone();
+    if recursion_targets.is_empty() || !has_possible_self_call(&old, interner, &recursion_targets) {
+        return old;
     }
     let unit_root_set: FxHashSet<u32> = old.units.iter().map(|u| u.root.0).collect();
     let mut rb = Rebuilder {
-        old,
+        old: &old,
         b: IlBuilder::with_capacity(old.file, old.nodes.len(), old.edges.len()),
         recursion_targets,
         interner,
@@ -74,7 +74,8 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
     };
     let new_root = rb.go(old.root);
 
-    crate::finalize_rebuild(old, &rb.remap, rb.b, new_root, old.cid_names.clone())
+    let (remap, builder) = (rb.remap, rb.b);
+    crate::finalize_rebuild(old, &remap, builder, new_root)
 }
 
 fn has_possible_self_call(
@@ -554,14 +555,14 @@ mod tests {
     #[test]
     fn tail_recursion_requires_call_target_evidence() {
         let interner = Interner::new();
-        let rewritten = run(&tail_recursive_function(&interner, false), &interner);
+        let rewritten = run(tail_recursive_function(&interner, false), &interner);
         assert!(!contains_kind(&rewritten, NodeKind::Loop));
     }
 
     #[test]
     fn tail_recursion_uses_call_target_evidence() {
         let interner = Interner::new();
-        let rewritten = run(&tail_recursive_function(&interner, true), &interner);
+        let rewritten = run(tail_recursive_function(&interner, true), &interner);
         assert!(contains_kind(&rewritten, NodeKind::Loop));
     }
 }

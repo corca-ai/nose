@@ -246,7 +246,7 @@ pub(super) struct Builder<'a> {
     /// CURRENT value (last-write-wins). Today this is the Java `this.field` substrate backed
     /// by `Place(SelfField)` and `Effect(SelfFieldWrite)`. Raw dynamic attribute writes stay
     /// ordered effects because selector spelling alone is not place/effect proof.
-    pub(super) field_env: FxHashMap<FieldStateKey, ValueId>,
+    pub(super) field_env: FxHashMap<FieldStateKey, StoredField>,
     /// Same-unit indexed-element read-forwarding (#337): the value most recently written to a
     /// `(base, index)` place, so a later `base[index]` read observes the write. Cleared on any
     /// indexed write (conservative aliasing). The write itself stays an ordered effect — this
@@ -343,6 +343,11 @@ pub(super) struct Builder<'a> {
     /// expand into a large raw expression DAG even though they are not clean reductions.
     pub(super) loop_recurrence: Option<LoopRecurrenceScope>,
     pub(super) next_loop_key: u32,
+    /// How often the unit mentions each variable, once something asked.
+    pub(super) unit_mentions: Option<FxHashMap<u32, u32>>,
+    pub(super) unset_numbers: FxHashMap<u32, u32>,
+    /// The keys of the outer names whose values show when they were read.
+    pub(super) outer_variables: FxHashSet<u32>,
     /// The same for variables that nothing else in their loop reads.
     pub(super) next_unread_loop_key: u32,
     /// The update each compact `Recurrence` key stands for, so liveness can look inside one.
@@ -354,6 +359,8 @@ pub(super) struct Builder<'a> {
     /// environments of those later operands.
     pub(super) writing_operands: FxHashSet<NodeId>,
     pub(super) operand_env: FxHashMap<NodeId, Rc<FxHashMap<u32, ValueId>>>,
+    /// The environments that `operand_env` was last found for, by the inlined body and expression.
+    pub(super) sequenced: FxHashMap<(u32, NodeId), FxHashMap<u32, ValueId>>,
     /// The values of `if` conditions that change a variable they read.
     pub(super) rebinding_conditions: FxHashMap<NodeId, ValueId>,
     /// Values assigned in the condition that a fragment starts with, and that condition.
@@ -379,6 +386,8 @@ pub(super) struct Builder<'a> {
     pub(super) is_fragment: bool,
     /// The elements of the loops inside the current one, see `control/loop_order.rs`.
     pub(super) nested_elements: Vec<ValueId>,
+    /// What variables held before the current loop. An element in it is not the current one.
+    pub(super) before_loop: FxHashSet<ValueId>,
     /// See `early_reads.rs`.
     pub(super) early_reads: Vec<(ValueId, ValueId)>,
     /// When each variable was bound; see `held_reads.rs`.
@@ -388,6 +397,8 @@ pub(super) struct Builder<'a> {
     pub(super) unit_root: Option<NodeId>,
     /// Operands that are evaluated before a call in the same expression.
     pub(super) reads_before_call: FxHashSet<NodeId>,
+    /// The operands that read state and wait for a call, only while the ones above are noted.
+    pub(super) operand_readers: Vec<NodeId>,
     /// See `process_iteration`.
     pub(super) shared_lists: FxHashSet<u32>,
     /// See `closure_reads.rs`.

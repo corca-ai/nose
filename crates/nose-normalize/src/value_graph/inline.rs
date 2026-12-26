@@ -19,13 +19,11 @@
 //! call-target facts; value-graph consumers only consume those facts through the semantic
 //! evidence facade.
 
+use super::pure_callable::{pure_callable_body, pure_callable_walk, INLINE_MAX_BODY_NODES};
 use super::*;
 use nose_il::{Lang, UnitKind};
 use nose_semantics::direct_function_call_target_span_at_call;
 
-/// Body-size ceiling (IL nodes) for an inline candidate — keeps per-call-site re-evaluation
-/// bounded; helpers worth inlining are small.
-const INLINE_MAX_BODY_NODES: u32 = 320;
 /// Nested-inline depth ceiling (cycles are excluded separately by the inline stack).
 pub(in crate::value_graph) const INLINE_MAX_DEPTH: usize = 3;
 
@@ -110,15 +108,7 @@ impl<'a> Builder<'a> {
         root: NodeId,
         required: &mut Vec<Symbol>,
     ) -> Option<NodeId> {
-        let &body = self.il.children(root).last()?;
-        let mut budget = INLINE_MAX_BODY_NODES;
-        if !self.pure_callable_walk(root, body, required, &mut budget) {
-            return None;
-        }
-        // `branch_returns` is the existing "every path ends in an explicit return"
-        // verdict (a return, a block ending in one, or an exhaustive if/else of them) —
-        // exactly the no-fall-off-the-end requirement value-only inlining needs.
-        self.branch_returns(body).then_some(body)
+        pure_callable_body(self.il, root, required)
     }
 
     /// Whether a function root passes the inline shape walk at all — the admission used
@@ -126,34 +116,6 @@ impl<'a> Builder<'a> {
     /// (the seed is a literal-sensitive body hash, not an evaluation).
     pub(super) fn pure_callable_shape(&self, root: NodeId) -> bool {
         self.pure_callable_body(root, &mut Vec::new()).is_some()
-    }
-
-    fn pure_callable_walk(
-        &self,
-        root: NodeId,
-        node: NodeId,
-        required: &mut Vec<Symbol>,
-        budget: &mut u32,
-    ) -> bool {
-        if *budget == 0 {
-            return false;
-        }
-        *budget -= 1;
-        match self.il.kind(node) {
-            NodeKind::Raw | NodeKind::Try | NodeKind::Throw | NodeKind::Break => false,
-            NodeKind::Func if node != root => false,
-            NodeKind::Var => {
-                if let Payload::Name(s) = self.il.node(node).payload {
-                    required.push(s);
-                }
-                true
-            }
-            _ => self
-                .il
-                .children(node)
-                .iter()
-                .all(|&c| self.pure_callable_walk(root, c, required, budget)),
-        }
     }
 
     fn subtree_contains(&self, root: NodeId, needle: NodeId) -> bool {
@@ -514,7 +476,7 @@ impl<'a> Builder<'a> {
         let &body = self.il.children(boundary).first()?;
         let mut required_globals = Vec::new();
         let mut budget = INLINE_MAX_BODY_NODES;
-        if !self.pure_callable_walk(root, body, &mut required_globals, &mut budget) {
+        if !pure_callable_walk(self.il, root, body, &mut required_globals, &mut budget) {
             return None;
         }
         if !self.branch_returns(body) {

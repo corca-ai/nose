@@ -8,6 +8,19 @@ impl<'a> Builder<'a> {
         self.build_unit_with_context(root, None);
     }
 
+    /// Room for about as many values as the source of `root` gives.
+    fn expect_values_of(&mut self, root: NodeId) {
+        let span = self.il.node(root).span;
+        let expected = (span.end_byte.saturating_sub(span.start_byte) as usize / 12).min(1 << 12);
+        self.nodes.reserve(expected);
+        self.vhash.reserve(expected);
+        self.unproven.reserve(expected);
+        self.vty.reserve(expected);
+        self.node_span.reserve(expected);
+        self.same_hash.reserve(expected);
+        self.intern.reserve(expected);
+    }
+
     pub(in crate::value_graph) fn build_unit_with_context(
         &mut self,
         root: NodeId,
@@ -15,6 +28,7 @@ impl<'a> Builder<'a> {
     ) {
         let mut timer = ValueGraphBuildTimer::new(self.il, root);
         self.unit_root = Some(root);
+        self.expect_values_of(root);
         self.param_domain.clear();
         self.seed_param_domains(root);
         self.seed_param_value_domains(root);

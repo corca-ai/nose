@@ -92,9 +92,7 @@ impl EffectSemantics {
         method: &str,
         arg_count: usize,
     ) -> Option<MethodEffectContract> {
-        self.method_effect_contracts().find(|contract| {
-            contract.id == id && contract.method == method && contract.arity.matches(arg_count)
-        })
+        contract_rows::method_effect_contract(self.lang, id, method, arg_count)
     }
 
     pub fn builder_append_method_contract(

@@ -138,7 +138,7 @@ fn bind_context_names(lo: &mut Lowering, with: TsNode, body: NodeId) -> NodeId {
 /// Unsupported statement semantics must remain source-keyed and exact-ineligible.
 /// A surface-kind-only Raw would conflate different context managers/targets.
 pub(super) fn opaque_statement(lo: &mut Lowering, node: TsNode, kids: &[NodeId]) -> NodeId {
-    let key = stable_symbol_hash(lo.text(node));
+    let key = stable_symbol_hash(lo.text(node).replace("\r\n", "\n").trim_end());
     lo.raw(&format!("{}:{key:016x}", node.kind()), lo.span(node), kids)
 }
 pub(super) fn lower_static_import(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {

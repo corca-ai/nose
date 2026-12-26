@@ -215,14 +215,23 @@ impl OperatorSemantics {
         if params.is_empty() {
             return Vec::new();
         }
+        // The nodes that can tell something, in the order of the walk.
+        let mut telling = Vec::new();
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if matches!(
+                il.kind(node),
+                NodeKind::BinOp | NodeKind::UnOp | NodeKind::Index
+            ) {
+                telling.push(node);
+            }
+            stack.extend_from_slice(il.children(node));
+        }
         let mut evidence: FxHashMap<u32, ValueDomain> = FxHashMap::default();
         for _ in 0..params.len() + 1 {
             let mut next = evidence.clone();
-            let mut stack = vec![root];
-            while let Some(node) = stack.pop() {
-                let kids = il.children(node);
-                self.note_param_domain_evidence(il, node, kids, &evidence, &mut next);
-                stack.extend_from_slice(kids);
+            for &node in &telling {
+                self.note_param_domain_evidence(il, node, il.children(node), &evidence, &mut next);
             }
             if next == evidence {
                 break;
