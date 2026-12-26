@@ -2597,3 +2597,16 @@ content fingerprint, and twenty-three show up. By their members:
 
 No other relation has a place in code that is new. The budget moves from forty-two up to fifty to
 match the reviewed set, which is more than before. New, missing and over-budget relations still fail.
+
+## Shared walks and lowerings (2026-12-27)
+
+Many passes had a tree walk of their own, since the IL offered none. `Il::below` and the methods next
+to it now answer what is inside a node, with or without the functions there, and `values_below` does
+the same for the value graph. The C, Java and Ruby frontends use the lowering of `a += b` that others
+already shared, and all frontends share the ones of `return` and `throw`, of an expression that only
+wraps another one, and of a sequence. This ends twelve reviewed relations of product code, among them
+the two of new code above, and no new one shows up. The budget moves from fifty down to thirty-eight
+to match the reviewed set. New, missing and over-budget relations still fail.
+
+What is left between the frontends are tables that say how each language spells a construct. Walks
+over the value graph with a stop condition of their own stay as they are.

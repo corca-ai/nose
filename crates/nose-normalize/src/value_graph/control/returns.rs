@@ -298,20 +298,9 @@ impl<'a> Builder<'a> {
         self.mk(ValOp::Formula(h), vec![])
     }
 
-    /// Does `v`'s value subgraph reference an `Elem` (a collection element)? Bounded DAG
-    /// walk; used to confirm a guard is a per-element predicate of a loop.
+    /// Does `v`'s value subgraph reference an `Elem` (a collection element)? Used to
+    /// confirm a guard is a per-element predicate of a loop.
     pub(in crate::value_graph) fn refs_elem(&self, v: ValueId) -> bool {
-        let mut seen = FxHashSet::default();
-        let mut stack = vec![v];
-        while let Some(n) = stack.pop() {
-            if !seen.insert(n) {
-                continue;
-            }
-            if matches!(self.nodes[n as usize].op, ValOp::Elem(_)) {
-                return true;
-            }
-            stack.extend(self.nodes[n as usize].args.iter().copied());
-        }
-        false
+        self.any_in_value(v, |op| matches!(op, ValOp::Elem(_)))
     }
 }

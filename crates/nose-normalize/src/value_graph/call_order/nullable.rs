@@ -18,45 +18,24 @@ impl<'a> Builder<'a> {
         if matches!(self.il.meta.lang, Lang::Rust | Lang::Swift) {
             return false;
         }
-        let mut nodes = vec![expr];
-        while let Some(node) = nodes.pop() {
-            if self.il.kind(node) == NodeKind::Lambda {
-                continue;
-            }
-            if self.reads_member(node) && self.is_nullable(self.il.children(node)[0]) {
-                return true;
-            }
-            nodes.extend(self.il.children(node));
-        }
-        false
+        self.nodes_run_by(expr)
+            .any(|node| self.reads_member(node) && self.is_nullable(self.il.children(node)[0]))
     }
 
     pub(super) fn is_nullable(&mut self, node: NodeId) -> bool {
-        if self.calls.nullable.is_none() {
-            let asked = self.asked_for_null();
-            self.calls.nullable = Some(asked);
-        }
-        if self
-            .calls
-            .nullable
-            .as_ref()
-            .is_some_and(FxHashSet::is_empty)
-        {
-            return false;
-        }
-        let hash = self.subtree_hash(node);
-        self.calls
-            .nullable
-            .as_ref()
-            .is_some_and(|it| it.contains(&hash))
+        let asked = match self.calls.nullable.take() {
+            Some(asked) => asked,
+            None => self.asked_for_null(),
+        };
+        let is_asked = !asked.is_empty() && asked.contains(&self.subtree_hash(node));
+        self.calls.nullable = Some(asked);
+        is_asked
     }
 
     fn asked_for_null(&mut self) -> FxHashSet<u64> {
         let mut asked = Vec::new();
-        let mut nodes: Vec<NodeId> = self.unit_root.into_iter().collect();
-        while let Some(node) = nodes.pop() {
+        for node in self.nodes_of_unit() {
             let kids = self.il.children(node);
-            nodes.extend(kids);
             match (self.il.kind(node), self.il.node(node).payload, kids) {
                 (NodeKind::If, _, [test, ..]) => asked.push(*test),
                 (NodeKind::Loop, Payload::Loop(LoopKind::While), [test, ..]) => asked.push(*test),

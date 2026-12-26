@@ -222,10 +222,7 @@ impl Declaration<'_> {
 }
 
 fn declaration<'a>(il: &'a Il, interner: &'a nose_il::Interner, node: NodeId) -> Declaration<'a> {
-    let property = match il.node(node).payload {
-        Payload::Name(p) => interner.resolve(p),
-        _ => "",
-    };
+    let property = il.name_text(node, interner);
     // Resolve the raw value tokens and canonicalize the value toward
     // computed equivalence (color/number/shorthand) before hashing.
     let raw: Vec<&str> = il

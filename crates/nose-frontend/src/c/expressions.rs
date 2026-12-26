@@ -14,13 +14,7 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
             lo.add(NodeKind::Index, Payload::None, span, &kids)
         }
         "conditional_expression" => crate::lower::conditional_expression(lo, node, lower_expr),
-        "initializer_list" => {
-            let kids: Vec<NodeId> = Lowering::named_children(node)
-                .into_iter()
-                .map(|c| lower_expr(lo, c))
-                .collect();
-            lo.add(NodeKind::Seq, Payload::None, span, &kids)
-        }
+        "initializer_list" => crate::lower::sequence(lo, node, lower_expr),
         "compound_literal_expression" => {
             let kids: Vec<NodeId> = Lowering::named_children(node)
                 .into_iter()
@@ -86,13 +80,7 @@ fn lower_expr_tail(lo: &mut Lowering, node: TsNode, span: Span) -> NodeId {
         | "ms_declspec_modifier" => lower_c_opaque_seq(lo, node),
         "character" => lo.str_lit(lo.text(node), span),
         // `a, b` comma expression → a sequence of its operands.
-        "comma_expression" => {
-            let kids: Vec<NodeId> = Lowering::named_children(node)
-                .into_iter()
-                .map(|c| lower_expr(lo, c))
-                .collect();
-            lo.add(NodeKind::Seq, Payload::None, span, &kids)
-        }
+        "comma_expression" => crate::lower::sequence(lo, node, lower_expr),
         // `NAME = value` enum constant → its value (or the name).
         "enumerator" => node
             .child_by_field_name("value")
@@ -331,40 +319,11 @@ fn lower_without_deref(lo: &mut Lowering, node: TsNode) -> NodeId {
     lower_expr(lo, node)
 }
 pub(super) fn lower_assignment(lo: &mut Lowering, node: TsNode) -> NodeId {
-    let span = lo.span(node);
-    let left = node.child_by_field_name("left");
-    let opt = node
-        .child_by_field_name("operator")
-        .map(|o| lo.text(o))
-        .unwrap_or("=");
-    if opt.len() > 1 {
-        if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {
-            return raw;
-        }
+    if !crate::lower::is_compound(lo, node) {
+        return crate::lower::assignment(lo, node, lower_store_target, lower_expr);
     }
-    let l = left
-        .map(|x| match opt.len() > 1 {
-            true => crate::lower::copied_operand(lo, 2, |lo| lower_store_target(lo, x)),
-            false => lower_store_target(lo, x),
-        })
-        .unwrap_or_else(|| lo.empty_block(span));
-    let r = node
-        .child_by_field_name("right")
-        .map(|x| lower_expr(lo, x))
-        .unwrap_or_else(|| lo.empty_block(span));
-    if opt.len() > 1 {
-        let l2 = left
-            .map(|x| crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, x)))
-            .unwrap_or_else(|| lo.empty_block(span));
-        // An unmapped compound operator keeps its own raw shape —
-        // dropping the operator would merge it with `x = y`.
-        let value = match common_bin_op(opt.trim_end_matches('=')) {
-            Some(op) => lo.add(NodeKind::BinOp, Payload::Op(op), span, &[l2, r]),
-            None => lo.raw(&format!("compound_assignment {opt}"), span, &[l2, r]),
-        };
-        return lo.add(NodeKind::Assign, Payload::None, span, &[l, value]);
-    }
-    lo.add(NodeKind::Assign, Payload::None, span, &[l, r])
+    let combine = crate::lower::by_operator(common_bin_op);
+    crate::lower::compound_assignment(lo, node, combine, lower_store_target, lower_expr)
 }
 pub(super) fn lower_update(lo: &mut Lowering, node: TsNode) -> NodeId {
     if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {

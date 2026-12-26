@@ -388,8 +388,8 @@ impl Rebuilder<'_> {
             if self.is_var_cid(arg, p) {
                 continue; // pᵢ := pᵢ is a no-op
             }
-            let mut reads = FxHashSet::default();
-            collect_reads(self.old, arg, &param_set, &mut reads);
+            let reads = self.old.variables_in(arg);
+            let mut reads: FxHashSet<u32> = reads.filter(|it| param_set.contains(it)).collect();
             reads.remove(&p); // a self-read keeps the param's own old value — not a hazard
             updates.push((p, arg, reads));
         }
@@ -412,20 +412,6 @@ impl Rebuilder<'_> {
     fn is_var_cid(&self, node: NodeId, cid: u32) -> bool {
         self.old.kind(node) == NodeKind::Var
             && matches!(self.old.node(node).payload, Payload::Cid(c) if c == cid)
-    }
-}
-
-/// Collect the parameter cids referenced anywhere in `node`.
-fn collect_reads(il: &Il, node: NodeId, params: &FxHashSet<u32>, out: &mut FxHashSet<u32>) {
-    if il.kind(node) == NodeKind::Var {
-        if let Payload::Cid(c) = il.node(node).payload {
-            if params.contains(&c) {
-                out.insert(c);
-            }
-        }
-    }
-    for &c in il.children(node) {
-        collect_reads(il, c, params, out);
     }
 }
 

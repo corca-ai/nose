@@ -50,17 +50,13 @@ pub fn fragment_observes_mixed_exit(
     if kind.primary_exit() != Exit::Normal {
         return false;
     }
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if matches!(
+    let leaves = |node| {
+        matches!(
             il.kind(node),
             nose_il::NodeKind::Return | nose_il::NodeKind::Throw
-        ) {
-            return true;
-        }
-        stack.extend(il.children(node));
-    }
-    false
+        )
+    };
+    il.below(root).any(leaves)
 }
 
 /// Add the fragment-only terminal-control coordinate to an already sorted exact fingerprint.

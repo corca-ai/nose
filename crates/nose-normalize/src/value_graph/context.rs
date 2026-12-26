@@ -82,9 +82,9 @@ impl ModuleSeedContext {
                 continue;
             };
             if let Some(&rhs) = il.children(stmt).get(1) {
-                let mut deps = FxHashSet::default();
-                collect_all_node_symbols_in_scope(il, rhs, &local_scope, &mut deps);
-                assignment_deps.insert(name, deps);
+                let nodes = il.below(rhs);
+                let deps = nodes.filter_map(|node| node_symbol_in_scope(il, node, &local_scope));
+                assignment_deps.insert(name, deps.collect());
             }
         }
 

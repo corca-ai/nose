@@ -97,10 +97,9 @@ impl<'a> Builder<'a> {
             Payload::Op(op) => !matches!(op, Op::And | Op::Or),
             _ => false,
         };
-        let stored = |&kid: &NodeId| self.any_below(kid, |node| self.stores_to_memory(node));
+        let stored = |&kid: &NodeId| self.il.below(kid).any(|node| self.stores_to_memory(node));
         let mut kids = self.il.children(expr).iter();
-        let read_later = kids.any(stored)
-            && kids.any(|&kid| self.any_below(kid, |node| self.reads_memory(node)));
+        let read_later = kids.any(stored) && kids.any(|&kid| self.reads_memory_below(kid));
         if !(may_reorder && read_later) {
             return value;
         }
@@ -108,15 +107,14 @@ impl<'a> Builder<'a> {
         self.mk(ValOp::Opaque(tag), vec![value])
     }
 
-    fn any_below(&self, node: NodeId, holds: impl Fn(NodeId) -> bool + Copy) -> bool {
-        let mut kids = self.il.children(node).iter();
-        holds(node) || kids.any(|&kid| self.any_below(kid, holds))
-    }
-
     fn stores_to_memory(&self, node: NodeId) -> bool {
         let target = self.il.children(node).first();
         self.il.kind(node) == NodeKind::Assign
-            && target.is_some_and(|&target| self.any_below(target, |node| self.reads_memory(node)))
+            && target.is_some_and(|&target| self.reads_memory_below(target))
+    }
+
+    fn reads_memory_below(&self, node: NodeId) -> bool {
+        self.il.below(node).any(|node| self.reads_memory(node))
     }
 
     fn reads_memory(&self, node: NodeId) -> bool {
@@ -353,8 +351,7 @@ impl<'a> Builder<'a> {
             return false;
         }
         // Which of its variables: the closure alone does not tell `n` from `s` here.
-        let mut mentioned = Vec::new();
-        self.add_mentioned(closure, &mut mentioned);
+        let mentioned = self.il.distinct_variables_in(closure);
         written.sort_unstable_by_key(|cid| mentioned.iter().position(|it| it == cid));
         let value = self.eval(closure, env);
         for (position, &cid) in written.iter().enumerate() {
@@ -365,19 +362,6 @@ impl<'a> Builder<'a> {
             self.captured_writes.insert(cid);
         }
         true
-    }
-
-    /// The variables below `node` in the order in which it mentions them.
-    pub(super) fn add_mentioned(&self, node: NodeId, found: &mut Vec<u32>) {
-        if let (NodeKind::Var, Payload::Cid(cid)) = (self.il.kind(node), self.il.node(node).payload)
-        {
-            if !found.contains(&cid) {
-                found.push(cid);
-            }
-        }
-        for &kid in self.il.children(node) {
-            self.add_mentioned(kid, found);
-        }
     }
 
     fn run_captured_writes(&mut self, env: &mut FxHashMap<u32, ValueId>) -> bool {

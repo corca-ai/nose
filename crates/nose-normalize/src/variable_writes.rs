@@ -132,21 +132,20 @@ pub(crate) fn changed_variables(
     node: NodeId,
     out: &mut FxHashSet<u32>,
 ) {
-    let kids = il.children(node);
-    match (il.kind(node), kids.first()) {
-        (NodeKind::Assign, Some(&target)) => {
-            let mut written = Vec::new();
-            written_variables(il, target, &mut written);
-            out.extend(written);
+    for node in il.below(node) {
+        let kids = il.children(node);
+        match (il.kind(node), kids.first()) {
+            (NodeKind::Assign, Some(&target)) => {
+                let mut written = Vec::new();
+                written_variables(il, target, &mut written);
+                out.extend(written);
+            }
+            (NodeKind::Call, _) => {
+                let passed = kids.iter();
+                out.extend(passed.filter_map(|&kid| reference_argument(il, interner, kid)));
+            }
+            _ => out.extend(stored_references(il, interner, node)),
         }
-        (NodeKind::Call, _) => {
-            let passed = kids.iter();
-            out.extend(passed.filter_map(|&kid| reference_argument(il, interner, kid)));
-        }
-        _ => out.extend(stored_references(il, interner, node)),
-    }
-    for &kid in kids {
-        changed_variables(il, interner, kid, out);
     }
 }
 

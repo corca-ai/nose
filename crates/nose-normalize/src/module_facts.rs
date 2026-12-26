@@ -160,21 +160,8 @@ pub(crate) fn assignment_name_in_scope(
 
 pub fn collect_all_node_symbols(il: &Il, node: NodeId, out: &mut FxHashSet<Symbol>) {
     let local_scope = local_scope_nodes(il);
-    collect_all_node_symbols_in_scope(il, node, &local_scope, out);
-}
-
-pub(crate) fn collect_all_node_symbols_in_scope(
-    il: &Il,
-    node: NodeId,
-    local_scope: &[bool],
-    out: &mut FxHashSet<Symbol>,
-) {
-    if let Some(symbol) = node_symbol_in_scope(il, node, local_scope) {
-        out.insert(symbol);
-    }
-    for &child in il.children(node) {
-        collect_all_node_symbols_in_scope(il, child, local_scope, out);
-    }
+    let nodes = il.below(node);
+    out.extend(nodes.filter_map(|node| node_symbol_in_scope(il, node, &local_scope)));
 }
 
 pub fn collect_module_mutations(
@@ -348,9 +335,8 @@ fn collect_unshadowed_node_symbols(
     local_scope: &[bool],
     out: &mut FxHashSet<Symbol>,
 ) {
-    mark_direct_symbol(il, node, candidates, shadowed, local_scope, out);
-    for &child in il.children(node) {
-        collect_unshadowed_node_symbols(il, child, candidates, shadowed, local_scope, out);
+    for node in il.below(node) {
+        mark_direct_symbol(il, node, candidates, shadowed, local_scope, out);
     }
 }
 

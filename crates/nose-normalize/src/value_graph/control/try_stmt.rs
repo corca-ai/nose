@@ -90,19 +90,12 @@ impl<'a> Builder<'a> {
         if !self.branch_exits(handler) && assigned.iter().any(|cid| entry.contains_key(cid)) {
             return true;
         }
-        let mut stack = vec![handler];
-        stack.extend(finally);
-        while let Some(node) = stack.pop() {
-            if let (NodeKind::Var, Payload::Cid(cid)) =
-                (self.il.kind(node), self.il.node(node).payload)
-            {
-                if assigned.contains(&cid) {
-                    return true;
-                }
-            }
-            stack.extend(self.il.children(node));
-        }
-        false
+        let mut later = [Some(handler), finally].into_iter().flatten();
+        later.any(|part| {
+            self.il
+                .variables_in(part)
+                .any(|cid| assigned.contains(&cid))
+        })
     }
 
     /// `finally` also runs with what a handler that returned `left` in the variables.
@@ -112,11 +105,8 @@ impl<'a> Builder<'a> {
         left: &FxHashMap<u32, ValueId>,
         env: &FxHashMap<u32, ValueId>,
     ) {
-        let mut read = Vec::new();
-        if let Some(finally) = finally {
-            self.add_mentioned(finally, &mut read);
-        }
-        for (position, cid) in read.into_iter().enumerate() {
+        let read = finally.map(|finally| self.il.distinct_variables_in(finally));
+        for (position, cid) in read.into_iter().flatten().enumerate() {
             let Some(&value) = left.get(&cid).filter(|&value| env.get(&cid) != Some(value)) else {
                 continue;
             };

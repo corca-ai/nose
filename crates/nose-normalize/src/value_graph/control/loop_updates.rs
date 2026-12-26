@@ -184,8 +184,7 @@ impl<'a> Builder<'a> {
         };
         tested.guard = self.valued_subtree_hash(*guard);
         let mut readers: FxHashMap<ValueId, Payload> = FxHashMap::default();
-        let mut nodes = vec![*guard];
-        while let Some(node) = nodes.pop() {
+        for node in self.il.below(*guard) {
             let payload = self.il.node(node).payload;
             let value = match (self.il.kind(node), payload) {
                 (NodeKind::Var, Payload::Cid(cid)) => env.get(&cid).copied(),
@@ -200,7 +199,6 @@ impl<'a> Builder<'a> {
                     tested.shared.insert(value);
                 }
             }
-            nodes.extend(self.il.children(node));
         }
         let mut values: Vec<ValueId> = readers.into_keys().collect();
         while let Some(value) = values.pop() {

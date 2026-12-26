@@ -25,7 +25,7 @@ use crate::state_reads::{call_may_change_read, effect_may_change_read, may_fail}
 
 pub(crate) fn run(old: Il, interner: &Interner) -> Il {
     let mut analysis = Analysis::default();
-    analyze_scope(&old, interner, old.root, true, &mut analysis);
+    analyze_scope(&old, interner, old.root, &mut analysis);
     if analysis.inline_at.is_empty() && analysis.drop_defs.is_empty() && analysis.unread.is_empty()
     {
         return old;
@@ -61,7 +61,7 @@ struct Analysis {
 /// Analyze one cid scope (`root` is a `Func` body or the module root). Does not
 /// descend into nested `Func`s; those are queued and analyzed as their own
 /// scopes.
-fn analyze_scope(il: &Il, interner: &Interner, root: NodeId, is_root: bool, a: &mut Analysis) {
+fn analyze_scope(il: &Il, interner: &Interner, root: NodeId, a: &mut Analysis) {
     let mut def_var_nodes: FxHashSet<u32> = FxHashSet::default();
     let mut def_count: FxHashMap<u32, u32> = FxHashMap::default();
     let mut use_count: FxHashMap<u32, u32> = FxHashMap::default();
@@ -73,24 +73,29 @@ fn analyze_scope(il: &Il, interner: &Interner, root: NodeId, is_root: bool, a: &
     crate::collect_scope(
         il,
         root,
-        is_root,
         &mut def_var_nodes,
         &mut param_cids,
         &mut nested_funcs,
     );
     // Pass B: count defs/uses.
-    count(
-        il,
-        root,
-        is_root,
-        &def_var_nodes,
-        &mut def_count,
-        &mut use_count,
-        &mut use_node,
-    );
+    for node in il.below_in_scope(root) {
+        if let Some(cid) = il.var_cid(node) {
+            if def_var_nodes.contains(&node.0) {
+                *def_count.entry(cid).or_default() += 1;
+            } else {
+                *use_count.entry(cid).or_default() += 1;
+                use_node.insert(cid, node);
+            }
+        }
+    }
 
     let mut captured = FxHashSet::default();
-    collect_closure_writes(il, interner, root, is_root, &mut captured);
+    for node in il.below_in_scope(root) {
+        match il.kind(node) {
+            NodeKind::Lambda => closure_writes(il, interner, node, &mut captured),
+            _ => captured.extend(stored_references(il, interner, node)),
+        }
+    }
     let scope = Scope {
         interner,
         def_count,
@@ -99,7 +104,7 @@ fn analyze_scope(il: &Il, interner: &Interner, root: NodeId, is_root: bool, a: &
         params: param_cids,
         captured,
     };
-    find_inlines(il, root, is_root, &scope, a);
+    find_inlines(il, root, true, &scope, a);
 
     // A nested function may read the variable, and so may another file when it is global.
     let unread = |cid: &u32| !scope.use_count.contains_key(cid) && !scope.params.contains(cid);
@@ -107,40 +112,15 @@ fn analyze_scope(il: &Il, interner: &Interner, root: NodeId, is_root: bool, a: &
         && nested_funcs.is_empty()
         && scope.def_count.keys().any(unread)
     {
-        find_unread(il, root, &scope.use_count, &scope.params, a);
+        a.unread.extend(il.below(root).filter_map(|node| {
+            let (cid, value) = il.assigned_variable(node)?;
+            let drops = unread(&cid) && crate::is_pure(il, value) && may_fail(il, value);
+            drops.then_some(node.0)
+        }));
     }
 
     for f in nested_funcs {
-        analyze_scope(il, interner, f, true, a);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn count(
-    il: &Il,
-    node: NodeId,
-    is_root: bool,
-    def_vars: &FxHashSet<u32>,
-    def_count: &mut FxHashMap<u32, u32>,
-    use_count: &mut FxHashMap<u32, u32>,
-    use_node: &mut FxHashMap<u32, NodeId>,
-) {
-    let kind = il.kind(node);
-    if kind == NodeKind::Func && !is_root {
-        return;
-    }
-    if kind == NodeKind::Var {
-        if let Payload::Cid(c) = il.node(node).payload {
-            if def_vars.contains(&node.0) {
-                *def_count.entry(c).or_default() += 1;
-            } else {
-                *use_count.entry(c).or_default() += 1;
-                use_node.insert(c, node);
-            }
-        }
-    }
-    for &c in il.children(node) {
-        count(il, c, false, def_vars, def_count, use_count, use_node);
+        analyze_scope(il, interner, f, a);
     }
 }
 
@@ -317,43 +297,6 @@ fn strict_part(il: &Il, stmt: NodeId) -> &[NodeId] {
         (NodeKind::Assign, [target, _]) if il.kind(*target) == NodeKind::Var => &kids[1..],
         (NodeKind::If | NodeKind::Loop | NodeKind::Try, [_, ..]) => &kids[..1],
         _ => kids,
-    }
-}
-
-fn collect_closure_writes(
-    il: &Il,
-    interner: &Interner,
-    node: NodeId,
-    is_root: bool,
-    out: &mut FxHashSet<u32>,
-) {
-    match il.kind(node) {
-        NodeKind::Func if !is_root => return,
-        NodeKind::Lambda => closure_writes(il, interner, node, out),
-        _ => out.extend(stored_references(il, interner, node)),
-    }
-    for &c in il.children(node) {
-        collect_closure_writes(il, interner, c, false, out);
-    }
-}
-
-fn find_unread(
-    il: &Il,
-    node: NodeId,
-    use_count: &FxHashMap<u32, u32>,
-    params: &FxHashSet<u32>,
-    a: &mut Analysis,
-) {
-    if let (NodeKind::Assign, &[target, value]) = (il.kind(node), il.children(node)) {
-        if let (NodeKind::Var, Payload::Cid(cid)) = (il.kind(target), il.node(target).payload) {
-            let read = use_count.contains_key(&cid) || params.contains(&cid);
-            if !read && crate::is_pure(il, value) && may_fail(il, value) {
-                a.unread.insert(node.0);
-            }
-        }
-    }
-    for &child in il.children(node) {
-        find_unread(il, child, use_count, params, a);
     }
 }
 

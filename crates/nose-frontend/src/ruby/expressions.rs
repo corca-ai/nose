@@ -1,41 +1,11 @@
 use super::*;
 
 pub(super) fn lower_assign(lo: &mut Lowering, node: TsNode) -> NodeId {
-    let compound = node.kind() == "operator_assignment";
-    if compound {
-        if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {
-            return raw;
-        }
+    if node.kind() != "operator_assignment" {
+        return crate::lower::assignment(lo, node, lower_expr, lower_expr);
     }
-    let span = lo.span(node);
-    let left = node.child_by_field_name("left");
-    let l = left
-        .map(|x| match compound {
-            true => crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, x)),
-            false => lower_expr(lo, x),
-        })
-        .unwrap_or_else(|| lo.empty_block(span));
-    let r = node
-        .child_by_field_name("right")
-        .map(|x| lower_expr(lo, x))
-        .unwrap_or_else(|| lo.empty_block(span));
-    if compound {
-        let opt = node
-            .child_by_field_name("operator")
-            .map(|o| lo.text(o))
-            .unwrap_or("+=");
-        let l2 = left
-            .map(|x| crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, x)))
-            .unwrap_or_else(|| lo.empty_block(span));
-        // An unmapped compound operator keeps its own raw shape — dropping the
-        // operator would merge it with `x = y`.
-        let value = match common_bin_op(opt.trim_end_matches('=')) {
-            Some(op) => lo.add(NodeKind::BinOp, Payload::Op(op), span, &[l2, r]),
-            None => lo.raw(&format!("compound_assignment {opt}"), span, &[l2, r]),
-        };
-        return lo.add(NodeKind::Assign, Payload::None, span, &[l, value]);
-    }
-    lo.add(NodeKind::Assign, Payload::None, span, &[l, r])
+    let combine = crate::lower::by_operator(common_bin_op);
+    crate::lower::compound_assignment(lo, node, combine, lower_expr, lower_expr)
 }
 /// Lower a string. A plain string is a value-retaining `LitStr`; an interpolated
 /// string (`"hi #{name}"`) lowers to a string-concat chain — a base `Str` literal
@@ -90,9 +60,7 @@ fn is_string_text(kind: &str) -> bool {
 /// `*args` / `**kw` / `&blk` are not the plain argument `args`.
 fn lower_spread_argument(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let operand = first_named_non_comment(node)
-        .map(|operand| lower_expr(lo, operand))
-        .unwrap_or_else(|| lo.empty_block(span));
+    let operand = crate::lower::inner(lo, node, lower_expr);
     let marker = match node.kind() {
         "splat_argument" => lo.sym("*"),
         "hash_splat_argument" => lo.sym("**"),
@@ -190,11 +158,7 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "subshell" => lower_subshell(lo, node),
         // Argument/assignment-target lists and ranges → a sequence of their elements.
         "argument_list" | "left_assignment_list" | "right_assignment_list" | "range" => {
-            let kids: Vec<NodeId> = Lowering::named_children(node)
-                .into_iter()
-                .map(|c| lower_expr(lo, c))
-                .collect();
-            lo.add(NodeKind::Seq, Payload::None, span, &kids)
+            crate::lower::sequence(lo, node, lower_expr)
         }
         // `yield x` invokes the method's block with demand/effect semantics,
         // so keep it as a source protocol boundary instead of an ordinary value.

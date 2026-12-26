@@ -24,27 +24,13 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
         "while_statement" => Some(lower_while(lo, node)),
         "do_statement" => Some(lower_do_while(lo, node)),
         "switch_expression" | "switch_statement" => Some(lower_switch(lo, node)),
-        "return_statement" => {
-            let mut kids = Vec::new();
-            if let Some(v) = first_named_non_comment(node) {
-                kids.push(lower_expr(lo, v));
-            }
-            Some(lo.add(NodeKind::Return, Payload::None, span, &kids))
-        }
+        "return_statement" => Some(crate::lower::exit(lo, node, NodeKind::Return, lower_expr)),
         "assert_statement" => {
-            let cond = first_named_non_comment(node)
-                .map(|expr| lower_expr(lo, expr))
-                .unwrap_or_else(|| lo.empty_block(span));
+            let cond = crate::lower::inner(lo, node, lower_expr);
             Some(lo.add(NodeKind::ExprStmt, Payload::None, span, &[cond]))
         }
         "synchronized_statement" => Some(lower_synchronized(lo, node)),
-        "throw_statement" => {
-            let mut kids = Vec::new();
-            if let Some(v) = first_named_non_comment(node) {
-                kids.push(lower_expr(lo, v));
-            }
-            Some(lo.add(NodeKind::Throw, Payload::None, span, &kids))
-        }
+        "throw_statement" => Some(crate::lower::exit(lo, node, NodeKind::Throw, lower_expr)),
         "try_statement" | "try_with_resources_statement" => Some(lower_try(lo, node)),
         "labeled_statement" => Some(lower_labeled_statement(lo, node)),
         "break_statement" => Some(lower_break_or_continue(lo, node, false)),

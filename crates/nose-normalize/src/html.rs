@@ -92,10 +92,7 @@ fn subtree_hash(
     value: &mut Vec<u64>,
     lits: &mut Vec<u64>,
 ) -> SubtreeHash {
-    let name = match il.node(node).payload {
-        Payload::Name(s) => interner.resolve(s),
-        _ => "",
-    };
+    let name = il.name_text(node, interner);
     match il.kind(node) {
         NodeKind::HtmlElement => {
             // Attributes: order-independent → collect and sort. Child nodes: ordered.
@@ -166,10 +163,7 @@ fn subtree_hash(
 /// Hash of one attribute. Name is already lowercased; the value is canonicalized: a
 /// boolean attribute ≡ empty value, and a literal `class` is a token SET (order-insensitive).
 fn attr_hash(il: &Il, interner: &nose_il::Interner, attr: NodeId, lits: &mut Vec<u64>) -> u64 {
-    let name = match il.node(attr).payload {
-        Payload::Name(s) => interner.resolve(s),
-        _ => "",
-    };
+    let name = il.name_text(attr, interner);
     // Inline `style="…"` is lowered to a CssRule child — fold in the FULL CSS
     // computed-style fingerprint so inline styles get color/shorthand/cascade canon
     // (`style="margin:0 0 0 0;color:#fff"` ≡ `style="color:white;margin:0"`).

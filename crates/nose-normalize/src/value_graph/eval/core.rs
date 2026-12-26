@@ -271,21 +271,7 @@ impl<'a> Builder<'a> {
         expr: NodeId,
         env: &FxHashMap<u32, ValueId>,
     ) -> Vec<ValueId> {
-        let mut seen = FxHashSet::default();
-        let mut values = Vec::new();
-        let mut stack = vec![expr];
-        while let Some(node) = stack.pop() {
-            if let (NodeKind::Var, Payload::Cid(cid)) =
-                (self.il.kind(node), self.il.node(node).payload)
-            {
-                if let Some(&value) = env.get(&cid) {
-                    if seen.insert(cid) {
-                        values.push(value);
-                    }
-                }
-            }
-            stack.extend(self.il.children(node).iter().rev());
-        }
-        values
+        let captured = self.il.distinct_variables_in(expr).into_iter();
+        captured.filter_map(|cid| env.get(&cid).copied()).collect()
     }
 }

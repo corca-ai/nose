@@ -464,16 +464,8 @@ impl FileReferents {
             .iter()
             .find(|u| u.root == root)
             .and_then(|u| u.name);
-        let mut free: Vec<Symbol> = Vec::new();
-        let mut stack = vec![root];
-        while let Some(n) = stack.pop() {
-            if il.kind(n) == NodeKind::Var {
-                if let Payload::Name(s) = il.node(n).payload {
-                    free.push(s);
-                }
-            }
-            stack.extend(il.children(n).iter().copied());
-        }
+        let names = il.below(root).filter_map(|node| il.var_name(node));
+        let mut free: Vec<Symbol> = names.collect();
         free.sort_unstable_by_key(|s| interner.resolve(*s).to_string());
         free.dedup();
         for sym in free {

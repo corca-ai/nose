@@ -1,14 +1,4 @@
 use nose_il::{Il, Interner, NodeId, NodeKind, Payload, Span};
-use rustc_hash::FxHashSet;
-
-pub(super) fn collect_cids(il: &Il, node: NodeId, out: &mut FxHashSet<u32>) {
-    if let (NodeKind::Var, Payload::Cid(cid)) = (il.kind(node), il.node(node).payload) {
-        out.insert(cid);
-    }
-    for &child in il.children(node) {
-        collect_cids(il, child, out);
-    }
-}
 
 pub(super) fn parent_of(parents: &[Option<NodeId>], node: NodeId) -> Option<NodeId> {
     parents.get(node.0 as usize).copied().flatten()

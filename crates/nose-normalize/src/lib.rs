@@ -112,33 +112,46 @@ pub(crate) use rebuild_generic;
 /// passes, which both need this exact per-scope summary before rewriting.
 pub(crate) fn collect_scope(
     il: &Il,
-    node: NodeId,
-    is_root: bool,
+    root: NodeId,
     defs: &mut FxHashSet<u32>,
     params: &mut FxHashSet<u32>,
     nested: &mut Vec<NodeId>,
 ) {
-    let mut pending = vec![(node, is_root)];
-    while let Some((node, is_root)) = pending.pop() {
-        let kind = il.kind(node);
-        if kind == NodeKind::Func && !is_root {
+    let inner = |node: NodeId| {
+        let is_inner = node != root && il.kind(node) == NodeKind::Func;
+        if is_inner {
             nested.push(node);
-            continue;
         }
-        if kind == NodeKind::Param {
-            if let Payload::Cid(c) = il.node(node).payload {
-                params.insert(c);
+        is_inner
+    };
+    for node in il.below_except(root, inner) {
+        match (il.kind(node), il.node(node).payload) {
+            (NodeKind::Param, Payload::Cid(cid)) => {
+                params.insert(cid);
             }
-        }
-        if kind == NodeKind::Assign {
-            if let Some(&lhs) = il.children(node).first() {
-                if il.kind(lhs) == NodeKind::Var {
-                    defs.insert(lhs.0);
-                }
+            (NodeKind::Assign, _) => {
+                let target = il.children(node).first();
+                defs.extend(
+                    target
+                        .filter(|&&it| il.kind(it) == NodeKind::Var)
+                        .map(|it| it.0),
+                );
             }
+            _ => {}
         }
-        pending.extend(il.children(node).iter().rev().map(|&child| (child, false)));
     }
+}
+
+/// Whether `node` holds a `continue` of the loop it stands in.
+pub(crate) fn continues_loop(il: &Il, node: NodeId) -> bool {
+    let inner = |node| {
+        matches!(
+            il.kind(node),
+            NodeKind::Loop | NodeKind::Lambda | NodeKind::Func
+        )
+    };
+    let mut nodes = il.below_except(node, inner);
+    nodes.any(|node| il.kind(node) == NodeKind::Continue)
 }
 
 /// Side-effect-free for normalization rewrites that move or drop expressions.

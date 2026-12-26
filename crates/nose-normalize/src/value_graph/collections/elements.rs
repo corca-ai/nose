@@ -41,26 +41,15 @@ impl<'a> Builder<'a> {
     }
 
     pub(in crate::value_graph) fn refs_js_like_array_param_elem(&self, v: ValueId) -> bool {
-        if !self.is_js_like_lang() {
-            return false;
-        }
-        let mut seen = FxHashSet::default();
-        let mut stack = vec![v];
-        while let Some(n) = stack.pop() {
-            if !seen.insert(n) {
-                continue;
-            }
-            if matches!(self.nodes[n as usize].op, ValOp::Elem(_))
-                && self.nodes[n as usize]
+        self.is_js_like_lang()
+            && self.values_below(v).any(|value| {
+                let node = &self.nodes[value as usize];
+                let of = node
                     .args
                     .first()
-                    .is_some_and(|&coll| self.is_array_param_value(coll))
-            {
-                return true;
-            }
-            stack.extend(self.nodes[n as usize].args.iter().copied());
-        }
-        false
+                    .filter(|_| matches!(node.op, ValOp::Elem(_)));
+                of.is_some_and(|&coll| self.is_array_param_value(coll))
+            })
     }
 
     fn hof_emitted_elem_with_pred(&mut self, coll: ValueId) -> Option<(ValueId, Option<ValueId>)> {
@@ -195,7 +184,7 @@ impl<'a> Builder<'a> {
     pub(in crate::value_graph) fn pattern_cids(&self, pat: NodeId) -> Vec<u32> {
         let mut out = Vec::new();
         let push = |n: NodeId, out: &mut Vec<u32>| {
-            if let (NodeKind::Var, Payload::Cid(c)) = (self.il.kind(n), self.il.node(n).payload) {
+            if let Some(c) = self.il.var_cid(n) {
                 out.push(c);
             }
         };

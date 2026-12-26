@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 mod evidence_index;
 mod waiting;
+mod walk;
 use evidence_index::EvidenceIndex;
 mod evidence_edit;
 pub use evidence_edit::EvidenceEdit;

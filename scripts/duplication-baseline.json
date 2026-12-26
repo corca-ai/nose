@@ -100,35 +100,6 @@
       ]
     },
     {
-      "fingerprint": "27bf15d79c257da0fa586e24020c0376449e53f104aaad45bd12269a8eba05d4",
-      "display_family_id": "793f50baf7cf4b1b",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-normalize/src/dataflow.rs",
-          "symbol": "count",
-          "region_key": "66cf5ade97ad918b59f1e36974e3c8f8f04d7cbf5e5dd405e8bc662b471d5308",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-normalize/src/recursion.rs",
-          "symbol": "collect_reads",
-          "region_key": "dc7660d4512d14466ba39cf500501b1b5111cd3ee3d398bbff87e2248552ba3c",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/ops.rs",
-          "symbol": "mentioned_scan",
-          "region_key": "8e554804518ea9ec861817c337725cb6f73c1e1a3cdbbfe0c2d381b31ec5995a",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        }
-      ]
-    },
-    {
       "fingerprint": "2f948a95823cd969033aba578f9bbee21b20ad61c963f02d6c3a38e47f5bf38c",
       "display_family_id": "7f51aa269fb83704",
       "scope": "test",
@@ -211,82 +182,6 @@
           "region_key": "c86e34c6e6b347a06a7bf54612f164ea9ec9c1173684dc0c28fea1fa281c498d",
           "enclosing": null,
           "shared_subdag_offsets": null
-        }
-      ]
-    },
-    {
-      "fingerprint": "3ef6f3c9262ccbc252f8f73baae1c49b919c70cfae4f999a011325ae5b3d98a4",
-      "display_family_id": "d424f93d98c711aa",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-normalize/src/value_graph/call_order.rs",
-          "symbol": "failures",
-          "region_key": "af74005cca476a778485f7ade16deb2b57df2bf32d54fc009436730272dac6ea",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            10,
-            10
-          ]
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/call_order/nullable.rs",
-          "symbol": null,
-          "region_key": "71cb8202678b5a5b831ee0fdef80f7a42d7a01ec22ebba15d1fd05f245a34c69",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            18,
-            18
-          ]
-        }
-      ]
-    },
-    {
-      "fingerprint": "3fb6a54bbb23fc5519e7339a4394015248b7d71424f836184137671c404d5383",
-      "display_family_id": "0b3000fbb0452395",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-normalize/src/value_graph/canonicalize/ordering.rs",
-          "symbol": "reorder_safe",
-          "region_key": "31ad2ca74a5c2c24021ad42df22f5411c4463e0e076078d3646bfbd3adaef285",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            32,
-            32
-          ]
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/collections/elements.rs",
-          "symbol": null,
-          "region_key": "5c923761e33d4c1dcf82e6e5a8bb8fcd45ed170efc5cc76c0db9beaa77342339",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            58,
-            58
-          ]
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/control/containers.rs",
-          "symbol": "references_nonself_loop_dependency",
-          "region_key": "765aad1ee8a62476797c6e6cc7f31c6d5cdad039bec1d9511eb14e0146df7486",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            20,
-            20
-          ]
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/control/returns.rs",
-          "symbol": null,
-          "region_key": "a6f474f31fbc935b31691fac197f0635034bd5ae3008a04b982d1f9460f86aee",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            308,
-            308
-          ]
         }
       ]
     },
@@ -427,7 +322,7 @@
     },
     {
       "fingerprint": "5494723338bc2c7012464cf09d5d59123fb49767eee48ae57563dff012d26dce",
-      "display_family_id": "9914c6e035fb1fc2",
+      "display_family_id": "4964f89a9fce8b7a",
       "scope": "test",
       "witness": "similar",
       "members": [
@@ -491,7 +386,7 @@
     },
     {
       "fingerprint": "569af02594db376d6acf0daebd5213b2d08b6a1176edb439ad43c844dfc92992",
-      "display_family_id": "aa071efe84097c27",
+      "display_family_id": "b43a2e5db7c02623",
       "scope": "test",
       "witness": "exact",
       "members": [
@@ -592,7 +487,7 @@
     },
     {
       "fingerprint": "5e3266cd9527378afe89503993b87d1e579859fc2f19cbd154cdc07e53728596",
-      "display_family_id": "97c8cd08f2797a4b",
+      "display_family_id": "74a279f8d7343987",
       "scope": "prod",
       "witness": "subdag",
       "members": [
@@ -842,97 +737,6 @@
       ]
     },
     {
-      "fingerprint": "a50abe2ea68d5f0d1ff62127cbf1b93469372a94ef68da10adf373bacd1a765d",
-      "display_family_id": "07eadfcaa9d80488",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-frontend/src/c/expressions.rs",
-          "symbol": "lower_assignment",
-          "region_key": "56d182f6522eb761166a94fac6d0870cc87ec1890d5064b27de276b5a050abd3",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            29,
-            29
-          ]
-        },
-        {
-          "file": "crates/nose-frontend/src/java/expressions.rs",
-          "symbol": "lower_assignment",
-          "region_key": "155720b8bcef062145361a16b0e77de0658200f1281c1518c27180576bdb8120",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            30,
-            30
-          ]
-        }
-      ]
-    },
-    {
-      "fingerprint": "a52f6da3668bfa23a75c152135b990b596da1967923f8cefa3c84167444996f8",
-      "display_family_id": "76534e970d4899d8",
-      "scope": "prod",
-      "witness": "similar",
-      "members": [
-        {
-          "file": "crates/nose-frontend/src/java/expressions.rs",
-          "symbol": null,
-          "region_key": "f35527c94074662ea6eb1d7751e737fb7236cc0f1b14cc67d27e1cdf062d986c",
-          "enclosing": {
-            "file": "crates/nose-frontend/src/java/expressions.rs",
-            "symbol": "lower_expr_rest",
-            "kind": "Function"
-          },
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-frontend/src/js_ts/expressions.rs",
-          "symbol": null,
-          "region_key": "2bd8453a50da360a53eac89a88f2aa6d89ec0e7dc4734f31239c8d6fc0c82b74",
-          "enclosing": {
-            "file": "crates/nose-frontend/src/js_ts/expressions.rs",
-            "symbol": "lower_expr",
-            "kind": "Function"
-          },
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-frontend/src/js_ts/expressions.rs",
-          "symbol": null,
-          "region_key": "0111f484036e62aa46b0edf6a72f6699844b1ca00323507218879b3a94cf1c4b",
-          "enclosing": {
-            "file": "crates/nose-frontend/src/js_ts/expressions.rs",
-            "symbol": "lower_expr_rest",
-            "kind": "Function"
-          },
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-frontend/src/js_ts/expressions.rs",
-          "symbol": null,
-          "region_key": "3928da511d5e0f67246d3502da8e70ad34d19aa30de42c899403c1427058d3a0",
-          "enclosing": {
-            "file": "crates/nose-frontend/src/js_ts/expressions.rs",
-            "symbol": "lower_expr_tail",
-            "kind": "Function"
-          },
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-frontend/src/python/expressions.rs",
-          "symbol": null,
-          "region_key": "25ebd077a827600288a20f8044982baf48c94de861ff65656034df18a9ab9b4a",
-          "enclosing": {
-            "file": "crates/nose-frontend/src/python/expressions.rs",
-            "symbol": "lower_expr",
-            "kind": "Function"
-          },
-          "shared_subdag_offsets": null
-        }
-      ]
-    },
-    {
       "fingerprint": "a7aa89218c55b1ad3b650deba2d54276f2f2ebf6022cbf7a4bb0cfc37f63037a",
       "display_family_id": "91ce52d7409c7057",
       "scope": "prod",
@@ -977,42 +781,6 @@
           "region_key": "01b936d464b3c8b06b6d689891d4a95fd286dae9d3d657235b01dde389270265",
           "enclosing": null,
           "shared_subdag_offsets": null
-        }
-      ]
-    },
-    {
-      "fingerprint": "aac3264016fe05c1da0ca61ca5aa6bbf985eac2b468cf5fdf468bcfaec3664dc",
-      "display_family_id": "957d4664791e4300",
-      "scope": "prod",
-      "witness": "connected",
-      "members": [
-        {
-          "file": "crates/nose-frontend/src/c/statements.rs",
-          "symbol": null,
-          "region_key": "9c442fa23b421e7d7917a02b4fdf3f6cf3fd1357e231b458f6031d09637ffd3e",
-          "enclosing": {
-            "file": "crates/nose-frontend/src/c/statements.rs",
-            "symbol": "lower_stmt",
-            "kind": "Function"
-          },
-          "shared_subdag_offsets": [
-            0,
-            39
-          ]
-        },
-        {
-          "file": "crates/nose-frontend/src/js_ts.rs",
-          "symbol": null,
-          "region_key": "076887b46b0ef360dd756bf87d394a5cb17e09b1ef7fcec43b95471a07fb2709",
-          "enclosing": {
-            "file": "crates/nose-frontend/src/js_ts.rs",
-            "symbol": "lower_stmt",
-            "kind": "Function"
-          },
-          "shared_subdag_offsets": [
-            0,
-            79
-          ]
         }
       ]
     },
@@ -1077,35 +845,6 @@
       ]
     },
     {
-      "fingerprint": "b42631c85e973ce943603d401c47df98612672baa627945aebf5ed4a08d29d72",
-      "display_family_id": "e66115e0cb902b1f",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-normalize/src/dce.rs",
-          "symbol": "find_dead",
-          "region_key": "5f08c95c9d1cdfd101e7f17228053ed56703bbef2823a83fe4c38651d0da4f8c",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/ops.rs",
-          "symbol": "induction_step_scan",
-          "region_key": "0457ba4f123e3bbf2f9e07d34af47c59f1c7339ae529ac681b47300a1ca4e489",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/ops.rs",
-          "symbol": "induction_scan",
-          "region_key": "4b3504638923c324c709ccac8e68acfb3b7b47a5c1bf1efbea3943747f0520f3",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        }
-      ]
-    },
-    {
       "fingerprint": "b92328e6f8e6e640c40c1208859fcfbebe59340e10d14bdf6c6f94d251148dc7",
       "display_family_id": "c2a4869dec9e5a69",
       "scope": "test",
@@ -1142,38 +881,8 @@
       ]
     },
     {
-      "fingerprint": "c1dd951cac8a6fafcea0d6205b4e1a9a651a8ff7547d53afd575f44a993c5ef1",
-      "display_family_id": "2cb5c925f2fadff2",
-      "scope": "prod",
-      "witness": "similar",
-      "members": [
-        {
-          "file": "crates/nose-frontend/src/c/statements.rs",
-          "symbol": null,
-          "region_key": "c61f7b1a1f5f828ccd3cc5fddb7e3e55f438b1dd6959d06163111a0bee4b5096",
-          "enclosing": {
-            "file": "crates/nose-frontend/src/c/statements.rs",
-            "symbol": "lower_stmt",
-            "kind": "Function"
-          },
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-frontend/src/java/control.rs",
-          "symbol": null,
-          "region_key": "c2d209b18f393bcfcd11bb760470e2c2cdce8a68a9066039cb979ff8da777d9f",
-          "enclosing": {
-            "file": "crates/nose-frontend/src/java/control.rs",
-            "symbol": "lower_stmt",
-            "kind": "Function"
-          },
-          "shared_subdag_offsets": null
-        }
-      ]
-    },
-    {
       "fingerprint": "c6512034ccb0fbcdc9d3707d43125a2030af31064fe60ccc5bfee995dc4a29c9",
-      "display_family_id": "858d508ae9005d5b",
+      "display_family_id": "1ae662b9a7795547",
       "scope": "prod",
       "witness": "subdag",
       "members": [
@@ -1420,28 +1129,6 @@
       ]
     },
     {
-      "fingerprint": "d2a153a7bcc2ddea1cee7f6e1ba2150fb78d41b2348d65ca3c137758d158b48f",
-      "display_family_id": "07dbf167f6cfd03b",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-cli/src/verify_census.rs",
-          "symbol": "census_tags",
-          "region_key": "18f1984c21cce7b70fae072bc7267ecb228f789726762d33d195f173901430a4",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/value_dag.rs",
-          "symbol": "free_name_referents",
-          "region_key": "fa564ac6646d64b3614598745aca96bfa1e84e6e5e7a217be5867b23d33d9258",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        }
-      ]
-    },
-    {
       "fingerprint": "e26a85233ed5c137132d44b78634fe20e5d046641ec30d8de479d8de881e2385",
       "display_family_id": "d5b71caad2f11878",
       "scope": "test",
@@ -1562,44 +1249,6 @@
       ]
     },
     {
-      "fingerprint": "f1598c2043f696a6d0c79f21bc91fe11fb2ebeff03f366ba3f4a5997e01315a7",
-      "display_family_id": "00fadeb30454553e",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-normalize/src/css.rs",
-          "symbol": "declaration",
-          "region_key": "57924eb4cd0adf0e6ee61cb5ff6e8fdba6aabe870f0c0eff4ccf732e99ea1671",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            24,
-            24
-          ]
-        },
-        {
-          "file": "crates/nose-normalize/src/html.rs",
-          "symbol": "attr_hash",
-          "region_key": "465d20aa81f9b573d14b02c612d7f33b6c3245fe8cb3b70807414816713f3afd",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            13,
-            13
-          ]
-        },
-        {
-          "file": "crates/nose-normalize/src/html.rs",
-          "symbol": "subtree_hash",
-          "region_key": "9c029fb1b0168dcd857ee6b606a74a6cf2d71f7e51f4fb15c4c7fe8ee1559dc8",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            38,
-            38
-          ]
-        }
-      ]
-    },
-    {
       "fingerprint": "f22ae11706a62e3fe951c8c513a7c3934810191885d3b22e73b2d8fc756ff9ab",
       "display_family_id": "b126d3b1c5dabee8",
       "scope": "test",
@@ -1634,67 +1283,9 @@
           "shared_subdag_offsets": null
         }
       ]
-    },
-    {
-      "fingerprint": "f58820f0533e10e7a67a2303a287ca5fb52f45066f47b3c8031b674defb09fb5",
-      "display_family_id": "12dc345e99b5d4db",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-normalize/src/value_graph/call_order.rs",
-          "symbol": null,
-          "region_key": "4797d1f3bffc99a8e8a4232a176e5c2d542d71c037e5977f61b0de9426d1a74a",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            213,
-            213
-          ]
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/call_order/nullable.rs",
-          "symbol": "asked_for_null",
-          "region_key": "48f46848cfb9336bffbd618da46dec8cac9806b4eed9bfeb58d6458c74be16bb",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            5,
-            5
-          ]
-        }
-      ]
-    },
-    {
-      "fingerprint": "fa38b32b150fb812bc380ab5f1e37b15112192b5386912e67776bd66feb79e82",
-      "display_family_id": "27edc78011960767",
-      "scope": "prod",
-      "witness": "similar",
-      "members": [
-        {
-          "file": "crates/nose-frontend/src/java/control.rs",
-          "symbol": null,
-          "region_key": "8a245fafb3f2a295dc08144983a9338c96d4a0c44b5ba4b268142e2ca861873d",
-          "enclosing": {
-            "file": "crates/nose-frontend/src/java/control.rs",
-            "symbol": "lower_stmt",
-            "kind": "Function"
-          },
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-frontend/src/js_ts.rs",
-          "symbol": null,
-          "region_key": "1e180b1c9e519c8095d6de80823940afc397293bf68c90bc07100e55692a4a33",
-          "enclosing": {
-            "file": "crates/nose-frontend/src/js_ts.rs",
-            "symbol": "lower_stmt",
-            "kind": "Function"
-          },
-          "shared_subdag_offsets": null
-        }
-      ]
     }
   ],
-  "budget": 50,
+  "budget": 38,
   "fingerprint_schema": "nose.duplication-review.v1",
   "generated_by": "target/release/nose query crates all top=0 --mode near --min-value 40 --format json",
   "min_value": 40,

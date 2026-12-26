@@ -164,17 +164,11 @@ pub(super) fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
             .unwrap_or_else(|| lo.empty_block(span)),
         "ternary_expression" => crate::lower::conditional_expression(lo, node, lower_expr),
         "array_initializer" | "array_creation_expression" | "argument_list" => {
-            let kids: Vec<NodeId> = Lowering::named_children(node)
-                .into_iter()
-                .map(|c| lower_expr(lo, c))
-                .collect();
-            lo.add(NodeKind::Seq, Payload::None, span, &kids)
+            crate::lower::sequence(lo, node, lower_expr)
         }
         // `Foo.class` → a field access named `class` over the (erased) type.
         "class_literal" => {
-            let base = first_named_non_comment(node)
-                .map(|c| lower_expr(lo, c))
-                .unwrap_or_else(|| lo.empty_block(span));
+            let base = crate::lower::inner(lo, node, lower_expr);
             let f = lo.sym("class");
             lo.add(NodeKind::Field, Payload::Name(f), span, &[base])
         }
@@ -184,13 +178,9 @@ pub(super) fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
         "explicit_constructor_invocation" => lower_constructor_delegation(lo, node),
         "method_reference" => lo.var(lo.text(node), span),
         // `case V:` label in an expression-position group → the matched value.
-        "switch_label" => first_named_non_comment(node)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "switch_label" => crate::lower::inner(lo, node, lower_expr),
         // `new int[n]` size carries behavior — keep the inner expression.
-        "dimensions_expr" => first_named_non_comment(node)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "dimensions_expr" => crate::lower::inner(lo, node, lower_expr),
         "enum_constant" => lower_enum_constant(lo, node),
         "module_body" => lower_module_body(lo, node),
         "requires_module_directive"
@@ -200,9 +190,7 @@ pub(super) fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
         | "provides_module_directive" => lower_module_directive(lo, node),
         // Statement nodes reaching expression position (switch-rule bodies, etc.).
         "block" => lower_block(lo, node),
-        "expression_statement" => first_named_non_comment(node)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "expression_statement" => crate::lower::inner(lo, node, lower_expr),
         // Type-level nodes carry no behavior — erase rather than Raw.
         "integral_type"
         | "floating_point_type"
@@ -368,44 +356,16 @@ fn java_is_converted(literal: TsNode) -> bool {
     }
 }
 fn lower_assignment(lo: &mut Lowering, node: TsNode) -> NodeId {
-    let span = lo.span(node);
-    let left = node.child_by_field_name("left");
-    // compound `x += y` → `x = x op y`
-    let opt = node
-        .child_by_field_name("operator")
-        .map(|o| lo.text(o))
-        .unwrap_or("=");
-    if opt.len() > 1 {
-        if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {
-            return raw;
+    if !crate::lower::is_compound(lo, node) {
+        return crate::lower::assignment(lo, node, lower_expr, lower_expr);
+    }
+    let combine = |lo: &mut Lowering, operator: &str, span, [left, right]: [NodeId; 2]| {
+        if operator == ">>>" {
+            return Some(lower_unsigned_shift_right(lo, span, left, right));
         }
-    }
-    let l = left
-        .map(|x| match opt.len() > 1 {
-            true => crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, x)),
-            false => lower_expr(lo, x),
-        })
-        .unwrap_or_else(|| lo.empty_block(span));
-    let r = node
-        .child_by_field_name("right")
-        .map(|x| lower_expr(lo, x))
-        .unwrap_or_else(|| lo.empty_block(span));
-    if opt.len() > 1 {
-        let l2 = left
-            .map(|x| crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, x)))
-            .unwrap_or_else(|| lo.empty_block(span));
-        // An unmapped compound operator (e.g. `>>>=`) keeps its own raw
-        // shape — dropping the operator would merge it with `x = y`.
-        let value = match common_bin_op(opt.trim_end_matches('=')) {
-            Some(op) => lo.add(NodeKind::BinOp, Payload::Op(op), span, &[l2, r]),
-            None if opt.trim_end_matches('=') == ">>>" => {
-                lower_unsigned_shift_right(lo, span, l2, r)
-            }
-            None => lo.raw(&format!("compound_assignment {opt}"), span, &[l2, r]),
-        };
-        return lo.add(NodeKind::Assign, Payload::None, span, &[l, value]);
-    }
-    lo.add(NodeKind::Assign, Payload::None, span, &[l, r])
+        crate::lower::by_operator(common_bin_op)(lo, operator, span, [left, right])
+    };
+    crate::lower::compound_assignment(lo, node, combine, lower_expr, lower_expr)
 }
 pub(super) fn lower_update(lo: &mut Lowering, node: TsNode) -> NodeId {
     if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {

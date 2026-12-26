@@ -3,7 +3,7 @@
 //! proof-obligation: normalize.value_graph.compare
 
 use super::{ConstKind, ValOp};
-use crate::combine;
+use crate::{combine, continues_loop};
 use nose_il::{stable_symbol_hash, Il, Lang, NodeId, NodeKind, Op, Payload};
 use nose_semantics::{semantics, ValueDomain};
 use rustc_hash::FxHashSet;
@@ -20,43 +20,16 @@ pub(super) fn op_code(p: Payload) -> u32 {
 
 /// All canonical variable ids referenced anywhere in `node`'s subtree.
 pub(super) fn mentioned_cids(il: &Il, node: NodeId) -> FxHashSet<u32> {
-    let mut out = FxHashSet::default();
-    mentioned_scan(il, node, &mut out);
-    out
-}
-
-fn mentioned_scan(il: &Il, node: NodeId, out: &mut FxHashSet<u32>) {
-    if il.kind(node) == NodeKind::Var {
-        if let Payload::Cid(c) = il.node(node).payload {
-            out.insert(c);
-        }
-    }
-    for &c in il.children(node) {
-        mentioned_scan(il, c, out);
-    }
+    il.variables_in(node).collect()
 }
 
 /// Loop induction variables: those updated by `i = i ± constant` in the body.
 pub(super) fn induction_vars(il: &Il, body: NodeId) -> FxHashSet<u32> {
-    let mut out = FxHashSet::default();
-    induction_scan(il, body, &mut out);
-    out
-}
-
-fn induction_scan(il: &Il, node: NodeId, out: &mut FxHashSet<u32>) {
-    if il.kind(node) == NodeKind::Assign {
-        let kids = il.children(node);
-        if kids.len() == 2 && il.kind(kids[0]) == NodeKind::Var {
-            if let Payload::Cid(c) = il.node(kids[0]).payload {
-                if is_increment(il, kids[1], c) {
-                    out.insert(c);
-                }
-            }
-        }
-    }
-    for &c in il.children(node) {
-        induction_scan(il, c, out);
-    }
+    il.below(body)
+        .filter_map(|node| il.assigned_variable(node))
+        .filter(|&(cid, value)| is_increment(il, value, cid))
+        .map(|(cid, _)| cid)
+        .collect()
 }
 
 /// The constant step of induction variable `cid` if the body updates it *exactly once*
@@ -64,49 +37,18 @@ fn induction_scan(il: &Il, node: NodeId, out: &mut FxHashSet<u32>) {
 /// is a reflection (not a step) and is rejected, as is a variable updated 0 or >=2 times.
 /// The update must run on every iteration: `if p: i += 1` revisits an index.
 pub(super) fn induction_step(il: &Il, body: NodeId, cid: u32) -> Option<i64> {
-    let mut step = None;
-    let mut count = 0u32;
-    induction_step_scan(il, body, cid, &mut step, &mut count);
-    let is_update = |statement: NodeId| {
-        let kids = il.children(statement);
-        il.kind(statement) == NodeKind::Assign
-            && matches!(kids, [lhs, _]
-                if il.kind(*lhs) == NodeKind::Var && il.node(*lhs).payload == Payload::Cid(cid))
+    let update = |node| il.assigned_variable(node).filter(|&(it, _)| it == cid);
+    let mut updates = il.below(body).filter_map(update);
+    let (Some((_, value)), None) = (updates.next(), updates.next()) else {
+        return None;
     };
     let statements = il.children(body);
-    let at = statements.iter().position(|&s| is_update(s))?;
+    let at = statements.iter().position(|&s| update(s).is_some())?;
     let skipped = statements[..at].iter().any(|&s| continues_loop(il, s));
-    if count == 1 && !skipped {
-        step
-    } else {
-        None
+    if skipped {
+        return None;
     }
-}
-
-/// Whether `node` holds a `continue` of the loop it stands in.
-fn continues_loop(il: &Il, node: NodeId) -> bool {
-    match il.kind(node) {
-        NodeKind::Continue => true,
-        NodeKind::Loop | NodeKind::Lambda | NodeKind::Func => false,
-        _ => il.children(node).iter().any(|&c| continues_loop(il, c)),
-    }
-}
-
-fn induction_step_scan(il: &Il, node: NodeId, cid: u32, step: &mut Option<i64>, count: &mut u32) {
-    if il.kind(node) == NodeKind::Assign {
-        let kids = il.children(node);
-        if kids.len() == 2 && il.kind(kids[0]) == NodeKind::Var {
-            if let Payload::Cid(c) = il.node(kids[0]).payload {
-                if c == cid {
-                    *count += 1;
-                    *step = increment_amount(il, kids[1], cid);
-                }
-            }
-        }
-    }
-    for &c in il.children(node) {
-        induction_step_scan(il, c, cid, step, count);
-    }
+    increment_amount(il, value, cid)
 }
 
 /// The signed step if `expr` is `cid + k`, `k + cid`, or `cid - k` (k an int literal);

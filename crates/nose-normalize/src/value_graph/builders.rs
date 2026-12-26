@@ -202,9 +202,7 @@ impl<'a> Builder<'a> {
             // are the build, not other uses that would disqualify r.
             if self.il.kind(n) == NodeKind::Assign {
                 if let [tgt, rhs] = self.il.children(n) {
-                    if let (NodeKind::Var, Payload::Cid(c)) =
-                        (self.il.kind(*tgt), self.il.node(*tgt).payload)
-                    {
+                    if let Some(c) = self.il.var_cid(*tgt) {
                         if let Some((receiver, value)) =
                             builder_append_call_args(self.il, self.interner, *rhs)
                         {
@@ -220,7 +218,7 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            if let (NodeKind::Var, Payload::Cid(c)) = (self.il.kind(n), self.il.node(n).payload) {
+            if let Some(c) = self.il.var_cid(n) {
                 *mentions.entry(c).or_insert(0) += 1;
             }
             // An effect-form append — `r.append/push(item)` (canonical) or Java `r.add(item)` —
@@ -238,9 +236,7 @@ impl<'a> Builder<'a> {
             // `DictEntry`s, converging with `{k: v for x}`).
             if self.il.kind(n) == NodeKind::Assign {
                 if let Some((base, _, _)) = self.builder_index_write_parts(n) {
-                    if let (NodeKind::Var, Payload::Cid(c)) =
-                        (self.il.kind(base), self.il.node(base).payload)
-                    {
+                    if let Some(c) = self.il.var_cid(base) {
                         *appends.entry((c, BuilderKind::Map)).or_insert(0) += 1;
                     }
                 }

@@ -230,15 +230,12 @@ pub fn synthesize_wrapper_with_module_strings(
 }
 
 fn referenced_name_symbols(il: &Il, root: NodeId) -> std::collections::HashSet<nose_il::Symbol> {
-    let mut names = std::collections::HashSet::new();
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if let Payload::Name(name) = il.node(node).payload {
-            names.insert(name);
-        }
-        stack.extend(il.children(node));
-    }
-    names
+    let names = il.below(root).map(|node| il.node(node).payload);
+    let names = names.filter_map(|payload| match payload {
+        Payload::Name(name) => Some(name),
+        _ => None,
+    });
+    names.collect()
 }
 
 fn enclosing_parameter_spans(il: &Il, root: NodeId) -> HashMap<u32, Span> {
@@ -363,8 +360,7 @@ fn append_receiver_tag(src: &Il, receiver: NodeId) -> Option<i64> {
 /// false merge. Index/field stores mutate an existing receiver (which stays a free input) and
 /// bind nothing, so they are deliberately not treated as bindings.
 pub fn free_input_cids(il: &Il, node: NodeId) -> Vec<u32> {
-    let mut reads = Vec::new();
-    collect_var_cids(il, node, &mut reads);
+    let mut reads: Vec<u32> = il.variables_in(node).collect();
     reads.sort_unstable();
     reads.dedup();
 
@@ -375,17 +371,6 @@ pub fn free_input_cids(il: &Il, node: NodeId) -> Vec<u32> {
 
     reads.retain(|c| bound.binary_search(c).is_err());
     reads
-}
-
-fn collect_var_cids(il: &Il, node: NodeId, out: &mut Vec<u32>) {
-    if il.kind(node) == NodeKind::Var {
-        if let Payload::Cid(c) = il.node(node).payload {
-            out.push(c);
-        }
-    }
-    for &k in il.children(node) {
-        collect_var_cids(il, k, out);
-    }
 }
 
 /// Collect cids *bound within* the subtree: assignment targets, `for-each` loop patterns, and

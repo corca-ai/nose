@@ -119,17 +119,7 @@ impl<'a> Builder<'a> {
     }
 
     fn subtree_contains(&self, root: NodeId, needle: NodeId) -> bool {
-        let mut stack = vec![root];
-        let mut seen = FxHashSet::default();
-        while let Some(node) = stack.pop() {
-            if node == needle {
-                return true;
-            }
-            if seen.insert(node) {
-                stack.extend(self.il.children(node).iter().copied());
-            }
-        }
-        false
+        self.il.below(root).any(|node| node == needle)
     }
 
     /// Inline a call to a PURE registered function: bind its parameters to the caller-evaluated

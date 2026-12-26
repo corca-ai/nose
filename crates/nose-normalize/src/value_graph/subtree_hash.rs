@@ -59,19 +59,16 @@ impl<'a> Builder<'a> {
     }
 
     fn mentions_in_unit(&mut self, cid: u32) -> u32 {
-        if self.unit_mentions.is_none() {
+        let mentions = self.unit_mentions.get_or_insert_with(|| {
             let mut mentions: FxHashMap<u32, u32> = FxHashMap::default();
-            let mut stack = vec![self.unit_root.unwrap_or(self.il.root)];
-            while let Some(node) = stack.pop() {
+            for node in self.il.below(self.unit_root.unwrap_or(self.il.root)) {
                 if let Payload::Cid(cid) = self.il.node(node).payload {
                     *mentions.entry(cid).or_default() += 1;
                 }
-                stack.extend(self.il.children(node));
             }
-            self.unit_mentions = Some(mentions);
-        }
-        let mentions = self.unit_mentions.as_ref();
-        mentions.and_then(|all| all.get(&cid)).copied().unwrap_or(0)
+            mentions
+        });
+        mentions.get(&cid).copied().unwrap_or(0)
     }
 
     /// The number of a variable without a value among those that the function has read so far.

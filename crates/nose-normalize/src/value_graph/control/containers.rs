@@ -153,22 +153,11 @@ impl<'a> Builder<'a> {
         scope: &LoopRecurrenceScope,
     ) -> bool {
         let self_key = scope.loop_keys.get(&self_cid).copied();
-        let mut stack = vec![value];
-        let mut seen = FxHashSet::default();
-        while let Some(v) = stack.pop() {
-            if !seen.insert(v) {
-                continue;
-            }
-            match &self.nodes[v as usize].op {
-                ValOp::Loop(key) if Some(*key) != self_key && scope.loop_key_set.contains(key) => {
-                    return true;
-                }
-                ValOp::Recurrence(_) => return true,
-                _ => {}
-            }
-            stack.extend(self.nodes[v as usize].args.iter().copied());
-        }
-        false
+        self.any_in_value(value, |op| match op {
+            ValOp::Loop(key) => Some(*key) != self_key && scope.loop_key_set.contains(key),
+            ValOp::Recurrence(_) => true,
+            _ => false,
+        })
     }
 }
 

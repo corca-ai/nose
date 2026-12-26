@@ -274,11 +274,7 @@ impl<'a> Builder<'a> {
         if !may_fail(self.il, expr) && !self.reads_nullable(expr) {
             return failing;
         }
-        let mut nodes = vec![expr];
-        while let Some(node) = nodes.pop() {
-            if self.il.kind(node) == NodeKind::Lambda {
-                continue;
-            }
+        for node in self.nodes_run_by(expr) {
             let nullable = self.reads_member(node) && self.is_nullable(self.il.children(node)[0]);
             if nullable || fails_itself(self.il, node) && !self.reads_go_map(node) {
                 let value = self.eval(node, env);
@@ -295,9 +291,20 @@ impl<'a> Builder<'a> {
                     failing.push(value);
                 }
             }
-            nodes.extend(self.il.children(node));
         }
         failing
+    }
+
+    fn nodes_of_unit(&self) -> impl Iterator<Item = NodeId> + 'a {
+        let il = self.il;
+        let root = self.unit_root.into_iter();
+        root.flat_map(move |root| il.below(root))
+    }
+
+    /// The nodes of `expr` that run with it, so without the closures.
+    pub(super) fn nodes_run_by(&self, expr: NodeId) -> impl Iterator<Item = NodeId> + 'a {
+        let il = self.il;
+        il.below_except(expr, |node| il.kind(node) == NodeKind::Lambda)
     }
 
     /// A Go map has a value for every key.
@@ -309,12 +316,10 @@ impl<'a> Builder<'a> {
         // The `ok` of `v, ok := m[k]` asks whether `k` is in `m`.
         if self.calls.go_maps.is_none() {
             let mut maps = FxHashSet::default();
-            let mut nodes: Vec<NodeId> = self.unit_root.into_iter().collect();
-            while let Some(node) = nodes.pop() {
-                let kids = self.il.children(node);
-                nodes.extend(kids);
+            for node in self.nodes_of_unit() {
                 if self.il.node(node).payload == Payload::Builtin(Builtin::Contains) {
-                    maps.extend(kids.last().map(|&of| self.subtree_hash(of)));
+                    let of = self.il.children(node).last();
+                    maps.extend(of.map(|&of| self.subtree_hash(of)));
                 }
             }
             self.calls.go_maps = Some(maps);

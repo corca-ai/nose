@@ -6,7 +6,7 @@
 //! or in a branch that can also fall through) gets its own copy of the update.
 
 use super::Rebuilder;
-use nose_il::{Il, LoopKind, NodeId, NodeKind, Op, Payload, Span};
+use nose_il::{LoopKind, NodeId, NodeKind, Op, Payload, Span};
 
 impl Rebuilder<'_> {
     /// `[init, cond, update, body]` → `while(cond) { body; update }`. The caller places `init`.
@@ -15,7 +15,7 @@ impl Rebuilder<'_> {
         let cond = self.go(kids[1]);
         let mut stmts = Vec::new();
         let body_stmts = self.flat_statements(body);
-        if !has_own_continue(self.old, body) || self.flat_statements(update).is_empty() {
+        if !crate::continues_loop(self.old, body) || self.flat_statements(update).is_empty() {
             self.emit_stmt(body, &mut stmts);
         } else if self.continues_are_structured(&body_stmts) {
             self.emit_structured(&body_stmts, &mut stmts);
@@ -48,12 +48,14 @@ impl Rebuilder<'_> {
 
     /// Split `stmts` at the first statement that holds a `continue` of this loop.
     fn split_at_continue(&self, stmts: &[NodeId]) -> Option<ContinueSplit> {
-        let at = stmts.iter().position(|&s| has_own_continue(self.old, s))?;
+        let at = stmts
+            .iter()
+            .position(|&s| crate::continues_loop(self.old, s))?;
         let stmt = stmts[at];
         let kids = self.old.children(stmt);
         let is_if = self.old.kind(stmt) == NodeKind::If
             && kids.len() >= 2
-            && !has_own_continue(self.old, kids[0]);
+            && !crate::continues_loop(self.old, kids[0]);
         if !is_if {
             return Some(ContinueSplit {
                 at,
@@ -161,17 +163,4 @@ struct ContinueSplit {
     /// reaches them. `None` when that would need two copies of those statements.
     branches: Option<(Vec<NodeId>, Vec<NodeId>)>,
     bare: bool,
-}
-
-/// Whether `node` holds a `continue` of the loop it stands in.
-fn has_own_continue(il: &Il, node: NodeId) -> bool {
-    let mut pending = vec![node];
-    while let Some(node) = pending.pop() {
-        match il.kind(node) {
-            NodeKind::Continue => return true,
-            NodeKind::Loop | NodeKind::Lambda | NodeKind::Func => {}
-            _ => pending.extend(il.children(node)),
-        }
-    }
-    false
 }

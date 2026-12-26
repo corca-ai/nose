@@ -92,13 +92,9 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
                 .unwrap_or_else(|| lo.empty_block(span));
             lo.add(NodeKind::If, Payload::None, span, &[cond, then, alt])
         }
-        "parenthesized_expression" => first_named_non_comment(node)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "parenthesized_expression" => crate::lower::inner(lo, node, lower_expr),
         "await_expression" => {
-            let value = first_named_non_comment(node)
-                .map(|c| lower_expr(lo, c))
-                .unwrap_or_else(|| lo.empty_block(span));
+            let value = crate::lower::inner(lo, node, lower_expr);
             lo.await_boundary(span, value)
         }
         _ => lower_expr_rest(lo, node),
@@ -164,45 +160,21 @@ fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
     match node.kind() {
         // TS-only wrappers have no runtime behavior.
         "as_expression" | "satisfies_expression" | "non_null_expression" | "type_assertion" => {
-            first_named_non_comment(node)
-                .map(|c| lower_expr(lo, c))
-                .unwrap_or_else(|| lo.empty_block(span))
+            crate::lower::inner(lo, node, lower_expr)
         }
-        "spread_element" => first_named_non_comment(node)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
-        "sequence_expression" => {
-            let kids: Vec<NodeId> = Lowering::named_children(node)
-                .into_iter()
-                .map(|c| lower_expr(lo, c))
-                .collect();
-            lo.add(NodeKind::Seq, Payload::None, span, &kids)
-        }
+        "spread_element" => crate::lower::inner(lo, node, lower_expr),
+        "sequence_expression" => crate::lower::sequence(lo, node, lower_expr),
         // Object keys / property names used as expressions (object literals).
         "property_identifier" => lo.var(lo.text(node), span),
         // Method shorthand inside an object literal.
         "method_definition" => lower_func(lo, node, true),
         // Destructuring patterns → a Seq of the bound targets.
-        "object_pattern" | "array_pattern" => {
-            let kids: Vec<NodeId> = Lowering::named_children(node)
-                .into_iter()
-                .map(|c| lower_expr(lo, c))
-                .collect();
-            lo.add(NodeKind::Seq, Payload::None, span, &kids)
-        }
+        "object_pattern" | "array_pattern" => crate::lower::sequence(lo, node, lower_expr),
         "shorthand_property_identifier_pattern" => {
             crate::lower::name_place(lo, &lo.scoped_name(node), span)
         }
-        "pair_pattern" => {
-            let kids: Vec<NodeId> = Lowering::named_children(node)
-                .into_iter()
-                .map(|c| lower_expr(lo, c))
-                .collect();
-            lo.add(NodeKind::Seq, Payload::None, span, &kids)
-        }
-        "rest_pattern" => first_named_non_comment(node)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "pair_pattern" => crate::lower::sequence(lo, node, lower_expr),
+        "rest_pattern" => crate::lower::inner(lo, node, lower_expr),
         "assignment_pattern" | "object_assignment_pattern" => node
             .child_by_field_name("left")
             .or_else(|| first_named_non_comment(node))
@@ -213,9 +185,7 @@ fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
             .or_else(|| first_named_non_comment(node))
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
-        "instantiation_expression" => first_named_non_comment(node)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "instantiation_expression" => crate::lower::inner(lo, node, lower_expr),
         "empty_statement" => lo.empty_block(span),
         // JSX → Call(tag, attrs…, children…); text → string literal.
         "jsx_element" | "jsx_self_closing_element" | "jsx_fragment" => lower_jsx(lo, node),
@@ -231,17 +201,13 @@ fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
                 &kids,
             )
         }
-        "jsx_expression" => first_named_non_comment(node)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "jsx_expression" => crate::lower::inner(lo, node, lower_expr),
         "jsx_text" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Str), span, &[]),
         // String/template internals, if ever reached directly (safety net).
         "string_fragment" | "escape_sequence" => {
             lo.add(NodeKind::Lit, Payload::Lit(LitClass::Str), span, &[])
         }
-        "template_substitution" => first_named_non_comment(node)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "template_substitution" => crate::lower::inner(lo, node, lower_expr),
         "yield_expression" => {
             let value = first_named_non_comment(node).map(|c| lower_expr(lo, c));
             lo.yield_boundary(node, value)
@@ -267,9 +233,7 @@ fn lower_expr_tail(lo: &mut Lowering, node: TsNode, span: Span) -> NodeId {
             lo.add(NodeKind::Block, Payload::None, span, &kids)
         }
         "comment" => lo.empty_block(span),
-        "computed_property_name" => first_named_non_comment(node)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "computed_property_name" => crate::lower::inner(lo, node, lower_expr),
         "meta_property" => lo.var(lo.text(node), span),
         "import" => lo.var("import", span),
         // TypeScript type syntax in a value position: erase to a neutral literal.

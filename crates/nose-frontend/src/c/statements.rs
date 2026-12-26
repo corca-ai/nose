@@ -23,13 +23,7 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
         "while_statement" => Some(lower_while(lo, node)),
         "do_statement" => Some(lower_do_while(lo, node)),
         "switch_statement" => Some(lower_switch(lo, node)),
-        "return_statement" => {
-            let mut kids = Vec::new();
-            if let Some(v) = first_named_non_comment(node) {
-                kids.push(lower_expr(lo, v));
-            }
-            Some(lo.add(NodeKind::Return, Payload::None, span, &kids))
-        }
+        "return_statement" => Some(crate::lower::exit(lo, node, NodeKind::Return, lower_expr)),
         "break_statement" => Some(lo.add(NodeKind::Break, Payload::None, span, &[])),
         "continue_statement" => Some(lo.add(NodeKind::Continue, Payload::None, span, &[])),
         // `label: stmt` (goto target) — lower the inner statement, drop the label: every jump to

@@ -91,26 +91,15 @@ impl<'a> Builder<'a> {
             if self.il.kind(kid) == NodeKind::Lambda {
                 // The callback of a known `map` or `filter` has run when the call returns.
                 if self.il.kind(node) != NodeKind::HoF {
-                    self.collect_names(
-                        kid,
-                        start.unwrap_or(self.il.node(kid).span.start_byte),
-                        reads,
-                    );
+                    let start = start.unwrap_or(self.il.node(kid).span.start_byte);
+                    for cid in self.il.variables_in(kid) {
+                        let number = reads.len() as u32;
+                        reads.entry(cid).or_insert((start, number));
+                    }
                 }
             } else {
                 self.collect_closure_reads(kid, start, reads);
             }
-        }
-    }
-
-    fn collect_names(&self, node: NodeId, start: u32, reads: &mut ClosureReads) {
-        if let (NodeKind::Var, Payload::Cid(cid)) = (self.il.kind(node), self.il.node(node).payload)
-        {
-            let number = reads.len() as u32;
-            reads.entry(cid).or_insert((start, number));
-        }
-        for &kid in self.il.children(node) {
-            self.collect_names(kid, start, reads);
         }
     }
 }

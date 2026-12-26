@@ -335,13 +335,7 @@ impl<'a> Interp<'a> {
             return Ok(None);
         }
         let kids = self.il.children(e).to_vec();
-        let target_cid = kids.first().and_then(|&t| {
-            if let (NodeKind::Var, Payload::Cid(c)) = (self.il.kind(t), self.il.node(t).payload) {
-                Some(c)
-            } else {
-                None
-            }
-        });
+        let target_cid = kids.first().and_then(|&t| self.il.var_cid(t));
         if target_cid.is_some_and(|c| matches!(env.get(&c), Some(Value::Err))) {
             return Ok(Some(Flow::Err));
         }

@@ -183,21 +183,27 @@ fn unsafe_namespace_member_exports(
     namespaces: &FxHashSet<Symbol>,
 ) -> FxHashSet<(Symbol, Symbol)> {
     let mut unsafe_exports = FxHashSet::default();
+    let members_in = |root| {
+        let members = il
+            .below(root)
+            .filter_map(|node| namespace_member_name(il, node));
+        members.filter(|(namespace, _)| namespaces.contains(namespace))
+    };
     for idx in 0..il.nodes.len() {
         let node = NodeId(idx as u32);
         match il.kind(node) {
             NodeKind::Assign => {
                 if let Some(target) = binding_write_target(il, node) {
-                    collect_namespace_members(il, target, namespaces, &mut unsafe_exports);
+                    unsafe_exports.extend(members_in(target));
                 }
             }
             NodeKind::Call => {
                 if let Some(receiver) = receiver_mutation_call_receiver(il, interner, node) {
-                    collect_namespace_members(il, receiver, namespaces, &mut unsafe_exports);
+                    unsafe_exports.extend(members_in(receiver));
                 }
                 if let Some(args) = opaque_argument_escape_args(il, node) {
                     for &arg in args {
-                        collect_namespace_members(il, arg, namespaces, &mut unsafe_exports);
+                        unsafe_exports.extend(members_in(arg));
                     }
                 }
             }
@@ -205,20 +211,4 @@ fn unsafe_namespace_member_exports(
         }
     }
     unsafe_exports
-}
-
-fn collect_namespace_members(
-    il: &Il,
-    node: NodeId,
-    namespaces: &FxHashSet<Symbol>,
-    out: &mut FxHashSet<(Symbol, Symbol)>,
-) {
-    if let Some((namespace, exported)) = namespace_member_name(il, node) {
-        if namespaces.contains(&namespace) {
-            out.insert((namespace, exported));
-        }
-    }
-    for &child in il.children(node) {
-        collect_namespace_members(il, child, namespaces, out);
-    }
 }

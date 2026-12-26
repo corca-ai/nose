@@ -69,19 +69,8 @@ impl<'a> Builder<'a> {
         value: ValueId,
         holds: impl Fn(&ValOp) -> bool,
     ) -> bool {
-        let mut seen = FxHashSet::default();
-        let mut stack = vec![value];
-        while let Some(n) = stack.pop() {
-            if !seen.insert(n) {
-                continue;
-            }
-            let node = &self.nodes[n as usize];
-            if holds(&node.op) {
-                return true;
-            }
-            stack.extend(node.args.iter().copied());
-        }
-        false
+        self.values_below(value)
+            .any(|value| holds(&self.nodes[value as usize].op))
     }
     /// Effect-free ⇒ safe to reorder past a sibling operand. A subtree with a
     /// call/HOF/lambda/opaque node can carry an observable effect whose order the
