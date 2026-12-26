@@ -6,8 +6,9 @@ break.
 
 ## [Unreleased]
 
-- Match structured ignores faster: compute each family's id once instead of once
-  per ignore entry. Entry order, expiry and matching rules are unchanged.
+- Match structured ignores faster: compute each family's id once, and resolve
+  each file path once, instead of once per ignore entry. Entry order, expiry and
+  matching rules are unchanged.
 - Bind self-duplication approvals to region content and ownership instead of
   source positions. Unrelated line shifts retain approval; changed bodies need
   review even at unchanged positions. Keep new, missing and budget checks.

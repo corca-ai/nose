@@ -7,10 +7,11 @@
 use crate::baseline;
 use anyhow::{Context, Result};
 use nose_detect::RefactorFamily;
-use paths::PathMatcher;
+use paths::{PathMatcher, PathResolver};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 mod paths;
 
@@ -146,8 +147,9 @@ pub(crate) fn load(path: &Path) -> Result<IgnoreSet> {
     let path_base = ignore_path_base(path);
     let mut entries = Vec::new();
     let mut expired = Vec::new();
+    let mut resolver = None;
     for (index, raw) in raw_entries.into_iter().enumerate() {
-        let entry = Entry::from_raw(index, raw, &path_base)
+        let entry = Entry::from_raw(index, raw, &path_base, &mut resolver)
             .with_context(|| format!("validating ignore file {}", path.display()))?;
         if entry.is_expired(today) {
             expired.push(ExpiredEntry {
@@ -199,7 +201,12 @@ impl IgnoreSet {
 }
 
 impl Entry {
-    fn from_raw(index: usize, raw: RawEntry, path_base: &Path) -> Result<Self> {
+    fn from_raw(
+        index: usize,
+        raw: RawEntry,
+        path_base: &Path,
+        resolver: &mut Option<Rc<PathResolver>>,
+    ) -> Result<Self> {
         if raw.reason.trim().is_empty() {
             anyhow::bail!("ignores[{index}].reason must be a non-empty string");
         }
@@ -209,7 +216,7 @@ impl Entry {
             .map(parse_family_id)
             .transpose()
             .with_context(|| format!("ignores[{index}].family_id is not a hex family id"))?;
-        let path_matcher = PathMatcher::new(index, &raw.paths, path_base)?;
+        let path_matcher = PathMatcher::new(index, &raw.paths, path_base, resolver)?;
         let language_set = raw
             .languages
             .iter()
