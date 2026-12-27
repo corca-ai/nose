@@ -30,17 +30,17 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         }
         "compound_assignment_expr" => lower_compound_assign(lo, node),
         "try_expression" => {
-            let value = crate::lower::inner(lo, node, lower_expr);
+            let value = crate::lower::first_expression(lo, node, lower_expr);
             lo.protocol_boundary(span, SourceProtocolKind::TryPropagation, "try", &[value])
         }
         "await_expression" => {
-            let value = crate::lower::inner(lo, node, lower_expr);
+            let value = crate::lower::first_expression(lo, node, lower_expr);
             lo.await_boundary(span, value)
         }
         // Wrappers that peel to their single child: `(x)`, turbofish `foo::<T>` /
         // `Vec::<T>::new` (drop the turbofish), and `unsafe { … }` (just its block).
         "parenthesized_expression" | "generic_function" | "unsafe_block" => {
-            crate::lower::inner(lo, node, lower_expr)
+            crate::lower::first_expression(lo, node, lower_expr)
         }
         // `&pat` / `&mut pat` → the inner pattern (skip the mutable_specifier)
         "reference_pattern" => last_named_non_comment(node)
@@ -99,7 +99,7 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "array_expression" | "tuple_expression" => lower_seq_tagged(lo, node, node.kind()),
         "struct_expression" => lower_struct_expr(lo, node),
         "async_block" => {
-            let body = crate::lower::inner(lo, node, lower_expr);
+            let body = crate::lower::first_expression(lo, node, lower_expr);
             lo.protocol_boundary(span, SourceProtocolKind::AsyncBlock, "async_block", &[body])
         }
         // Type-level nodes carry no runtime behavior — erase (don't Raw). These reach
@@ -236,7 +236,7 @@ pub(super) fn lower_binary(lo: &mut Lowering, node: TsNode) -> NodeId {
 }
 pub(super) fn lower_unary(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let operand = crate::lower::inner(lo, node, lower_expr);
+    let operand = crate::lower::first_expression(lo, node, lower_expr);
     // tree-sitter-rust unary_expression: the operator is an anonymous child
     // (`-`, `!`, or `*`). A dereference `*x` is reference-level — other languages
     // don't have it — so peel it to its operand, like `&x` (reference_expression),
@@ -266,13 +266,8 @@ pub(super) fn lower_store_target(lo: &mut Lowering, node: TsNode) -> NodeId {
     )
 }
 pub(super) fn lower_compound_assign(lo: &mut Lowering, node: TsNode) -> NodeId {
-    let assign = crate::lower::compound_assignment(
-        lo,
-        node,
-        crate::lower::by_operator(rust_bin_op),
-        lower_store_target,
-        lower_expr,
-    );
+    let assign =
+        crate::lower::compound_assignment(lo, node, rust_bin_op, lower_store_target, lower_expr);
     crate::lower::mark_outer_store(lo, assign)
 }
 fn is_field_in_parentheses(function: TsNode) -> bool {

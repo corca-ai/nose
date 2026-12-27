@@ -184,7 +184,9 @@ mod symbol_evidence;
 mod unread;
 
 pub(crate) use bound_places::{read_name, with_bound_places};
-pub(crate) use children::{exit, first_named_non_comment, inner, last_named_non_comment, sequence};
+pub(crate) use children::{
+    exit, first_expression, first_named_non_comment, last_named_non_comment, sequence,
+};
 pub(crate) use control_flow::{
     c_style_for, combine_optional_conditions, fold_or_conditions, if_stmt, stmt_as_block,
     update_result, while_loop,

@@ -42,13 +42,7 @@ pub(super) fn lower_aug_assignment(lo: &mut Lowering, node: TsNode) -> NodeId {
         let value = lo.add(NodeKind::If, Payload::None, span, &[cond, rhs, lhs3]);
         return lo.add(NodeKind::Assign, Payload::None, span, &[lhs1, value]);
     }
-    crate::lower::compound_assignment(
-        lo,
-        node,
-        crate::lower::by_operator(js_bin_op),
-        lower_expr,
-        lower_expr,
-    )
+    crate::lower::compound_assignment(lo, node, js_bin_op, lower_expr, lower_expr)
 }
 
 /// `x++` where its value is used: the stored value is the new one, the result the old one.

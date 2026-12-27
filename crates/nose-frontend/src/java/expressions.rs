@@ -168,7 +168,7 @@ pub(super) fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
         }
         // `Foo.class` → a field access named `class` over the (erased) type.
         "class_literal" => {
-            let base = crate::lower::inner(lo, node, lower_expr);
+            let base = crate::lower::first_expression(lo, node, lower_expr);
             let f = lo.sym("class");
             lo.add(NodeKind::Field, Payload::Name(f), span, &[base])
         }
@@ -178,9 +178,9 @@ pub(super) fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
         "explicit_constructor_invocation" => lower_constructor_delegation(lo, node),
         "method_reference" => lo.var(lo.text(node), span),
         // `case V:` label in an expression-position group → the matched value.
-        "switch_label" => crate::lower::inner(lo, node, lower_expr),
+        "switch_label" => crate::lower::first_expression(lo, node, lower_expr),
         // `new int[n]` size carries behavior — keep the inner expression.
-        "dimensions_expr" => crate::lower::inner(lo, node, lower_expr),
+        "dimensions_expr" => crate::lower::first_expression(lo, node, lower_expr),
         "enum_constant" => lower_enum_constant(lo, node),
         "module_body" => lower_module_body(lo, node),
         "requires_module_directive"
@@ -190,7 +190,7 @@ pub(super) fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
         | "provides_module_directive" => lower_module_directive(lo, node),
         // Statement nodes reaching expression position (switch-rule bodies, etc.).
         "block" => lower_block(lo, node),
-        "expression_statement" => crate::lower::inner(lo, node, lower_expr),
+        "expression_statement" => crate::lower::first_expression(lo, node, lower_expr),
         // Type-level nodes carry no behavior — erase rather than Raw.
         "integral_type"
         | "floating_point_type"
@@ -359,13 +359,14 @@ fn lower_assignment(lo: &mut Lowering, node: TsNode) -> NodeId {
     if !crate::lower::is_compound(lo, node) {
         return crate::lower::assignment(lo, node, lower_expr, lower_expr);
     }
-    let combine = |lo: &mut Lowering, operator: &str, span, [left, right]: [NodeId; 2]| {
-        if operator == ">>>" {
-            return Some(lower_unsigned_shift_right(lo, span, left, right));
-        }
-        crate::lower::by_operator(common_bin_op)(lo, operator, span, [left, right])
+    let operator = node.child_by_field_name("operator");
+    if operator.is_none_or(|operator| lo.text(operator) != ">>>=") {
+        return crate::lower::compound_assignment(lo, node, common_bin_op, lower_expr, lower_expr);
+    }
+    let shift = |lo: &mut Lowering, _: &str, [left, right]: [NodeId; 2]| {
+        Some(lower_unsigned_shift_right(lo, lo.span(node), left, right))
     };
-    crate::lower::compound_assignment(lo, node, combine, lower_expr, lower_expr)
+    crate::lower::compound_assignment_with(lo, node, shift, lower_expr, lower_expr)
 }
 pub(super) fn lower_update(lo: &mut Lowering, node: TsNode) -> NodeId {
     if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {

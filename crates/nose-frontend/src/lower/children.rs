@@ -27,14 +27,14 @@ pub(crate) fn last_named_non_comment(node: TsNode) -> Option<TsNode> {
     last
 }
 
-/// The expression inside `node`, such as a pair of parentheses, which means nothing itself.
-pub(crate) fn inner(
+/// The first expression in `node`, mostly the only one, or an empty block.
+pub(crate) fn first_expression(
     lo: &mut Lowering,
     node: TsNode,
     lower_expr: impl FnOnce(&mut Lowering, TsNode) -> NodeId,
 ) -> NodeId {
     match first_named_non_comment(node) {
-        Some(inner) => lower_expr(lo, inner),
+        Some(first) => lower_expr(lo, first),
         None => lo.empty_block(lo.span(node)),
     }
 }

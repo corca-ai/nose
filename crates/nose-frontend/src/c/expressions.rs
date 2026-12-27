@@ -322,8 +322,7 @@ pub(super) fn lower_assignment(lo: &mut Lowering, node: TsNode) -> NodeId {
     if !crate::lower::is_compound(lo, node) {
         return crate::lower::assignment(lo, node, lower_store_target, lower_expr);
     }
-    let combine = crate::lower::by_operator(common_bin_op);
-    crate::lower::compound_assignment(lo, node, combine, lower_store_target, lower_expr)
+    crate::lower::compound_assignment(lo, node, common_bin_op, lower_store_target, lower_expr)
 }
 pub(super) fn lower_update(lo: &mut Lowering, node: TsNode) -> NodeId {
     if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {

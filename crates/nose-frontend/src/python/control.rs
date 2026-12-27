@@ -19,13 +19,7 @@ pub(super) fn lower_aug_assignment(lo: &mut Lowering, node: TsNode) -> NodeId {
     if let Some(l) = node.child_by_field_name("left") {
         clear_assigned_param_alias(lo, l);
     }
-    crate::lower::compound_assignment(
-        lo,
-        node,
-        crate::lower::by_operator(py_bin_op),
-        lower_expr,
-        lower_expr,
-    )
+    crate::lower::compound_assignment(lo, node, py_bin_op, lower_expr, lower_expr)
 }
 pub(super) fn clear_assigned_param_alias(lo: &mut Lowering, node: TsNode) {
     if node.kind() == "identifier" {

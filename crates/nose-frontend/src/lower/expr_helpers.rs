@@ -206,15 +206,30 @@ pub(crate) fn operand_copy_boundary(
     Some(lo.raw(&format!("{} {operator}", node.kind()), lo.span(node), &kids))
 }
 
-/// `a OP= b`  →  `a = a OP b` for grammars with `left`/`operator`/`right` fields
-/// (all but Go and Swift). The lhs is lowered twice (two faithful subtrees). `combine` gets
-/// the compound spelling minus the trailing `=`, mostly [`by_operator`]; an unmapped operator keeps its own raw shape keyed by the spelling — defaulting
-/// it to `Add` (or dropping it) would merge `a @= b` / `a >>>= b` with
-/// `a += b` / `a = b`.
+/// `a OP= b`  →  `a = a OP b` for grammars with `left`/`operator`/`right` fields, so for all
+/// languages but Go and Swift. `op_of` gets the spelling without the trailing `=`.
 pub(crate) fn compound_assignment(
     lo: &mut Lowering,
     node: TsNode,
-    combine: impl FnOnce(&mut Lowering, &str, Span, [NodeId; 2]) -> Option<NodeId>,
+    op_of: impl FnOnce(&str) -> Option<Op>,
+    lower_target: impl FnMut(&mut Lowering, TsNode) -> NodeId,
+    lower_operand: impl FnMut(&mut Lowering, TsNode) -> NodeId,
+) -> NodeId {
+    let combine = |lo: &mut Lowering, operator: &str, operands: [NodeId; 2]| {
+        let op = Payload::Op(op_of(operator)?);
+        Some(lo.add(NodeKind::BinOp, op, lo.span(node), &operands))
+    };
+    compound_assignment_with(lo, node, combine, lower_target, lower_operand)
+}
+
+/// [`compound_assignment`] for a language where `a OP b` can be more than one operation;
+/// `combine` makes it. The lhs is lowered twice (two faithful subtrees). An operator that
+/// `combine` does not know keeps its own raw shape keyed by the spelling: to take it for `Add`,
+/// or to drop it, would merge `a @= b` / `a >>>= b` with `a += b` / `a = b`.
+pub(crate) fn compound_assignment_with(
+    lo: &mut Lowering,
+    node: TsNode,
+    combine: impl FnOnce(&mut Lowering, &str, [NodeId; 2]) -> Option<NodeId>,
     mut lower_target: impl FnMut(&mut Lowering, TsNode) -> NodeId,
     mut lower_operand: impl FnMut(&mut Lowering, TsNode) -> NodeId,
 ) -> NodeId {
@@ -235,7 +250,7 @@ pub(crate) fn compound_assignment(
         .map(|r| lower_operand(lo, r))
         .unwrap_or_else(|| lo.empty_block(span));
     let operator = op_text.map(|text| text.trim_end_matches('='));
-    let known = operator.and_then(|operator| combine(lo, operator, span, [lhs2, rhs]));
+    let known = operator.and_then(|operator| combine(lo, operator, [lhs2, rhs]));
     let value = match known {
         Some(value) => value,
         None => {
@@ -249,25 +264,12 @@ pub(crate) fn compound_assignment(
     lo.add(NodeKind::Assign, Payload::None, span, &[lhs1, value])
 }
 
-/// The `combine` of [`compound_assignment`] for operators that `op_of` knows.
-pub(crate) fn by_operator(
-    op_of: impl FnOnce(&str) -> Option<Op>,
-) -> impl FnOnce(&mut Lowering, &str, Span, [NodeId; 2]) -> Option<NodeId> {
-    |lo, operator, span, operands| {
-        let op = Payload::Op(op_of(operator)?);
-        Some(lo.add(NodeKind::BinOp, op, span, &operands))
-    }
-}
-
 /// Whether the assignment `node` is one like `a += b`.
 pub(crate) fn is_compound(lo: &Lowering, node: TsNode) -> bool {
     let operator = node.child_by_field_name("operator");
     operator.is_some_and(|operator| lo.text(operator).len() > 1)
 }
 
-/// Lower a `left`/`right` assignment-expression node into an `Assign`.
-/// JS/TS and Rust grammars use the same field names for simple assignment; compound
-/// assignment remains frontend-specific because operator spelling and rewrites differ.
 /// Lower an ASSIGNMENT TARGET, keeping a pointer/reference dereference a computed
 /// PLACE: `*p = v` stores through `p` — exactly `p[0] = v` — so the target lowers
 /// to `Index(p, 0)` and the store stays an ordered effect in the value graph.
@@ -315,6 +317,7 @@ pub(crate) fn without_deref<'a>(
     deref_operand(lo, inner).unwrap_or(node)
 }
 
+/// `a = b` for grammars with `left` and `right` fields.
 pub(crate) fn assignment(
     lo: &mut Lowering,
     node: TsNode,

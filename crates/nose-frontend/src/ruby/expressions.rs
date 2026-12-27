@@ -4,8 +4,7 @@ pub(super) fn lower_assign(lo: &mut Lowering, node: TsNode) -> NodeId {
     if node.kind() != "operator_assignment" {
         return crate::lower::assignment(lo, node, lower_expr, lower_expr);
     }
-    let combine = crate::lower::by_operator(common_bin_op);
-    crate::lower::compound_assignment(lo, node, combine, lower_expr, lower_expr)
+    crate::lower::compound_assignment(lo, node, common_bin_op, lower_expr, lower_expr)
 }
 /// Lower a string. A plain string is a value-retaining `LitStr`; an interpolated
 /// string (`"hi #{name}"`) lowers to a string-concat chain — a base `Str` literal
@@ -60,7 +59,7 @@ fn is_string_text(kind: &str) -> bool {
 /// `*args` / `**kw` / `&blk` are not the plain argument `args`.
 fn lower_spread_argument(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let operand = crate::lower::inner(lo, node, lower_expr);
+    let operand = crate::lower::first_expression(lo, node, lower_expr);
     let marker = match node.kind() {
         "splat_argument" => lo.sym("*"),
         "hash_splat_argument" => lo.sym("**"),

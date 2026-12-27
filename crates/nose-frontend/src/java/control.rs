@@ -26,7 +26,7 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
         "switch_expression" | "switch_statement" => Some(lower_switch(lo, node)),
         "return_statement" => Some(crate::lower::exit(lo, node, NodeKind::Return, lower_expr)),
         "assert_statement" => {
-            let cond = crate::lower::inner(lo, node, lower_expr);
+            let cond = crate::lower::first_expression(lo, node, lower_expr);
             Some(lo.add(NodeKind::ExprStmt, Payload::None, span, &[cond]))
         }
         "synchronized_statement" => Some(lower_synchronized(lo, node)),
