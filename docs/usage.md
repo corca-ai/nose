@@ -218,7 +218,7 @@ snapshot and then one revision per reconciled change. Watch v1 accepts analysis
 flags but no query terms, baselines, or CI gates; see [query watch](query-watch.md)
 for its schema, recovery behavior, and integration contract.
 
-A named path that doesn't exist is an error (exit non-zero) — a typo'd path in a
+A named path that doesn't exist is an error (exit status 2) — a typo'd path in a
 CI gate must fail loudly. A path that exists but contains no supported source
 files warns on stderr and reports an empty result. This holds for `nose query` and
 `nose stats`.

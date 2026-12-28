@@ -201,6 +201,8 @@ mod capabilities_robustness;
 mod config_packs;
 #[path = "commands/ignores_sarif.rs"]
 mod ignores_sarif;
+#[path = "commands/moved_lines.rs"]
+mod moved_lines;
 #[path = "commands/path_provenance.rs"]
 mod path_provenance;
 #[path = "commands/proposal_query.rs"]

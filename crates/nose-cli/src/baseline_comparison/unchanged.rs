@@ -106,71 +106,32 @@ impl<'a> UnchangedSource<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::accepted_source::AcceptedSource;
     use super::*;
-    use crate::baseline::{accepted_members, family_key, tests::fragment_family, BaselineEntry};
-    use std::collections::HashSet;
 
-    /// A file of forty lines, and families of ranges in it.
-    struct Source(std::path::PathBuf);
-
-    impl Source {
-        fn new(name: &str) -> Self {
-            let file = format!("nose_unchanged_{name}_{}.py", std::process::id());
-            let source = Self(std::env::temp_dir().join(file));
-            source.write("");
-            source
-        }
-
-        /// `change` is added to line 5.
-        fn write(&self, change: &str) {
-            let line = |k: u32| format!("line {k}{}\n", if k == 5 { change } else { "" });
-            std::fs::write(&self.0, (1..=40).map(line).collect::<String>()).unwrap();
-        }
-
-        fn family(&self, ranges: &[(u32, u32)]) -> RefactorFamily {
-            let starts: Vec<u32> = ranges.iter().map(|range| range.0).collect();
-            let mut family = fragment_family(&starts);
-            for (loc, range) in family.locations.iter_mut().zip(ranges) {
-                loc.file = self.0.to_str().unwrap().to_owned();
-                loc.end_line = range.1;
-            }
-            family
-        }
-
-        fn baseline(&self, families: &[&[(u32, u32)]]) -> Baseline {
-            let entry = |ranges: &&[(u32, u32)]| {
-                let family = self.family(ranges);
-                BaselineEntry {
-                    key: family_key(&family),
-                    members: accepted_members(&family, &mut SourceDigests::default()).unwrap(),
-                }
-            };
-            Baseline {
-                keys: HashSet::new(),
-                entries: families.iter().map(entry).collect(),
-                entries_by_key: HashMap::new(),
-                written_by: None,
-            }
-        }
-
-        fn is_held(&self, baseline: &Baseline, ranges: &[(u32, u32)]) -> bool {
-            let family = self.family(ranges);
-            UnchangedSource::of(baseline)
-                .holding(&family, &mut SourceDigests::default())
-                .is_some()
-        }
+    /// Forty lines. `change` is added to line 5.
+    fn write(source: &AcceptedSource, change: &str) {
+        let line = |k: u32| format!("line {k}{}", if k == 5 { change } else { "" });
+        source.write((1..=40).map(line));
     }
 
-    impl Drop for Source {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
+    fn source(name: &str) -> AcceptedSource {
+        let source = AcceptedSource::new(name);
+        write(&source, "");
+        source
+    }
+
+    fn is_held(source: &AcceptedSource, baseline: &Baseline, places: &[(u32, u32)]) -> bool {
+        let family = source.family(places);
+        UnchangedSource::of(baseline)
+            .holding(&family, &mut SourceDigests::default())
+            .is_some()
     }
 
     #[test]
     fn accepted_source_stays_accepted_in_other_families() {
-        let source = Source::new("accepted");
-        let accepted = source.baseline(&[&[(1, 10), (11, 20)], &[(21, 30), (31, 38)]]);
+        let source = source("accepted");
+        let accepted = source.accept(&[&[(1, 10), (11, 20)], &[(21, 30), (31, 38)]]);
         for (ranges, why) in [
             (vec![(1, 10), (11, 20)], "the accepted family"),
             (vec![(2, 9), (12, 19)], "a part of each copy"),
@@ -178,30 +139,30 @@ mod tests {
             (vec![(1, 4), (6, 9)], "two parts of one copy"),
             (vec![(8, 13), (28, 33)], "ranges across accepted ones"),
         ] {
-            assert!(source.is_held(&accepted, &ranges), "{why}");
+            assert!(is_held(&source, &accepted, &ranges), "{why}");
         }
     }
 
     #[test]
     fn a_line_that_nobody_accepted_is_reported() {
-        let source = Source::new("reported");
-        let accepted = source.baseline(&[&[(2, 10), (12, 20), (22, 30)]]);
+        let source = source("reported");
+        let accepted = source.accept(&[&[(2, 10), (12, 20), (22, 30)]]);
         for (ranges, why) in [
             (vec![(1, 10), (12, 20)], "a line before"),
             (vec![(2, 10), (12, 21)], "a line after"),
             (vec![(8, 14), (22, 28)], "a line between"),
             (vec![(2, 10), (12, 20), (32, 40)], "a further copy"),
         ] {
-            assert!(!source.is_held(&accepted, &ranges), "{why}");
+            assert!(!is_held(&source, &accepted, &ranges), "{why}");
         }
     }
 
     #[test]
     fn an_edited_copy_is_reported() {
-        let source = Source::new("edited");
-        let accepted = source.baseline(&[&[(1, 10), (11, 20), (21, 30)]]);
-        source.write(" changed");
-        assert!(!source.is_held(&accepted, &[(1, 10), (11, 20)]));
-        assert!(source.is_held(&accepted, &[(12, 19), (22, 29)]));
+        let source = source("edited");
+        let accepted = source.accept(&[&[(1, 10), (11, 20), (21, 30)]]);
+        write(&source, " changed");
+        assert!(!is_held(&source, &accepted, &[(1, 10), (11, 20)]));
+        assert!(is_held(&source, &accepted, &[(12, 19), (22, 29)]));
     }
 }

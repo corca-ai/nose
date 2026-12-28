@@ -178,13 +178,13 @@ class LiveIdentityTests(unittest.TestCase):
             first = root/"first.py"
             first.write_text("# unrelated declaration\n"+first.read_text())
             moved = observed()
-            self.assertNotEqual(before["id"], moved["id"])
+            self.assertEqual(before["id"], moved["id"])
             self.assertEqual(review_record(before)["fingerprint"], review_record(moved)["fingerprint"])
             for name in ["first", "second"]:
                 path = root/f"{name}.py"
                 path.write_text(path.read_text().replace("+ 7", "+ 8"))
             edited = observed()
-            self.assertEqual(moved["id"], edited["id"])
+            self.assertNotEqual(moved["id"], edited["id"])
             self.assertNotEqual(review_record(moved)["fingerprint"], review_record(edited)["fingerprint"])
 
 

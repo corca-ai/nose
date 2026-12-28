@@ -2,44 +2,24 @@
 //! already accepts, so later runs (and the `--fail-on` gate) flag only new or
 //! changed families.
 //!
-//! A family's identity is the sorted set of its reported locations. Fragment families
-//! can repeat in the same file and enclosing symbol, so the key includes the displayed
-//! path, language, source span, syntactic kind, symbol name, and fragment proof metadata.
-//! Baseline files also keep each accepted member's source digest, so already-accepted
-//! members stay accepted after a family reshapes, while edited source is reported again.
+//! A baseline file keeps the lines and the source digest of each accepted member, so accepted
+//! members stay accepted after a family reshapes or moves in its file, while edited source is
+//! reported again. [`identity`] has the ids of families and members.
 
 use anyhow::{Context, Result};
 use nose_detect::{Loc, RefactorFamily};
-use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+mod analysis;
 mod digest;
+mod identity;
+pub(crate) use analysis::AnalysisSettings;
 pub(crate) use digest::SourceDigests;
+pub(crate) use identity::{family_key, legacy_family_key, member_id, number_occurrences};
 
 pub(crate) const BASELINE_SCHEMA_VERSION: u32 = 2;
 const BASELINE_KIND: &str = "accepted-duplication";
 const TOOL: &str = "nose";
-
-/// Stable cross-run identity of a family.
-pub(crate) fn family_key(f: &RefactorFamily) -> u64 {
-    let mut members: Vec<_> = f
-        .locations
-        .iter()
-        .map(BorrowedMemberKey::from_location)
-        .collect();
-    members.sort_unstable();
-    let mut h = crate::fnv::OFFSET_BASIS;
-    let mut mix = |bytes: &[u8]| {
-        for &b in bytes {
-            h = crate::fnv::mix(h, b as u64);
-        }
-        h = crate::fnv::mix(h, 0xff); // field separator
-    };
-    for member in members {
-        member.mix_into(&mut mix);
-    }
-    h
-}
 
 pub(crate) fn family_id(f: &RefactorFamily) -> String {
     format_key(family_key(f))
@@ -73,93 +53,10 @@ pub(crate) struct MemberKey {
     pub reason_code: Option<String>,
 }
 
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-struct BorrowedMemberKey<'a> {
-    file: &'a str,
-    lang: Option<&'a str>,
-    start_line: Option<u32>,
-    end_line: Option<u32>,
-    kind: Option<&'a str>,
-    name: &'a str,
-    is_fragment: Option<bool>,
-    fragment_kind: Option<&'a str>,
-    reason_code: Option<&'a str>,
-}
-
-impl<'a> BorrowedMemberKey<'a> {
-    fn from_location(loc: &'a Loc) -> Self {
-        Self {
-            file: &loc.file,
-            lang: Some(&loc.lang),
-            start_line: Some(loc.start_line),
-            end_line: Some(loc.end_line),
-            kind: Some(unit_kind_name(loc.kind)),
-            name: loc.name.as_deref().unwrap_or_default(),
-            is_fragment: Some(loc.is_fragment),
-            fragment_kind: loc.fragment_kind.map(fragment_kind_name),
-            reason_code: loc.reason_code,
-        }
-    }
-
-    fn from_member_key(member: &'a MemberKey) -> Self {
-        Self {
-            file: &member.file,
-            lang: member.lang.as_deref(),
-            start_line: member.start_line,
-            end_line: member.end_line,
-            kind: member.kind.as_deref(),
-            name: &member.name,
-            is_fragment: member.is_fragment,
-            fragment_kind: member.fragment_kind.as_deref(),
-            reason_code: member.reason_code.as_deref(),
-        }
-    }
-
-    fn mix_into(&self, mix: &mut impl FnMut(&[u8])) {
-        mix(self.file.as_bytes());
-        mix_opt_str(mix, self.lang);
-        mix_opt_u32(mix, self.start_line);
-        mix_opt_u32(mix, self.end_line);
-        mix_opt_str(mix, self.kind);
-        mix(self.name.as_bytes());
-        mix_opt_bool(mix, self.is_fragment);
-        mix_opt_str(mix, self.fragment_kind);
-        mix_opt_str(mix, self.reason_code);
-    }
-}
-
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct AcceptedMember {
     pub key: MemberKey,
     pub source_digest: String,
-}
-
-fn mix_opt_str(mix: &mut impl FnMut(&[u8]), value: Option<&str>) {
-    match value {
-        Some(value) => {
-            mix(b"some");
-            mix(value.as_bytes());
-        }
-        None => mix(b"none"),
-    }
-}
-
-fn mix_opt_u32(mix: &mut impl FnMut(&[u8]), value: Option<u32>) {
-    match value {
-        Some(value) => {
-            mix(b"some");
-            mix(&value.to_le_bytes());
-        }
-        None => mix(b"none"),
-    }
-}
-
-fn mix_opt_bool(mix: &mut impl FnMut(&[u8]), value: Option<bool>) {
-    match value {
-        Some(true) => mix(b"true"),
-        Some(false) => mix(b"false"),
-        None => mix(b"none"),
-    }
 }
 
 fn member_key_from_location(loc: &Loc) -> MemberKey {
@@ -201,33 +98,6 @@ fn fragment_kind_name(kind: nose_detect::FragmentKind) -> &'static str {
     }
 }
 
-pub(crate) fn member_id(loc: &Loc) -> String {
-    format_key(member_key_hash_borrowed(&BorrowedMemberKey::from_location(
-        loc,
-    )))
-}
-
-fn member_key_hash(member: &MemberKey) -> u64 {
-    member_key_hash_borrowed(&BorrowedMemberKey::from_member_key(member))
-}
-
-fn member_key_hash_borrowed(member: &BorrowedMemberKey<'_>) -> u64 {
-    let mut h = crate::fnv::OFFSET_BASIS;
-    let mut mix = |bytes: &[u8]| {
-        for &b in bytes {
-            h = crate::fnv::mix(h, b as u64);
-        }
-        h = crate::fnv::mix(h, 0xff);
-    };
-    member.mix_into(&mut mix);
-    h
-}
-
-#[cfg(test)]
-fn member_keys(f: &RefactorFamily) -> Vec<MemberKey> {
-    f.locations.iter().map(member_key_from_location).collect()
-}
-
 pub(crate) fn accepted_members(
     f: &RefactorFamily,
     sources: &mut SourceDigests,
@@ -244,11 +114,11 @@ pub(crate) fn accepted_members(
 }
 
 pub(crate) struct Baseline {
-    pub keys: HashSet<u64>,
     pub entries: Vec<BaselineEntry>,
-    pub entries_by_key: HashMap<u64, Vec<usize>>,
     /// The version of nose that wrote the file, if it was recorded.
     pub written_by: Option<String>,
+    /// How the accepted duplicates were found, if it was recorded.
+    pub analysis: Option<AnalysisSettings>,
 }
 
 pub(crate) struct BaselineEntry {
@@ -265,6 +135,8 @@ struct BaselineFile {
     /// Versions up to 0.22.1 did not write it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nose_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    analysis: Option<AnalysisSettings>,
     families: Vec<Entry>,
 }
 
@@ -318,8 +190,7 @@ impl MemberEntry {
         }
     }
 
-    fn from_accepted_member(member: AcceptedMember) -> Self {
-        let id = format_key(member_key_hash(&member.key));
+    fn new(id: String, member: AcceptedMember) -> Self {
         Self {
             id,
             source_digest: member.source_digest,
@@ -393,16 +264,10 @@ pub(crate) fn load(path: &Path) -> Result<Baseline> {
             Ok(BaselineEntry { key, members })
         })
         .collect::<Result<Vec<_>>>()?;
-    let keys = entries.iter().map(|e| e.key).collect();
-    let mut entries_by_key: HashMap<u64, Vec<usize>> = HashMap::new();
-    for (index, entry) in entries.iter().enumerate() {
-        entries_by_key.entry(entry.key).or_default().push(index);
-    }
     Ok(Baseline {
-        keys,
         entries,
-        entries_by_key,
         written_by: file.nose_version,
+        analysis: file.analysis,
     })
 }
 
@@ -410,6 +275,7 @@ pub(crate) fn load(path: &Path) -> Result<Baseline> {
 pub(crate) fn write(
     path: &Path,
     families: &[RefactorFamily],
+    analysis: AnalysisSettings,
     note_of: impl Fn(&RefactorFamily) -> String,
 ) -> Result<()> {
     let mut sources = SourceDigests::default();
@@ -419,9 +285,12 @@ pub(crate) fn write(
             Ok(Entry {
                 id: family_id(f),
                 note: note_of(f),
-                members: accepted_members(f, &mut sources)?
-                    .into_iter()
-                    .map(MemberEntry::from_accepted_member)
+                members: f
+                    .locations
+                    .iter()
+                    .map(member_id)
+                    .zip(accepted_members(f, &mut sources)?)
+                    .map(|(id, member)| MemberEntry::new(id, member))
                     .collect(),
             })
         })
@@ -432,6 +301,7 @@ pub(crate) fn write(
         tool: TOOL.to_owned(),
         baseline_kind: BASELINE_KIND.to_owned(),
         nose_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+        analysis: Some(analysis),
         families: entries,
     };
     let mut json = serde_json::to_string_pretty(&file)?;

@@ -194,9 +194,18 @@ impl IgnoreSet {
     }
 
     pub(crate) fn match_family(&self, family: &RefactorFamily) -> Option<IgnoreMatch> {
+        // An entry may still name the id that an older version gave.
+        let ids = if self.entries.iter().any(|entry| entry.family_id.is_some()) {
+            vec![
+                baseline::family_key(family),
+                baseline::legacy_family_key(family),
+            ]
+        } else {
+            Vec::new()
+        };
         self.entries
             .iter()
-            .find_map(|entry| entry.match_family(family))
+            .find_map(|entry| entry.match_family(family, &ids))
     }
 
     pub(crate) fn summary(&self, ignored_families: usize) -> IgnoreSummary<'_> {
@@ -281,11 +290,8 @@ impl Entry {
             .is_some_and(|date| date < today)
     }
 
-    fn match_family(&self, family: &RefactorFamily) -> Option<IgnoreMatch> {
-        if self
-            .family_id
-            .is_some_and(|family_id| family_id != baseline::family_key(family))
-        {
+    fn match_family(&self, family: &RefactorFamily, ids: &[u64]) -> Option<IgnoreMatch> {
+        if self.family_id.is_some_and(|id| !ids.contains(&id)) {
             return None;
         }
 

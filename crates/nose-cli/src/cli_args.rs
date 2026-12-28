@@ -189,7 +189,7 @@ pub(crate) enum Cmd {
         /// Print the effective analysis settings and their config source, then exit.
         #[arg(long, conflicts_with = "watch")]
         show_config: bool,
-        /// CI gate — exit non-zero when default-surface families are reported: `any`, or
+        /// CI gate — exit with 1 (2 is an error) when default-surface families are reported: `any`, or
         /// `new` (only new/changed vs `--baseline`).
         #[arg(long, value_name = "WHAT")]
         fail_on: Option<FailOn>,

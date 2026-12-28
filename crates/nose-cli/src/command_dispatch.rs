@@ -262,15 +262,22 @@ fn cmd_verify(args: VerifyArgs) -> Result<()> {
     // trips this gate.
     if let Some(budget) = max_violations {
         if !oracle.canon_violations.is_empty() {
-            anyhow::bail!(
-                "verify gate: {} canon-preservation violations",
-                oracle.canon_violations.len()
-            );
+            let found = oracle.canon_violations.len();
+            fail_gate(&format!(
+                "verify gate: {found} canon-preservation violations"
+            ));
         }
         if n_violations > budget {
-            anyhow::bail!("verify gate: {n_violations} false merges exceed the budget of {budget}");
+            fail_gate(&format!(
+                "verify gate: {n_violations} false merges exceed the budget of {budget}"
+            ));
         }
         println!("\nGATE: {n_violations} ≤ {budget} false merges — OK ✓");
     }
     Ok(())
+}
+
+fn fail_gate(message: &str) -> ! {
+    eprintln!("Error: {message}");
+    std::process::exit(1);
 }

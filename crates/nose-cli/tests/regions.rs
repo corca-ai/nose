@@ -111,7 +111,7 @@ fn query_keys_bind_analyzed_bytes_across_clean_cold_warm_and_leaf_edit() {
     let after = query(&project, &["--cache-dir", "cache"]);
     assert_same_analysis(&after, &query(&project, &[]));
     assert_eq!(family(&after)["review_key"], before["review_key"]);
-    assert_ne!(family(&after)["id"], before["id"]);
+    assert_eq!(family(&after)["id"], before["id"]);
     std::fs::rename(project.0.join("a.py"), project.0.join("moved.py")).unwrap();
     assert_eq!(
         family(&query(&project, &["--cache-dir", "cache"]))["review_key"],

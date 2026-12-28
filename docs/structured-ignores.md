@@ -99,12 +99,17 @@ matching directory; `/vendor/` anchors that directory to a relative base.
 ## Family IDs
 
 `family_id` is the same 16-hex family handle recorded in baselines. It is derived from the sorted
-reported location identities: displayed file path, language, start/end line span,
-unit kind, symbol name, and fragment proof metadata. That makes IDs unique for
-distinct reported families in one run, including hidden exact fragments that
-share the same file and enclosing symbol but live on nearby lines. It also means
-IDs intentionally change when a copy is added, removed, renamed, moved, or when
-the reported span changes.
+identities of the reported locations: displayed file path, language, unit kind, symbol name,
+fragment proof metadata and the source itself. If a file has the same source at several places,
+their order tells them apart. That makes IDs unique for distinct reported families in one run.
+
+Line numbers are not part of an ID, so an entry stays valid when lines are added or removed
+elsewhere in the file. An ID intentionally changes when the source of a copy is edited, when a
+copy is added or removed, and when its file or symbol is renamed: the decision is then due for
+another look.
+
+Versions up to 0.22.1 derived IDs from line numbers. Entries with such an ID still apply as long
+as the lines are the same, so replace them with the new ID when convenient.
 
 Baseline comparison also records member source digests, so it can keep reshaped
 accepted families hidden and classify edited accepted members as `changed`.

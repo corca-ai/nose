@@ -169,6 +169,7 @@ fn finish_query_dataset(
     let mut families = time_stage("settle_covered", || {
         settle_covered(families, &settings, &mut source_facts)
     });
+    crate::baseline::number_occurrences(&mut families);
     if finalize_cache {
         time_stage("cache_commit", || cache::finish_query_run(line_context));
     }

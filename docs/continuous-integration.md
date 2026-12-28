@@ -22,7 +22,13 @@ commands: rerun acceptance explicitly after choosing the work policy.
 
 ## The `--fail-on any` gate
 
-`--fail-on any` makes nose exit non-zero if any family is reported on the **default
+| exit status | meaning |
+|---|---|
+| 0 | nose did its work, and a requested gate passed |
+| 1 | a requested gate (`--fail-on`) found something |
+| 2 | nose could not do its work: a wrong option or path, a missing or malformed file |
+
+`--fail-on any` makes nose exit with 1 if any family is reported on the **default
 surface** (after filters) — families held back below that surface, visible only under
 `all`, never trip the gate. See [the default surface](usage.md#the-default-surface).
 **A gate should pin `--mode` explicitly** rather than ride the default: the default mix
@@ -144,7 +150,10 @@ member identity and a source digest next to an auditable note. Later runs hide a
 current family only when every current member is already accepted with the same
 digest. That means a family can reshape — for example, a three-copy accepted
 family becomes an accepted two-copy family — without firing the gate, while an
-edited member is reported again as `changed`. A family is hidden too if every line
+edited member is reported again as `changed`. Lines that are added or removed around a
+copy do not matter: nose finds accepted source again elsewhere in its file. It counts the
+copies, so one more copy in the same file is reported. A copy that moves to another file, or
+whose file is renamed, is reported as well. A family is hidden too if every line
 of it lies in accepted members whose source is unchanged: its duplication was
 there when the baseline was written. One line that was not accepted, such as in a
 further copy, is enough to report it. Run without `--baseline` to see all families.
@@ -154,12 +163,14 @@ fail after an upgrade without a change of the code. The baseline records the
 `nose_version` that wrote it, and the failure message says if it was another one.
 Review what is new, then write the baseline again with the new version.
 
-The family id is still the `id=` handle and remains span- and path-sensitive (see
-[structured-ignores › Family IDs](structured-ignores.md#family-ids)), but the
-baseline decision is digest-backed: families made of accepted, unchanged source are `unchanged`,
+The family id is the `id=` handle (see
+[structured-ignores › Family IDs](structured-ignores.md#family-ids)). The baseline does not
+depend on it, its decision is digest-backed: families made of accepted, unchanged source are `unchanged`,
 accepted-plus-new members are `changed`, missing accepted families are
 `resolved`, and unmatched current families are `new`. Baselines are valid for
-the detection mode they were written under, so pin `--mode` in CI and regenerate
+the settings they were written under. The file records them as `analysis` (paths, modes,
+excludes and size limits), and the failure message names the ones that differ now. So pin
+`--mode` in CI and regenerate
 the baseline deliberately (re-run `--write-baseline`) when you've paid down
 duplication and want the lower bar locked in — it's a ratchet.
 

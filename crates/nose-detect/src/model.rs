@@ -49,6 +49,10 @@ pub struct Loc {
     pub source_region: Option<nose_il::SourceRegion>,
     #[serde(skip)]
     pub analysis_digest: Option<nose_il::ContentDigest>,
+    /// How many places of this file with the same source come before this one. It tells them apart
+    /// without a line number, which changes with every line that is added above.
+    #[serde(skip)]
+    pub occurrence: u32,
     /// Original bytes selected by a shared computation, including inlined callees.
     #[serde(skip)]
     pub shared_source_region: Option<nose_il::SourceRegion>,
@@ -179,6 +183,7 @@ impl Loc {
             end_line: source_span.end_line,
             source_region: None,
             analysis_digest: None,
+            occurrence: 0,
             shared_source_region: None,
             convention_path: None,
             lang,

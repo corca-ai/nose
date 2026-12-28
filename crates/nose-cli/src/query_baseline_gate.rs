@@ -1,20 +1,23 @@
-use crate::baseline;
+use crate::baseline::{self, AnalysisSettings};
 use crate::baseline_comparison::{BaselineComparison, BaselineStatus};
 use crate::cli_args::QueryArgs;
 use crate::ignores;
+use crate::query_dataset::QuerySettings;
 use crate::query_opportunities::family_hint;
 use crate::query_options::{DetectionChannels, FailOn};
 use anyhow::{Context, Result};
 
 pub(crate) fn write_query_baseline(
     args: &QueryArgs,
+    settings: &QuerySettings,
     families: &[nose_detect::RefactorFamily],
 ) -> Result<()> {
     let path = args
         .baseline
         .as_ref()
         .expect("--write-baseline requires --baseline");
-    baseline::write(path, families, family_hint)
+    let analysis = AnalysisSettings::of(args, settings);
+    baseline::write(path, families, analysis, family_hint)
         .with_context(|| format!("writing baseline {}", path.display()))?;
     if args.format == crate::query_options::ReportFormat::Json {
         println!(
@@ -37,13 +40,18 @@ pub(crate) fn write_query_baseline(
 /// `--baseline` is set. (`--write-baseline` is handled earlier, before this runs.)
 pub(crate) fn apply_query_baseline(
     args: &QueryArgs,
+    settings: &QuerySettings,
     families: &mut Vec<nose_detect::RefactorFamily>,
 ) -> Result<Option<BaselineComparison>> {
     let Some(path) = args.baseline.as_ref() else {
         return Ok(None);
     };
     let accepted = baseline::load(path)?;
-    let comparison = BaselineComparison::new(path, &accepted, families)?;
+    let other_settings = accepted.analysis.as_ref().map_or_else(Vec::new, |before| {
+        before.changes_to(&AnalysisSettings::of(args, settings))
+    });
+    let mut comparison = BaselineComparison::new(path, accepted, families)?;
+    comparison.other_settings = other_settings;
     families.retain(|f| {
         !comparison
             .suppressed_keys
@@ -61,7 +69,7 @@ pub(crate) fn compare_since(
     families: &[nose_detect::RefactorFamily],
 ) -> Result<BaselineComparison> {
     let snapshot = baseline::load(std::path::Path::new(path))?;
-    BaselineComparison::new(std::path::Path::new(path), &snapshot, families)
+    BaselineComparison::new(std::path::Path::new(path), snapshot, families)
 }
 
 /// A family's status against a `since=` snapshot: `new`/`changed` (in the comparison) or
@@ -125,6 +133,13 @@ pub(crate) fn query_gate_failure(
                  unchanged and only the analysis better.\n      Review the findings, then accept \
                  them with --write-baseline.",
                 env!("CARGO_PKG_VERSION")
+            ));
+        }
+        if !comparison.other_settings.is_empty() {
+            message.push_str(&format!(
+                "\nnote: this baseline was written with other settings ({}).\n      Use the same \
+                 ones in both commands.",
+                comparison.other_settings.join("; ")
             ));
         }
         return Some(message);

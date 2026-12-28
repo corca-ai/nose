@@ -36,6 +36,7 @@ fn fragment_loc(start_line: u32) -> Loc {
     Loc {
         source_region: None,
         analysis_digest: None,
+        occurrence: 0,
         shared_source_region: None,
         convention_path: None,
         file: "src/main/java/example/DateUtils.java".to_owned(),
@@ -101,35 +102,4 @@ fn baseline_member_kind_names_match_wire_serialization() {
             serde_json::to_value(kind).unwrap().as_str().unwrap()
         );
     }
-}
-
-#[test]
-fn borrowed_member_keys_match_owned_baseline_identity() {
-    let family = fragment_family(&[937, 866, 902]);
-    let loc = &family.locations[0];
-    let owned = member_key_from_location(loc);
-
-    assert_eq!(
-        member_id(loc),
-        format_key(member_key_hash(&owned)),
-        "fast member ids must stay identical to the owned baseline key"
-    );
-
-    let mut members = member_keys(&family);
-    members.sort_unstable();
-    let mut h = crate::fnv::OFFSET_BASIS;
-    let mut mix = |bytes: &[u8]| {
-        for &b in bytes {
-            h = crate::fnv::mix(h, b as u64);
-        }
-        h = crate::fnv::mix(h, 0xff);
-    };
-    for member in &members {
-        BorrowedMemberKey::from_member_key(member).mix_into(&mut mix);
-    }
-    assert_eq!(
-        family_key(&family),
-        h,
-        "fast family ids must preserve owned member ordering and hashing"
-    );
 }

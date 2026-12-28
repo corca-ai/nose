@@ -71,6 +71,7 @@ pub(crate) fn build_divergence_families(
     if settings.channels.abstraction_only() {
         families.retain(|family| family.abstraction_witness.is_some());
     }
+    crate::baseline::number_occurrences(&mut families);
     time_stage("cache_commit", || cache::finish_query_run(line_context));
     Ok((families, opts, retained_normalized))
 }

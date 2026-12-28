@@ -10,8 +10,18 @@ break.
   fail after the upgrade although your code is the same. Review what is new, then write the baseline
   again with `--write-baseline`. The order of the list changes as well.
 - Keep a family accepted if every line of it is source that a baseline has accepted and nobody has
-  changed, also if another version of nose groups it differently. A baseline now also records the version that wrote it, and `--fail-on new` says if it was another
-  one. Existing files stay valid.
+  changed, also if another version of nose groups it differently. A baseline now also records the
+  version that wrote it, and `--fail-on new` says if it was another one. Existing files stay valid.
+- Keep accepted duplicates accepted when their lines move. One line added at the top of a file used
+  to make `--fail-on new` report all of its duplicates again. Existing baselines work without being
+  written again. One more copy in the same file is still reported.
+- Family ids now stand for the source and no longer for line numbers, so an entry of
+  `nose.ignore.json` stays valid when lines are added above. All ids are different from before.
+  Entries with an old id still apply as long as the lines are the same.
+- Exit with 2 instead of 1 if nose cannot do its work, such as for a missing baseline or a wrong
+  path. 1 now always means that a requested gate found something.
+- Record the settings of the analysis in a baseline, and name the ones that differ if
+  `--fail-on new` fails.
 - Bind self-duplication approvals to region content and ownership instead of
   source positions. Unrelated line shifts retain approval; changed bodies need
   review even at unchanged positions. Keep new, missing and budget checks.

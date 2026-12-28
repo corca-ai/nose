@@ -170,7 +170,6 @@ def member(value):\n    return value in VALUES\n",
 fn recall_loss_report_ratchets_representative_admission_buckets() {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let paths = [
-        "crates/nose-cli/src/baseline.rs",
         "crates/nose-cli/src/recall_loss_report.rs",
         "crates/nose-cli/src/oracle_gate.rs",
         "crates/nose-detect/src/model.rs",
@@ -189,6 +188,11 @@ fn command_paths(paths: &[PathBuf]) -> Vec<String> {\n\
     paths.iter().map(|p| p.join(&mut SCRATCH).display().to_string()).collect()\n\
 }\n",
     );
+    report_dir.write(
+        "family_ids.rs",
+        "fn keys(f: &Family) -> Vec<Key> {\n    f.places.iter().map(key_of).collect()\n}\n\n\
+fn format_key(key: u64) -> String {\n    format!(\"{key:016x}\")\n}\n",
+    );
     let report_path = report_dir.path().join("recall-loss.json");
     let mut args = vec!["verify"];
     let path_strings = paths
@@ -206,6 +210,8 @@ fn command_paths(paths: &[PathBuf]) -> Vec<String> {\n\
         .join("callee_identity.py")
         .display()
         .to_string();
+    let family_ids_path = report_dir.path().join("family_ids.rs");
+    args.push(family_ids_path.to_str().unwrap());
     args.push(callee_identity_path.as_str());
     args.push(hof_callback_path.as_str());
     args.extend([

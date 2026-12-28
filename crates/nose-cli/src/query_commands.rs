@@ -169,7 +169,7 @@ pub(super) fn activate_query_families(
     args: &QueryArgs,
     dataset: &mut QueryDataset,
 ) -> Result<Option<BaselineComparison>> {
-    let baseline_comparison = apply_query_baseline(args, &mut dataset.families)?;
+    let baseline_comparison = apply_query_baseline(args, &dataset.settings, &mut dataset.families)?;
     let ignore_set = dataset.settings.ignore_set.take();
     dataset.families =
         partition_ignored(std::mem::take(&mut dataset.families), ignore_set.as_ref());
@@ -416,7 +416,7 @@ fn run_regular_query(args: QueryArgs, terms: &[String], q: &Query, path_arg: &st
     );
     let mut dataset = build_query_dataset(&args, &paths_as_refs(&args.paths), terms)?;
     if args.write_baseline {
-        return write_query_baseline(&args, &dataset.families);
+        return write_query_baseline(&args, &dataset.settings, &dataset.families);
     }
     let baseline_comparison = time_stage("query_activate", || {
         activate_query_families(&args, &mut dataset)

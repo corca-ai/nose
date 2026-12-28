@@ -49,8 +49,9 @@ are excluded. Keys can be shared by different occurrences and different
 families, including graphs whose equal-content vertices cannot be distinguished.
 They are content/evidence classes, not graph-isomorphism or lineage identifiers.
 
-Existing family/member IDs, baseline matching, structured ignores, and SARIF
-identities retain their contracts. A changed member multiplicity changes the
+Family and member IDs name occurrences: they bind the file path and which of several equal
+places is meant, which these keys leave out. Baseline matching, structured ignores, and SARIF
+use the IDs or their own digests, not these keys. A changed member multiplicity changes the
 review key; replacing a member with indistinguishable content/evidence need not.
 Test/production scope is a separate review condition, not a path hidden in the key.
 Consumers must check the actual target relation and their scope policy before
