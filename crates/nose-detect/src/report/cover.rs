@@ -5,7 +5,7 @@
 //! once the source lines are compared. A family that the default list does not show must not hide
 //! one that it would show, so ranking hands on such candidates and `settle_covered` decides.
 use super::{ranking::covers, RefactorFamily};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 /// The part a family plays between ranking and [`settle_covered`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,16 +36,18 @@ pub fn settle_covered(
     let (mut settled, inner): (Vec<_>, Vec<_>) = families
         .into_iter()
         .partition(|family| !matches!(family.cover, Cover::Inner(_)));
-    let below_default = settled
+    let shown_outer = settled
         .iter()
         .filter_map(|family| match family.cover {
-            Cover::Outer(id) if !is_default(family) => Some(id),
+            Cover::Outer(id) if is_default(family) => Some((id, family)),
             _ => None,
         })
-        .collect::<FxHashSet<_>>();
+        .collect::<FxHashMap<_, _>>();
     let returning = inner.into_iter().filter(|family| {
-        matches!(family.cover, Cover::Inner(id) if below_default.contains(&id))
-            && is_default(family)
+        // The outer family may cover less than when it was ranked, see `CopiedBody`.
+        let covered = matches!(family.cover, Cover::Inner(id)
+            if shown_outer.get(&id).is_some_and(|outer| covers(outer, family)));
+        !covered && is_default(family)
     });
     let returning = returning.collect::<Vec<_>>();
     if !returning.is_empty() {
@@ -106,6 +108,14 @@ mod tests {
         let inner = pair(Cover::Inner(0), (5, 24), (5, 24), 1);
         assert_eq!(settled(vec![outer(1), inner.clone()]), [(1, 40)]);
         assert_eq!(settled(vec![outer(30), inner]), [(1, 40), (5, 24)]);
+    }
+
+    #[test]
+    fn a_family_that_was_narrowed_hides_nothing_outside_of_it() {
+        let outer = pair(Cover::Outer(0), (1, 20), (1, 20), 1);
+        let inner = |start, end| pair(Cover::Inner(0), (start, end), (start, end), 1);
+        let families = vec![outer, inner(25, 38), inner(2, 12)];
+        assert_eq!(settled(families), [(1, 20), (25, 38)]);
     }
 
     #[test]

@@ -73,6 +73,7 @@ fn weight_shared_lines(
         return;
     }
     let mut lines = FileLineCache::default();
+    narrow_shallow_copies(families, &mut lines);
     if let Some(context) = cached {
         let (mut idf, mut stats, mut changed_lines, mut file_count, complete) =
             cached_line_idf(context, false);
@@ -135,5 +136,30 @@ fn weight_shared_lines(
         f.shared_weight = s.rank_lines.len() as f64 * gate;
         f.params = s.params;
         f.display_params = Some(s.display_params);
+    }
+}
+
+/// A copied run from the header of a function into its body is shown as all of the function, which is
+/// right if the functions are alike apart from a few places. If they have too little in common, the
+/// family would leave the default list, so show the copied body alone.
+fn narrow_shallow_copies(families: &mut [nose_detect::RefactorFamily], lines: &mut FileLineCache) {
+    let mut is_shallow = |family: &mut nose_detect::RefactorFamily| {
+        if let Some(shared) = shared_lines_of(&family.locations, lines) {
+            family.shared_lines = shared.display;
+            family.params = shared.params;
+        }
+        family.actionability_reason().is_some()
+    };
+    for family in families {
+        let mut locations = family.locations.iter();
+        if locations.all(|loc| loc.copied_body.is_some()) && is_shallow(family) {
+            let mut narrow = family.clone();
+            for loc in &mut narrow.locations {
+                loc.narrow_to_copied_body();
+            }
+            if !is_shallow(&mut narrow) {
+                *family = narrow;
+            }
+        }
     }
 }

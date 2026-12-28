@@ -254,3 +254,40 @@ fn query_base_missing_base_ref_fails_clearly() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Tests that start with the same lines and go on differently, with a common line here and there. A
+/// helper for all of the function would be mostly parameters, but the start is a real copy.
+#[test]
+fn a_copied_start_of_different_functions_is_on_the_default_list() {
+    let project = TempProject::new("copied_body");
+    let function = |name: &str| {
+        let own: String = (0..20)
+            .map(|k| format!("  {name}{k}.{name}(\"{name}\", {k});\n  t.next();\n"))
+            .collect();
+        format!(
+            "test(\"{name}\", async t => {{\n  const server = await createServer(t);\n  let count = 0;\n  server.post(\"/\", async (request, response) => {{\n    count++;\n    const body = await parse(request);\n    log(body.size, count);\n    response.json(body);\n  }});\n  await server.start(count);\n{own}}});\n"
+        )
+    };
+    for name in ["alpha", "beta", "gamma"] {
+        project.write(&format!("{name}.js"), &function(name));
+    }
+    let json = query_json(&run(&[
+        "query",
+        project.path().to_str().unwrap(),
+        "top=0",
+        "--format",
+        "json",
+    ]));
+    let places: Vec<_> = query_families(&json)
+        .iter()
+        .flat_map(|family| family["locations"].as_array().unwrap())
+        .map(|place| {
+            (
+                place["start"].as_u64().unwrap(),
+                place["end"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    // The call on line 11 is the same up to its name.
+    assert_eq!(places, [(2, 11); 3], "{json}");
+}

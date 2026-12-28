@@ -58,8 +58,12 @@ break.
 - Find a copy that starts within another copy, and keep copies of a part of a function apart from
   copies of all of it. Both used to end up in one family of places with little in common, which
   the default list leaves out.
-- The default list holds more families than before, about a quarter more in 18 projects, so
+- The default list holds more families than before, about a third more in 18 projects, so
   `--fail-on any` can fail where it passed.
+- Show only the copied lines of functions that start alike and go on differently. Such a family used
+  to cover all of the functions, and the default list left it out for having too little in common.
+- Rank copies of two or three lines, such as constructors, lower. The order counts the lines that a
+  helper saves, and now leaves out the two that the helper needs itself.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.

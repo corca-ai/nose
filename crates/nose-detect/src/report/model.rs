@@ -168,6 +168,9 @@ impl RefactorFamily {
     ///   diff, yet these are real Type-4 clones — fall back to the structural estimate
     ///   `mean_lines × mean_score` so cross-language spread still ranks on its merits.
     ///
+    /// The helper has a signature and an end of its own, so two lines of what the copies share are
+    /// not saved. Without that, a constructor of three lines in many classes comes first.
+    ///
     /// Two cleanliness factors scale the result: a **parameter penalty** (each varying
     /// spot widens the helper signature) and, for same-language families, **tightness**
     /// — the fraction of each copy that is invariant (`shared_lines / rep_lines`).
@@ -175,6 +178,7 @@ impl RefactorFamily {
     /// (extract a 22-line helper and leave 360 unique lines at every site — barely a
     /// dedup); absolute shared lines alone can't tell them apart.
     pub fn extractability(&self) -> f64 {
+        const HELPER_LINES: f64 = 2.0;
         if self.languages == 1 && self.shared_lines == 0 {
             return 0.0;
         }
@@ -193,7 +197,10 @@ impl RefactorFamily {
                 .first()
                 .map_or(self.mean_lines, span_lines)
                 .max(1) as f64;
-            (self.shared_weight, (self.shared_weight / rep).min(1.0))
+            (
+                (self.shared_weight - HELPER_LINES).max(0.0),
+                (self.shared_weight / rep).min(1.0),
+            )
         };
         // Each extra parameter makes the helper's signature wider and the call sites
         // noisier; 1–2 is clean, a dozen means the "shared" code is mostly scaffolding.

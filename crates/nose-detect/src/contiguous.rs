@@ -178,6 +178,9 @@ pub(in crate::contiguous) struct LocSeed {
     /// Lines the run itself occupies, which size gates measure.
     lines: u32,
     source_lines: (u32, u32),
+    /// First line, last line and lines of the run without the header of a function that it starts
+    /// with and does not end.
+    body: Option<(u32, u32, u32)>,
 }
 
 impl LocSeed {
@@ -193,18 +196,28 @@ impl LocSeed {
             sem: self.sem,
             span_tokens: self.sem,
         });
-        loc.enclosing_unit =
-            boundaries::enclosing(&s.containers, &s.path, self.start_line, self.end_line);
+        let enclosing = |start, end| boundaries::enclosing(&s.containers, &s.path, start, end);
+        let region = |start, end| {
+            let source = s.source.as_ref();
+            source.and_then(|source| source.line_region(start, end))
+        };
+        loc.enclosing_unit = enclosing(self.start_line, self.end_line);
         loc.in_test_module = boundaries::in_tests(
             &s.containers,
             &s.test_spans,
             (self.start_line, self.end_line),
         );
-        loc.source_region = s
-            .source
-            .as_ref()
-            .and_then(|source| source.line_region(self.source_lines.0, self.source_lines.1));
+        loc.source_region = region(self.source_lines.0, self.source_lines.1);
         loc.span_lines = self.lines;
+        loc.copied_body = self.body.map(|(start_line, end_line, span_lines)| {
+            Box::new(crate::CopiedBody {
+                start_line,
+                end_line,
+                span_lines,
+                source_region: region(start_line, end_line),
+                enclosing_unit: enclosing(start_line, end_line),
+            })
+        });
         loc
     }
 }
@@ -246,6 +259,7 @@ fn loc_seed(
             lo.max(usize::from(streams[stream].root_is_module)),
             hi,
         ),
+        body: range.body_lines(&streams[stream], lo, hi),
     }
 }
 

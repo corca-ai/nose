@@ -47,6 +47,7 @@ fn fragment_loc(start_line: u32) -> Loc {
         name: None,
         sem: 1,
         span_lines: 1,
+        copied_body: None,
         span_tokens: 4,
         is_fragment: true,
         fragment_kind: Some(FragmentKind::ExprEffect),

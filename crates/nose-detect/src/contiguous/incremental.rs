@@ -20,6 +20,7 @@ struct StoredLocSeed {
     sem: usize,
     lines: u32,
     source_lines: (u32, u32),
+    body: Option<(u32, u32, u32)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -264,6 +265,7 @@ fn store_component(
                 sem: loc.sem,
                 lines: loc.lines,
                 source_lines: loc.source_lines,
+                body: loc.body,
             })
             .collect(),
         pairs: pairs
@@ -288,6 +290,7 @@ fn restore_component(
                 sem: loc.sem,
                 lines: loc.lines,
                 source_lines: loc.source_lines,
+                body: loc.body,
             })
         })
         .collect::<Option<Vec<_>>>()?;

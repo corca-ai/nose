@@ -63,8 +63,8 @@ pub use fragment::{
 };
 pub use incremental::{IncrementalDetectionState, IncrementalDetectionStats};
 pub use model::{
-    AbstractionHole, AbstractionWitness, ConnectedWitness, Dump, DupPair, EnclosingUnit,
-    EquivalenceWitness, Group, LineSpan, Loc, LocInit, Metrics, Report, UnitLoc,
+    AbstractionHole, AbstractionWitness, ConnectedWitness, CopiedBody, Dump, DupPair,
+    EnclosingUnit, EquivalenceWitness, Group, LineSpan, Loc, LocInit, Metrics, Report, UnitLoc,
 };
 pub use options::{DetectOptions, DetectionPlan, InvalidDetectOptions};
 pub use orchestration::{

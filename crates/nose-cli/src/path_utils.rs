@@ -40,7 +40,9 @@ pub(crate) fn map_loc_paths(loc: &mut nose_detect::Loc, rewrite: impl Fn(&str) -
     if let Some(file) = rewrite(&loc.file) {
         loc.file = file;
     }
-    if let Some(parent) = &mut loc.enclosing_unit {
+    let body = loc.copied_body.as_mut();
+    let in_body = body.and_then(|body| body.enclosing_unit.as_mut());
+    for parent in loc.enclosing_unit.as_mut().into_iter().chain(in_body) {
         if let Some(file) = rewrite(&parent.file) {
             parent.file = file;
             parent.refresh_unit_key();

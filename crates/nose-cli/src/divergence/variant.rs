@@ -452,6 +452,7 @@ mod tests {
             name: Some(name.to_string()),
             sem: 1,
             span_lines: 2,
+            copied_body: None,
             span_tokens: 2,
             is_fragment: false,
             fragment_kind: None,

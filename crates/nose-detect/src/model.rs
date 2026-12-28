@@ -26,6 +26,16 @@ impl EnclosingUnit {
     }
 }
 
+/// The lines of a copied run without the header of the function it starts with.
+#[derive(Clone)]
+pub struct CopiedBody {
+    pub start_line: u32,
+    pub end_line: u32,
+    pub span_lines: u32,
+    pub source_region: Option<nose_il::SourceRegion>,
+    pub enclosing_unit: Option<EnclosingUnit>,
+}
+
 #[derive(Serialize, Clone)]
 pub struct Loc {
     pub file: String,
@@ -58,6 +68,10 @@ pub struct Loc {
     /// Source lines this location occupies. Equals the `start_line..=end_line` range, except
     /// that a copy-paste run ending inside a container it opened counts only its own lines.
     pub span_lines: u32,
+    /// Set for a copied run that goes on from the header of a function or call into its body, but
+    /// not to its end. The location then covers all of the function.
+    #[serde(skip)]
+    pub copied_body: Option<Box<CopiedBody>>,
     /// Stable normalized-token span used by the detector's size gates.
     pub span_tokens: usize,
     /// Whether this location is an exact sub-function fragment rather than a whole
@@ -173,6 +187,7 @@ impl Loc {
             name,
             sem,
             span_lines: source_span.line_count(),
+            copied_body: None,
             span_tokens,
             is_fragment: false,
             fragment_kind: None,
@@ -183,6 +198,17 @@ impl Loc {
             shared_subdag: None,
             semantic_pack_near: Vec::new(),
             semantic_pack_external_exact: Vec::new(),
+        }
+    }
+
+    /// Cover the body of the copied run instead of all of the function it starts with.
+    pub fn narrow_to_copied_body(&mut self) {
+        if let Some(body) = self.copied_body.take() {
+            self.start_line = body.start_line;
+            self.end_line = body.end_line;
+            self.span_lines = body.span_lines;
+            self.source_region = body.source_region;
+            self.enclosing_unit = body.enclosing_unit;
         }
     }
 }

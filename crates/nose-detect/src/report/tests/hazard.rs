@@ -30,6 +30,21 @@ fn extractability_ranks_tight_over_bloated() {
 }
 
 #[test]
+fn many_tiny_copies_rank_below_a_few_real_ones() {
+    let family = |lines: u32, copies: usize| {
+        let place = |k| loc(&format!("m{k}/a.rb"), 1, lines, "ruby");
+        fam(1.0, lines, lines, 0, (0..copies).map(place).collect())
+    };
+    let constructors = family(3, 8);
+    let routines = family(12, 3);
+    assert!(routines.extractability() > constructors.extractability());
+    assert!(
+        constructors.extractability() > 0.0,
+        "small copies are still ranked"
+    );
+}
+
+#[test]
 fn hazard_inverts_extractability_on_text_similarity() {
     // The defining contract: same size and copy count, differing only in how much
     // text the copies share. `tight` is near-identical; `divergent` is the same

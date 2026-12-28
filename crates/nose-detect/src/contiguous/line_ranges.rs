@@ -36,6 +36,21 @@ impl LineRangeIndex {
         end.saturating_sub(start) + 1
     }
 
+    /// First line, last line and lines of the run without its first line, if something that opens
+    /// there, such as a function, goes on past the run.
+    pub(super) fn body_lines(&self, s: &Stream, lo: usize, hi: usize) -> Option<(u32, u32, u32)> {
+        let lo = lo.max(usize::from(s.root_is_module));
+        let limit = s.start.get(hi).copied()?;
+        let first = s.start.get(lo).copied()?;
+        let starts = s.start.get(lo..hi)?.iter();
+        let body = lo + starts.take_while(|&&line| line <= first).count();
+        let goes_on = s.end[lo..body].iter().any(|&end| end > limit);
+        (goes_on && body < hi).then(|| {
+            let (start, end) = self.line_span(s, body, hi);
+            (start, end, self.run_lines(s, body, hi))
+        })
+    }
+
     fn lines_until(&self, s: &Stream, lo: usize, hi: usize, limit: u32) -> (u32, u32) {
         if lo >= hi {
             return (0, 0);
@@ -70,6 +85,25 @@ mod tests {
     use crate::contiguous::{detect, tests::mk};
 
     #[test]
+    fn a_run_from_the_header_into_a_function_knows_its_body() {
+        // A function of 40 lines, of which the first ten are copied. A call opens on line 8 and
+        // ends on line 12.
+        let file = |path: &str, tail: std::ops::Range<u64>| {
+            let mut stream = mk(path, (0..10).chain(tail).collect());
+            stream.end[0] = 40;
+            stream.end[7] = 12;
+            stream
+        };
+        let files = [file("a.py", 100..130), file("b.py", 200..230)];
+        let group = &detect(&files, 10, 5, false).0[0];
+        let mut place = group.members[0].clone();
+        assert_eq!((place.start_line, place.end_line), (1, 40));
+        place.narrow_to_copied_body();
+        assert_eq!((place.start_line, place.end_line), (2, 12));
+        assert_eq!(place.span_lines, 9);
+    }
+
+    #[test]
     fn a_container_header_does_not_inflate_the_size_of_a_run() {
         // The first shared token opens a container that runs to the end of each file.
         let file = |path: &str, tail: u64, shared_lines: u32| {
@@ -98,7 +132,7 @@ mod tests {
             .map(|group| (group.members[0].span_lines, group.members[0].end_line))
             .collect::<Vec<_>>()
         };
-        // Navigation keeps the container's range; the size is that of the run.
+        // The location keeps the container's range; the size is that of the run.
         assert_eq!(sizes(7), [(7, 124)]);
         assert!(
             sizes(3).is_empty(),
