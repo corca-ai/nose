@@ -6,6 +6,8 @@
 //! (#437 unit-granularity experiment). Parsing is a deterministic, dependency-free line pass —
 //! no tree-sitter grammar — because the substrate is normalized text, not a fine AST.
 
+use crate::code::{classify_lines, LineKind};
+use crate::fingerprint::fnv1a;
 use crate::norm;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -34,15 +36,16 @@ pub struct Unit {
     pub norm: String,
     /// Concatenated fenced-code-block contents, kept separate from prose.
     pub code: String,
-    /// Chosen char-gram size for this unit's script.
-    pub gram: usize,
+    /// Hash of the text as a reader sees it, with code and link targets. Units with one value
+    /// are identical.
+    pub rendered: u64,
 }
 
 impl Unit {
     /// The character-n-gram shingle multiset over normalized prose — the substrate Stage-1
     /// fingerprints (MinHash / winnowing / containment) operate on.
     pub fn shingles(&self) -> Vec<String> {
-        norm::char_ngrams(&self.norm, self.gram)
+        norm::char_ngrams(&self.norm)
     }
 
     /// Word count of the normalized prose (used by length floors).
@@ -53,7 +56,8 @@ impl Unit {
 
 fn make_unit(path: &str, kind: UnitKind, start_line: u32, end_line: u32, raw: &str) -> Unit {
     let n = norm::normalize_text(raw, true);
-    let gram = norm::gram_size_for(&n);
+    let code = norm::extract_code(raw);
+    let rendered = fnv1a(&format!("{}\n{code}", norm::rendered_text(raw)));
     let heading = raw
         .lines()
         .next()
@@ -67,32 +71,34 @@ fn make_unit(path: &str, kind: UnitKind, start_line: u32, end_line: u32, raw: &s
         heading,
         raw: raw.to_string(),
         norm: n,
-        code: norm::extract_code(raw),
-        gram,
+        code,
+        rendered,
     }
 }
 
 /// Split a Markdown document into section units (or one Document unit if heading-free).
 pub fn split_units(path: &str, src: &str) -> Vec<Unit> {
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let lines: Vec<&str> = src.lines().collect();
     if lines.is_empty() {
         return Vec::new();
     }
     let heading_idx: Vec<usize> = lines
         .iter()
+        .zip(classify_lines(&lines))
         .enumerate()
-        .filter(|(_, l)| HEADING.is_match(l))
+        .filter(|(_, (l, kind))| *kind == LineKind::Prose && HEADING.is_match(l))
         .map(|(i, _)| i)
         .collect();
 
     if heading_idx.is_empty() {
-        let raw = src;
+        let raw = lines.join("\n");
         return vec![make_unit(
             path,
             UnitKind::Document,
             1,
             lines.len() as u32,
-            raw,
+            &raw,
         )];
     }
 
@@ -142,6 +148,16 @@ mod tests {
     }
 
     #[test]
+    fn code_comments_are_not_headings() {
+        let src = "\u{feff}# A\ntext\n```sh\n# install deps\nmake\n```\nafter\n## B\ntext b\n";
+        let units = split_units("x.md", src);
+        let headings = units.iter().map(|u| u.heading.as_deref());
+        assert_eq!(headings.collect::<Vec<_>>(), [Some("A"), Some("B")]);
+        assert_eq!(units[0].norm, "a text after");
+        assert_eq!(units[0].code, "# install deps\nmake\n");
+    }
+
+    #[test]
     fn heading_free_doc_is_one_document_unit() {
         let src = "just some prose\nwith two lines";
         let units = split_units("y.md", src);
@@ -156,7 +172,6 @@ mod tests {
         let units = split_units("z.md", src);
         let s = &units[units.len() - 1];
         assert!(s.prose_words() > 5);
-        assert_eq!(s.gram, 5); // latin
         let sh = s.shingles();
         assert!(!sh.is_empty());
         assert_eq!(sh[0].chars().count(), 5);

@@ -82,6 +82,8 @@ pub struct SourceDocument {
     digest: OnceLock<ContentDigest>,
     #[serde(skip)]
     lines: OnceLock<Vec<usize>>,
+    #[serde(skip)]
+    is_text: OnceLock<bool>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -99,7 +101,19 @@ impl SourceDocument {
             bytes,
             digest: OnceLock::new(),
             lines: OnceLock::new(),
+            is_text: OnceLock::new(),
         }
+    }
+
+    /// Whether all bytes are UTF-8.
+    pub fn is_text(&self) -> bool {
+        *self
+            .is_text
+            .get_or_init(|| std::str::from_utf8(&self.bytes).is_ok())
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
     }
 
     pub fn digest(&self) -> ContentDigest {

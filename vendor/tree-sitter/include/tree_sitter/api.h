@@ -644,6 +644,26 @@ uint32_t ts_node_child_count(TSNode self);
 TSNode ts_node_named_child(TSNode self, uint32_t child_index);
 
 /**
+ * The fields of a child: the one that a cursor tells, and another one if the
+ * grammar gives the child two. Zero stands for none.
+ */
+typedef struct TSChildFields {
+  TSFieldId first;
+  TSFieldId second;
+} TSChildFields;
+
+/**
+ * Write the node's children to `children`, and the fields of each to `fields`.
+ * Both have room for `capacity` entries. Returns how many were written.
+ */
+uint32_t ts_node_children(
+  TSNode self,
+  TSNode *children,
+  TSChildFields *fields,
+  uint32_t capacity
+);
+
+/**
  * Get the node's number of *named* children.
  *
  * See also [`ts_node_is_named`].

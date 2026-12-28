@@ -4,15 +4,10 @@ pub(super) fn record_c_direct_include_type_aliases(path: &str, src: &[u8], lo: &
     let Ok(source) = std::str::from_utf8(src) else {
         return;
     };
-    let needs_byte_alias =
-        c_source_may_contain_u16_byte_pack(source) || c_source_may_contain_u32_byte_pack(source);
-    let needs_unsigned_32_alias = c_source_may_contain_u32_byte_pack(source);
+    let (needs_byte_alias, needs_unsigned_32_alias) = needed_aliases(source);
     if !needs_byte_alias && !needs_unsigned_32_alias {
         return;
     }
-    let Some(dir) = Path::new(path).parent() else {
-        return;
-    };
     let mut start_byte = 0u32;
     for (line_idx, line) in source.lines().enumerate() {
         let line_span = Span::new(
@@ -23,20 +18,10 @@ pub(super) fn record_c_direct_include_type_aliases(path: &str, src: &[u8], lo: &
             line_idx as u32 + 1,
         );
         start_byte = start_byte.saturating_add(line.len() as u32 + 1);
-        let Some(include) = c_direct_quote_include_name(line) else {
+        let Some((include, header)) = sibling_header(path, line) else {
             continue;
         };
-        if include.is_empty() || include.contains('/') || include.contains('\\') {
-            continue;
-        }
-        let header = dir.join(include);
-        let Ok(meta) = fs::metadata(&header) else {
-            continue;
-        };
-        if !meta.is_file() || meta.len() > C_INCLUDE_ALIAS_READ_LIMIT {
-            continue;
-        }
-        let Ok(header_text) = fs::read_to_string(&header) else {
+        let Some(header_text) = read_header(&header) else {
             continue;
         };
         let mut include_evidence = None;
@@ -81,6 +66,43 @@ pub(super) fn record_c_direct_include_type_aliases(path: &str, src: &[u8], lo: &
             }
         }
     }
+}
+/// Whether `source` needs byte and unsigned 32-bit aliases from its headers.
+fn needed_aliases(source: &str) -> (bool, bool) {
+    let u32_pack = c_source_may_contain_u32_byte_pack(source);
+    (
+        u32_pack || c_source_may_contain_u16_byte_pack(source),
+        u32_pack,
+    )
+}
+fn sibling_header<'a>(path: &str, line: &'a str) -> Option<(&'a str, PathBuf)> {
+    let include = c_direct_quote_include_name(line)?;
+    if include.is_empty() || include.contains('/') || include.contains('\\') {
+        return None;
+    }
+    Some((include, Path::new(path).parent()?.join(include)))
+}
+fn read_header(header: &Path) -> Option<String> {
+    let meta = fs::metadata(header).ok()?;
+    if !meta.is_file() || meta.len() > C_INCLUDE_ALIAS_READ_LIMIT {
+        return None;
+    }
+    fs::read_to_string(header).ok()
+}
+/// Every header that lowering `src` consults, with the text it would use.
+pub(crate) fn consulted_headers(path: &str, src: &[u8]) -> Vec<(PathBuf, Option<String>)> {
+    let source = std::str::from_utf8(src).unwrap_or_default();
+    if needed_aliases(source) == (false, false) {
+        return Vec::new();
+    }
+    source
+        .lines()
+        .filter_map(|line| sibling_header(path, line))
+        .map(|(_, header)| {
+            let text = read_header(&header);
+            (header, text)
+        })
+        .collect()
 }
 pub(super) fn record_c_quote_include_evidence(
     lo: &mut Lowering,

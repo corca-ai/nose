@@ -13,6 +13,8 @@ mod corpus;
 pub mod ident;
 mod il;
 pub mod intern;
+mod language_names;
+mod name_scopes;
 pub mod node;
 mod sexpr;
 pub mod span;
@@ -22,6 +24,7 @@ mod unit;
 mod unit_domains;
 mod unit_evidence;
 mod unit_facets;
+mod unread;
 
 pub use builder::IlBuilder;
 pub use corpus::{Corpus, IncompleteCorpus, SourceDiagnostic};
@@ -29,8 +32,11 @@ pub use ident::{
     contains_c_identifier, contains_js_identifier, is_c_identifier_continue,
     is_js_identifier_continue,
 };
-pub use il::{EvidenceEdit, Il, IlContents};
-pub use intern::{stable_symbol_hash, symbol_index, Interner, Symbol, FNV_OFFSET_BASIS, FNV_PRIME};
+pub use il::{Capture, EvidenceEdit, Il, IlContents, Remarks, Variable};
+pub use intern::{
+    stable_symbol_hash, symbol_index, Interner, Symbol, FNV_OFFSET_BASIS, FNV_PRIME,
+    HIDING_VARIABLE,
+};
 pub use node::{
     BoundOrderGuardActivation, Builtin, CTypeTarget, CallTargetEvidenceKind, DomainEvidence,
     EffectEvidenceKind, EvidenceAnchor, EvidenceEmitter, EvidenceId, EvidenceKind,
@@ -51,4 +57,10 @@ pub use unit_facets::{
 };
 
 mod source;
+pub use language_names::is_language_name;
+pub use name_scopes::{scopes_around, Beyond, Definition, DefinitionKind, NameScope};
 pub use source::{ContentDigest, SourceDocument, SourceRegion};
+pub use unread::{
+    builtin_decoration, is_builtin_decoration, is_scoped_decoration, scoped_decoration,
+    unread_hash, ImportBase, UnreadDigest, UnreadKind, UnreadSource,
+};

@@ -6,7 +6,8 @@ fn same_spelled_function_call_requires_direct_call_target_evidence() {
     let interner = Interner::new();
     let helper = interner.intern("helper");
     let mut b = IlBuilder::new(FileId(0));
-    let body = b.add(NodeKind::Lit, Payload::LitInt(1), sp(40), &[]);
+    let one = b.add(NodeKind::Lit, Payload::LitInt(1), sp(40), &[]);
+    let body = b.add(NodeKind::Return, Payload::None, sp(40), &[one]);
     let function = b.add(NodeKind::Func, Payload::None, sp(40), &[body]);
     let callee = b.add(NodeKind::Var, Payload::Name(helper), sp(50), &[]);
     let arg = b.add(NodeKind::Lit, Payload::LitInt(2), sp(51), &[]);

@@ -10,7 +10,10 @@ impl<'a> Builder<'a> {
         if !matches!(*op, ValOp::Phi) || args.len() != 3 {
             return None;
         }
-        if self.bool_const(args[1]) == Some(true) && self.bool_const(args[2]) == Some(false) {
+        if self.bool_const(args[1]) == Some(true)
+            && self.bool_const(args[2]) == Some(false)
+            && self.is_boolean_condition(args[0])
+        {
             return Some(args[0]);
         }
         if self.bool_const(args[1]) == Some(false) && self.bool_const(args[2]) == Some(true) {
@@ -45,12 +48,42 @@ impl<'a> Builder<'a> {
         }
         None
     }
+    /// Whether `cond` can only be `true` or `false`, so that `cond ? true : false` is `cond`
+    /// itself. Elsewhere the ternary converts: `n ? true : false` is `true` for `n = 5`.
+    fn is_boolean_condition(&self, cond: ValueId) -> bool {
+        // These languages accept no other type as a condition.
+        matches!(
+            self.il.meta.lang,
+            Lang::Java | Lang::Go | Lang::Rust | Lang::Swift
+        ) || self.is_boolean_value(cond)
+    }
+    /// `x` for the value `not x`.
+    pub(in crate::value_graph) fn condition_below_not(&self, value: ValueId) -> Option<ValueId> {
+        let node = &self.nodes[value as usize];
+        matches!(node.op, ValOp::Un(op) if op == Op::Not as u32).then(|| node.args[0])
+    }
+    /// The condition that holds when `cond` does not. A condition is only tested, so `not not x`
+    /// is `x` here for any type. As a value it is not: `not not 5` is `True`.
+    pub(in crate::value_graph) fn negated_condition(&mut self, cond: ValueId) -> ValueId {
+        match self.condition_below_not(cond) {
+            Some(inner) => inner,
+            None => self.mk(ValOp::Un(Op::Not as u32), vec![cond]),
+        }
+    }
     fn phi_branch_orientation(
         &mut self,
         cond: ValueId,
         then_v: ValueId,
         else_v: ValueId,
     ) -> Option<ValueId> {
+        if let Some(inner) = self.condition_below_not(cond) {
+            let bottom = self.sentinel_const(sentinel::BOTTOM);
+            // Reductions expect `if not c: s = s + x` with the unchanged value last.
+            let is_update = self.nodes[then_v as usize].args.contains(&else_v);
+            if then_v != bottom && else_v != bottom && !is_update {
+                return Some(self.mk(ValOp::Phi, vec![inner, else_v, then_v]));
+            }
+        }
         if self.vhash[then_v as usize] <= self.vhash[else_v as usize] {
             return None;
         }
@@ -155,6 +188,10 @@ impl<'a> Builder<'a> {
         }
         let (opc, x, y) = self.bin_op_args(cond)?;
         if !(opc == Op::Lt as u32 || opc == Op::Le as u32) {
+            return None;
+        }
+        // For `NaN` every comparison is false, so `x if x<y else y` and `y if y<x else x` differ.
+        if self.proven_float(x) || self.proven_float(y) {
             return None;
         }
         // cond is `x < y`: `x if x<y else y` → min(x,y); `y if x<y else x` → max(x,y).

@@ -179,12 +179,20 @@ Both jobs start with the other quality jobs instead of waiting behind policy,
 lint, and Rust documentation steps.
 
 Main, release, nightly, and local-full qualification use the corresponding
-full-release pair:
+optimized pair:
 
 ```sh
-cargo test --workspace --release --no-run
-cargo test --workspace --release
+cargo test --workspace --profile release-test --no-run
+cargo test --workspace --profile release-test
 ```
+
+The `release-test` profile inherits `release` and changes two settings that
+only make the build slower for tests: it turns link-time optimization off, which
+would optimize the whole engine again for each test binary, and compiles each
+crate in 16 codegen units instead of one. On an Apple laptop a clean test build
+took 198 instead of 521 seconds. The shipped binary keeps thin LTO and one
+codegen unit, and the optimized product-contract gates run that binary. Only
+those gates can catch a fault that these optimizations bring out.
 
 The before measurement is PR run
 [`30503434259`](https://github.com/corca-ai/nose/actions/runs/30503434259):

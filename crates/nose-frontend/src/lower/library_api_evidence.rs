@@ -418,12 +418,10 @@ impl<'a> Lowering<'a> {
         surface: SequenceSurfaceKind,
     ) -> Option<EvidenceId> {
         let span = self.b.node(node).span;
-        self.evidence.iter().find_map(|record| {
-            (record.anchor == EvidenceAnchor::sequence(span)
-                && record.kind == EvidenceKind::SequenceSurface(surface)
-                && record.status == EvidenceStatus::Asserted)
-                .then_some(record.id)
-        })
+        self.evidence_id_at(
+            EvidenceAnchor::sequence(span),
+            EvidenceKind::SequenceSurface(surface),
+        )
     }
 
     fn regex_literal_method_api_contract(

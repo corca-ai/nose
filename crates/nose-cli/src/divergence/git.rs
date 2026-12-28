@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 type LineRangesByFile = HashMap<String, Vec<(u32, u32)>>;
@@ -21,7 +22,9 @@ fn git_cmd() -> Command {
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
         .env_remove("GIT_OBJECT_DIRECTORY")
-        .env_remove("GIT_COMMON_DIR");
+        .env_remove("GIT_COMMON_DIR")
+        // Outranks `--unified=0`, so context lines would count as changed.
+        .env_remove("GIT_DIFF_OPTS");
     cmd
 }
 
@@ -140,18 +143,18 @@ pub(super) fn git_changed_ranges_and_entries(
     base: &str,
     paths: &[PathBuf],
 ) -> Result<ChangedRangesAndEntries> {
-    let out = git_diff(
-        root,
-        base,
-        paths,
-        &["--unified=0", "--no-color", "--find-renames=80%"],
-    )?;
-    let diff = String::from_utf8_lossy(&out.stdout);
-    Ok((
-        parse_old_side_ranges(&diff),
-        parse_new_side_ranges(&diff),
-        parse_patch_entries(&diff),
-    ))
+    let diff = git_diff(root, base, paths, &[])?;
+    let mut old = parse_old_side_ranges(&diff);
+    let mut new = parse_new_side_ranges(&diff);
+    // A `-diff` attribute (or a NUL byte) makes git print "Binary files … differ" with no
+    // ranges. Ask for text again for analyzable sources only, so real binaries stay cheap.
+    let opaque = binary_source_paths(&diff);
+    if !opaque.is_empty() {
+        let diff = git_diff(root, base, &opaque, &["--text"])?;
+        old.extend(parse_old_side_ranges(&diff));
+        new.extend(parse_new_side_ranges(&diff));
+    }
+    Ok((old, new, parse_patch_entries(&diff)))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -177,14 +180,29 @@ impl DiffStatus {
     }
 }
 
-fn git_diff(
-    root: &Path,
-    base: &str,
-    paths: &[PathBuf],
-    flags: &[&str],
-) -> Result<std::process::Output> {
-    let mut argv: Vec<String> = ["diff"].iter().map(|s| s.to_string()).collect();
-    argv.extend(flags.iter().map(|s| (*s).to_string()));
+/// The patch text the parsers below expect. Every presentation setting a user or repo can
+/// configure is pinned here: a different prefix, driver or quoting would parse as "nothing
+/// changed" and let the gate pass.
+fn git_diff(root: &Path, base: &str, paths: &[PathBuf], flags: &[&str]) -> Result<String> {
+    let mut argv: Vec<String> = [
+        "--literal-pathspecs",
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--unified=0",
+        "--inter-hunk-context=0",
+        "--no-color",
+        "--find-renames=80%",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--submodule=short",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ]
+    .iter()
+    .chain(flags)
+    .map(|s| s.to_string())
+    .collect();
     argv.push(base.to_string());
     if !paths.is_empty() {
         argv.push("--".into());
@@ -200,7 +218,33 @@ fn git_diff(
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    Ok(out)
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Supported source files whose block in `diff` carries no text patch.
+fn binary_source_paths(diff: &str) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let mut in_hunks = false;
+    let mut header = (None, None);
+    for line in diff.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            in_hunks = false;
+            header = parse_diff_git_paths(rest);
+        } else if line.starts_with("@@") {
+            in_hunks = true;
+        } else if !in_hunks && line.starts_with("Binary files ") {
+            let (old, new) = std::mem::take(&mut header);
+            paths.extend(
+                [old, new]
+                    .into_iter()
+                    .flatten()
+                    .map(PathBuf::from)
+                    .filter(|path| nose_il::Lang::from_file_path(path).is_some()),
+            );
+        }
+    }
+    paths.dedup();
+    paths
 }
 
 /// Parse `git diff --unified=0` text into base-side changed line ranges per repo-relative
@@ -311,8 +355,11 @@ pub(super) fn parse_name_status(status: &str) -> Vec<DiffEntry> {
 pub(super) fn parse_patch_entries(diff: &str) -> Vec<DiffEntry> {
     let mut entries = Vec::new();
     let mut current: Option<DiffEntry> = None;
+    // As in `parse_side_ranges`: past the first `@@`, "--- "/"+++ " lines are body content.
+    let mut in_hunks = false;
     for line in diff.lines() {
         if let Some(rest) = line.strip_prefix("diff --git ") {
+            in_hunks = false;
             finish_patch_entry(&mut entries, &mut current);
             let (old_path, new_path) = parse_diff_git_paths(rest);
             current = Some(DiffEntry {
@@ -320,48 +367,40 @@ pub(super) fn parse_patch_entries(diff: &str) -> Vec<DiffEntry> {
                 old_path,
                 new_path,
             });
-        } else if line.starts_with("new file mode") {
-            if let Some(entry) = &mut current {
-                entry.status = DiffStatus::Added;
-                entry.old_path = None;
-            }
-        } else if line.starts_with("deleted file mode") {
-            if let Some(entry) = &mut current {
-                entry.status = DiffStatus::Deleted;
-                entry.new_path = None;
-            }
-        } else if let Some(path) = line.strip_prefix("rename from ") {
-            if let Some(entry) = &mut current {
-                entry.status = DiffStatus::Renamed;
-                entry.old_path = Some(path.to_string());
-            }
-        } else if let Some(path) = line.strip_prefix("rename to ") {
-            if let Some(entry) = &mut current {
-                entry.status = DiffStatus::Renamed;
-                entry.new_path = Some(path.to_string());
-            }
-        } else if let Some(path) = line.strip_prefix("copy from ") {
-            if let Some(entry) = &mut current {
-                entry.status = DiffStatus::Copied;
-                entry.old_path = Some(path.to_string());
-            }
-        } else if let Some(path) = line.strip_prefix("copy to ") {
-            if let Some(entry) = &mut current {
-                entry.status = DiffStatus::Copied;
-                entry.new_path = Some(path.to_string());
-            }
-        } else if line.starts_with("--- ") {
-            if let Some(entry) = &mut current {
-                entry.old_path = parse_file_header_path(line, "--- ", "a/");
-            }
-        } else if line.starts_with("+++ ") {
-            if let Some(entry) = &mut current {
-                entry.new_path = parse_file_header_path(line, "+++ ", "b/");
-            }
+        } else if line.starts_with("@@") {
+            in_hunks = true;
+        } else if let Some(entry) = current.as_mut().filter(|_| !in_hunks) {
+            apply_extended_header(entry, line);
         }
     }
     finish_patch_entry(&mut entries, &mut current);
     entries
+}
+
+fn apply_extended_header(entry: &mut DiffEntry, line: &str) {
+    if line.starts_with("new file mode") {
+        entry.status = DiffStatus::Added;
+        entry.old_path = None;
+    } else if line.starts_with("deleted file mode") {
+        entry.status = DiffStatus::Deleted;
+        entry.new_path = None;
+    } else if let Some(path) = line.strip_prefix("rename from ") {
+        entry.status = DiffStatus::Renamed;
+        entry.old_path = Some(unquote_path(path).into_owned());
+    } else if let Some(path) = line.strip_prefix("rename to ") {
+        entry.status = DiffStatus::Renamed;
+        entry.new_path = Some(unquote_path(path).into_owned());
+    } else if let Some(path) = line.strip_prefix("copy from ") {
+        entry.status = DiffStatus::Copied;
+        entry.old_path = Some(unquote_path(path).into_owned());
+    } else if let Some(path) = line.strip_prefix("copy to ") {
+        entry.status = DiffStatus::Copied;
+        entry.new_path = Some(unquote_path(path).into_owned());
+    } else if line.starts_with("--- ") {
+        entry.old_path = parse_file_header_path(line, "--- ", "a/");
+    } else if line.starts_with("+++ ") {
+        entry.new_path = parse_file_header_path(line, "+++ ", "b/");
+    }
 }
 
 fn parse_file_header_path(line: &str, marker: &str, prefix: &str) -> Option<String> {
@@ -369,8 +408,8 @@ fn parse_file_header_path(line: &str, marker: &str, prefix: &str) -> Option<Stri
     if path == "/dev/null" || path.starts_with("/dev/null\t") {
         return None;
     }
-    path.strip_prefix(prefix)
-        .map(trim_diff_path_metadata)
+    unquote_path(trim_diff_path_metadata(path))
+        .strip_prefix(prefix)
         .map(ToOwned::to_owned)
 }
 
@@ -378,13 +417,73 @@ fn trim_diff_path_metadata(path: &str) -> &str {
     path.split_once('\t').map_or(path, |(path, _)| path)
 }
 
-fn parse_diff_git_paths(rest: &str) -> (Option<String>, Option<String>) {
-    let Some(rest) = rest.strip_prefix("a/") else {
-        return (None, None);
+/// Undo git's C-style quoting. `core.quotePath=false` keeps non-ASCII names readable, but a
+/// name with a quote, backslash or control character is always printed as `"a\tb"`.
+fn unquote_path(path: &str) -> Cow<'_, str> {
+    let Some(quoted) = path
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    else {
+        return Cow::Borrowed(path);
     };
-    rest.split_once(" b/").map_or((None, None), |(old, new)| {
-        (Some(old.to_string()), Some(new.to_string()))
-    })
+    let mut bytes = quoted.bytes().peekable();
+    let mut out = Vec::with_capacity(quoted.len());
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            out.push(byte);
+            continue;
+        }
+        match bytes.next() {
+            Some(b'a') => out.push(0x07),
+            Some(b'b') => out.push(0x08),
+            Some(b't') => out.push(b'\t'),
+            Some(b'n') => out.push(b'\n'),
+            Some(b'v') => out.push(0x0b),
+            Some(b'f') => out.push(0x0c),
+            Some(b'r') => out.push(b'\r'),
+            Some(digit @ b'0'..=b'7') => {
+                let mut value = u32::from(digit - b'0');
+                for _ in 0..2 {
+                    let Some(digit) = bytes.next_if(|b| (b'0'..=b'7').contains(b)) else {
+                        break;
+                    };
+                    value = value * 8 + u32::from(digit - b'0');
+                }
+                out.push(value as u8);
+            }
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    Cow::Owned(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Paths from a `diff --git a/OLD b/NEW` header. Only entries without `---`/`rename` lines
+/// (mode changes, empty and binary files) depend on it.
+fn parse_diff_git_paths(rest: &str) -> (Option<String>, Option<String>) {
+    // Git names the same path twice unless `rename`/`copy` lines follow, which settles where a
+    // name that itself contains " b/" ends.
+    let same_name = (rest.len() % 2 == 1)
+        .then_some(rest.len() / 2)
+        .filter(|&middle| rest.as_bytes()[middle] == b' ')
+        .map(|middle| (&rest[..middle], &rest[middle + 1..]));
+    let side = |quoted: &str, prefix: &str| {
+        unquote_path(quoted)
+            .strip_prefix(prefix)
+            .map(ToOwned::to_owned)
+    };
+    if let Some((old, new)) = same_name {
+        let (old, new) = (side(old, "a/"), side(new, "b/"));
+        if old.is_some() && old == new {
+            return (old, new);
+        }
+    }
+    [" b/", " \"b/"]
+        .iter()
+        .find_map(|separator| rest.find(separator))
+        .map_or((None, None), |at| {
+            (side(&rest[..at], "a/"), side(&rest[at + 1..], "b/"))
+        })
 }
 
 fn finish_patch_entry(entries: &mut Vec<DiffEntry>, current: &mut Option<DiffEntry>) {

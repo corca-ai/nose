@@ -182,7 +182,7 @@ jobs:
         run: ./scripts/check-ci-local.sh --gate test-ci
 
   workspace-tests-protected:
-    name: workspace tests · release profile
+    name: workspace tests · release-test profile
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     steps:

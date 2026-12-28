@@ -196,69 +196,14 @@ fn assert_sequence_hof_requires_pack_and_ordered_receiver(
 
 #[test]
 fn admitted_rust_iterator_hof_requires_sequence_hof_pack_provenance() {
-    let (mut raw_shape, interner, call, receiver) = sequence_hof_call_il("map", 1);
-    push_protocol_receiver_dependency(&mut raw_shape, receiver);
-    assert!(
-        admitted_library_method_call_at_call(&raw_shape, &interner, call).is_none(),
-        "raw iterator map shape plus receiver proof is not enough"
-    );
-
     let contract = library_method_call_contract(Lang::Rust, "map", 1).expect("Rust map row");
 
-    let (mut missing_dependency, interner, call, _receiver) = sequence_hof_call_il("map", 1);
-    missing_dependency.push_evidence(sequence_hof_record(
-        1,
-        &missing_dependency,
-        call,
-        contract,
-        1,
-        &[],
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&missing_dependency, &interner, call).is_none(),
-        "same-span Rust iterator HOF evidence without receiver proof is rejected"
-    );
-
-    let (mut wrong_pack, interner, call, receiver) = sequence_hof_call_il("map", 1);
-    push_protocol_receiver_dependency(&mut wrong_pack, receiver);
-    wrong_pack.push_evidence(library_api_record_with_provenance_and_arity(
-        1,
-        wrong_pack.node(call).span,
-        contract.id,
-        contract.callee,
-        1,
-        EvidenceStatus::Asserted,
-        &[0],
-        BUILTIN_METHOD_CALL_PROTOCOL_PACK_ID,
-        BUILTIN_METHOD_CALL_PROTOCOL_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&wrong_pack, &interner, call).is_none(),
-        "Rust iterator HOF evidence under the generic method-call pack is rejected"
-    );
-
-    let (mut wrong_producer, interner, call, receiver) = sequence_hof_call_il("map", 1);
-    push_protocol_receiver_dependency(&mut wrong_producer, receiver);
-    wrong_producer.push_evidence(library_api_record_with_provenance_and_arity(
-        1,
-        wrong_producer.node(call).span,
-        contract.id,
-        contract.callee,
-        1,
-        EvidenceStatus::Asserted,
-        &[0],
-        SEQUENCE_HOF_ADAPTER_PROTOCOL_PACK_ID,
-        "wrong.protocols.sequence-hof-adapter-api",
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&wrong_producer, &interner, call).is_none(),
-        "Rust iterator HOF evidence with the wrong producer is rejected"
-    );
-
-    let (mut admitted, interner, call, receiver) = sequence_hof_call_il("map", 1);
-    push_protocol_receiver_dependency(&mut admitted, receiver);
-    admitted.push_evidence(sequence_hof_record(1, &admitted, call, contract, 1, &[0]));
-    let occurrence = admitted_library_method_call_at_call(&admitted, &interner, call).unwrap();
+    let (mut il, interner, call, receiver) = sequence_hof_call_il("map", 1);
+    push_protocol_receiver_dependency(&mut il, receiver);
+    let record = sequence_hof_record(1, &il, call, contract, 1, &[0]);
+    let occurrence = admitted_with_provenance(&mut il, record, |il| {
+        admitted_library_method_call_at_call(il, &interner, call)
+    });
     assert_eq!(
         occurrence.contract.id,
         LibraryApiContractId::MethodCall(MethodSemanticContract::HoF(HoFKind::Map))

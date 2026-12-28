@@ -195,7 +195,7 @@ pub fn module_rebound_symbols(il: &Il, interner: &Interner) -> rustc_hash::FxHas
         // of targets from a tuple/list unpack (`helper, y = `). Collect every name
         // written — each global-declared one is a module rebind (coevo series 7, S2).
         if let Some(&lhs) = il.children(node).first() {
-            collect_target_names(il, lhs, &mut out);
+            collect_target_names(il, interner, lhs, &mut out);
         }
     }
     collect_dynamic_module_rebinds(il, interner, &mut out);
@@ -263,8 +263,82 @@ fn collect_dynamic_module_rebinds(
     }
 }
 
-fn collect_target_names(il: &Il, target: NodeId, out: &mut rustc_hash::FxHashSet<Symbol>) {
+/// The base of a name that a function assigns but does not declare (Python `global x; x = 1`,
+/// a Swift property without `self.`), so that it differs from a store to a local `x`.
+pub const OUTER_SCOPE_MARKER: &str = "global";
+
+/// Marks a variable that others can write through: `&x` in C, Go and Swift, `&mut x` in Rust.
+pub const REFERENCE_MARKER: &str = "by_reference";
+
+/// Whether `node` is a variable that outlives the function, under [`OUTER_SCOPE_MARKER`]. The
+/// source has only its name there.
+pub fn is_outer_place(il: &Il, interner: &Interner, node: NodeId) -> bool {
+    let Some(&scope) = il.children(node).first() else {
+        return false;
+    };
+    il.kind(scope) == NodeKind::Field
+        && matches!((il.kind(node), il.node(scope).payload), (NodeKind::Field, Payload::Name(scope))
+        if interner.resolve(scope).strip_prefix('\\') == Some(OUTER_SCOPE_MARKER))
+}
+
+/// Starts the tag of the test that a typed handler (`except KeyError`) makes on the exception.
+pub const CAUGHT_TYPE_MARKER: &str = "catch ";
+
+/// Whether `node` is the test that a typed handler makes. The `if` around it has no counterpart
+/// in the source.
+pub fn is_caught_type_test(il: &Il, interner: &Interner, node: NodeId) -> bool {
+    matches!(il.node(node).payload, Payload::Name(name)
+        if il.kind(node) == NodeKind::Field
+            && interner
+                .resolve(name)
+                .strip_prefix('\\')
+                .is_some_and(|tag| tag.starts_with(CAUGHT_TYPE_MARKER)))
+}
+
+/// Start the tags of what has no node of its own beside its operand: the suffix of `1L`, the field
+/// name in the Go `T{name: v}` and the C `{ .name = v }`.
+const SHAPELESS_MARKERS: [&str; 3] = ["number ", "go_key ", "c_initializer "];
+
+/// `node`, or the operand under tags that add nothing to its shape. Whatever compares shapes or
+/// counts tokens reads the tree through this.
+pub fn shape_node(il: &Il, interner: &Interner, mut node: NodeId) -> NodeId {
+    while let (NodeKind::Field, Payload::Name(name), &[operand]) =
+        (il.kind(node), il.node(node).payload, il.children(node))
+    {
+        let tag = interner.resolve(name).strip_prefix('\\');
+        if !tag.is_some_and(|tag| SHAPELESS_MARKERS.iter().any(|it| tag.starts_with(it))) {
+            break;
+        }
+        node = operand;
+    }
+    node
+}
+
+/// Start the tags under which the frontends keep a type conversion: `(long) x`, `x as u8`, `T(x)`.
+const CONVERSION_MARKERS: [&str; 4] = ["c_cast ", "java_cast ", "rust_cast ", "go_convert "];
+
+/// Whether the projection called `name` is a type conversion of its operand.
+pub fn is_type_conversion(name: &str) -> bool {
+    let tag = name.strip_prefix('\\').unwrap_or_default();
+    CONVERSION_MARKERS
+        .iter()
+        .any(|marker| tag.starts_with(marker))
+}
+
+fn collect_target_names(
+    il: &Il,
+    interner: &Interner,
+    target: NodeId,
+    out: &mut rustc_hash::FxHashSet<Symbol>,
+) {
+    let named = |node: NodeId| match il.node(node).payload {
+        Payload::Name(name) => Some(name),
+        _ => None,
+    };
     match il.kind(target) {
+        NodeKind::Field => {
+            out.extend(named(target).filter(|_| is_outer_place(il, interner, target)));
+        }
         NodeKind::Var => {
             if let Some(name) = il.var_name(target) {
                 out.insert(name);
@@ -272,7 +346,7 @@ fn collect_target_names(il: &Il, target: NodeId, out: &mut rustc_hash::FxHashSet
         }
         NodeKind::Seq => {
             for &c in il.children(target) {
-                collect_target_names(il, c, out);
+                collect_target_names(il, interner, c, out);
             }
         }
         _ => {}

@@ -1,0 +1,1298 @@
+=== other: own function
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+def format(x): return 3
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== other: own variable
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+format = 3
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== other: own function by condition
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+if A:
+    def format(x): return 3
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== other: global
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+def g():
+    global format
+    format = 4
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== other: exception variable
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+try:
+    pass
+except E as format:
+    pass
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== same: exception type
+def aa(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+---
+try:
+    pass
+except int as e:
+    pass
+
+def bb(by):
+    nxt = isinstance(by, int) + 3
+    if by > 10:
+        return format(by) - nxt
+    return nxt
+=== same: attribute of the class
+class C:
+    def aa(self, by):
+        nxt = isinstance(by, int) + 3
+        if by > 10:
+            return format(by) - nxt
+        return nxt
+---
+class C:
+    format = 3
+    def bb(self, by):
+        nxt = isinstance(by, int) + 3
+        if by > 10:
+            return format(by) - nxt
+        return nxt
+=== other: default of the file
+K = 3
+def aa(by, k=K):
+    a = by * k + 3
+    return a - by * k
+---
+K = 4
+def bb(by, k=K):
+    a = by * k + 3
+    return a - by * k
+=== other: imported default
+from a import K
+def aa(by, k=K):
+    a = by * k + 3
+    return a - by * k
+---
+from b import K
+def bb(by, k=K):
+    a = by * k + 3
+    return a - by * k
+=== same: same imported default
+from a import K
+def aa(by, k=K.x, z=int):
+    a = by * k + z(3)
+    return a - by * k
+---
+from a import K
+def bb(by, k=K.x, z=int):
+    a = by * k + z(3)
+    return a - by * k
+=== other: default from the class
+class C:
+    def aa(self, by, f=format):
+        nxt = isinstance(by, int) + 3
+        return f(by) - nxt * by
+---
+class C:
+    format = 3
+    def bb(self, by, f=format):
+        nxt = isinstance(by, int) + 3
+        return f(by) - nxt * by
+=== same: assert
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = by * 2
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = by * 2
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: assert and constant
+L = 3
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = by * L
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+L = 4
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = by * L
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: constant in a string
+L = 3
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f"{L}"
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+L = 4
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f"{L}"
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: assert and function
+def f(x):
+    return x + 1
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+def f(x):
+    return x + 2
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== same: assert and equal function
+def f(x):
+    return x + 1
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+def f(x):
+    return x + 1
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: decorated function
+def f(x):
+    return x + 1
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+@cache
+def f(x):
+    return x + 1
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: function defined again
+def f(x):
+    return x + 1
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+def f(x):
+    return x + 1
+if A:
+    f = 3
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: assert and imports
+from a import f
+def aa(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+---
+from b import f
+def bb(a, by):
+    assert by > 0, f"bad {by}"
+    b = f(by)
+    if by > 10:
+        return f"{b} of {by}"
+    return b
+=== other: imports of a decorator
+from a import d
+@d
+def aa(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+---
+from b import d
+@d
+def bb(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+=== other: imports of a decorator and assert
+from a import d
+@d
+def aa(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+---
+from b import d
+@d
+def bb(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+=== other: constant of a decorator
+D = 3
+@d.e(D)
+def aa(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+---
+D = 4
+@d.e(D)
+def bb(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+=== other: constant of a decorator and assert
+D = 3
+@d.e(D)
+def aa(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+---
+D = 4
+@d.e(D)
+def bb(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+=== other: function as a decorator
+def d(f): return 3
+@d
+def aa(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+---
+def d(f): return 4
+@d
+def bb(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+=== other: function as a decorator and assert
+def d(f): return 3
+@d
+def aa(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+---
+def d(f): return 4
+@d
+def bb(x, by):
+ assert x.a, "m"
+ n = x.a * by + x.b
+ return n
+=== same: same decorator
+from a import d
+@d
+def aa(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+---
+from a import d
+@d
+def bb(x, by):
+ n = x.a * by + x.b
+ if n > 10:
+  return n - by
+ return n
+=== same: annotated rest
+from m import go
+def aa(k, *args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+---
+from m import go
+def bb(k, *args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+=== other: rest and list
+from m import go
+def aa(k, *args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+---
+from m import go
+def bb(k, args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+=== other: rest and keywords
+from m import go
+def aa(k, *args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+---
+from m import go
+def bb(k, **args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+=== same: annotated and plain rest
+from m import go
+def aa(k, *args: Any):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+---
+from m import go
+def bb(k, *args):
+ n = go(args, k)
+ if n > 10:
+  return n - 1
+ return n + args[0]
+=== other: imports of a caught class
+from a import E
+def aa(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+---
+from b import E
+def bb(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+=== same: caught class
+from a import E
+def aa(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+---
+from a import E
+def bb(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+=== same: caught class of the language
+def aa(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except KeyError:
+        x.stop(y)
+        return 3
+---
+def bb(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except KeyError:
+        x.stop(y)
+        return 3
+=== other: caught classes of two files
+class E(Exception): a = 1
+def aa(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+---
+class E(KeyError): a = 1
+def bb(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except E:
+        x.stop(y)
+        return 3
+=== other: caught class of two modules
+from a import m
+def aa(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except m.E:
+        x.stop(y)
+        return 3
+---
+from b import m
+def bb(x, y):
+    try:
+        x.go(y)
+        return y + 1
+    except m.E:
+        x.stop(y)
+        return 3
+=== same: same set
+tab = {"x", "y"}
+def aa(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2
+---
+tab = {"x", "y"}
+def bb(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2
+=== other: another set
+tab = {"x", "y"}
+def aa(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2
+---
+tab = {"x", "z"}
+def bb(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2
+=== other: other values of a dict
+tab = {"x": 1}
+def aa(a, b):
+    if tab.get(a) == b:
+        return b * 3 + 1
+    return b - 2
+---
+tab = {"x": 2}
+def bb(a, b):
+    if tab.get(a) == b:
+        return b * 3 + 1
+    return b - 2
+=== other: sets of variables
+tab = set(one)
+def aa(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2
+---
+tab = set(two)
+def bb(a, b):
+    if a in tab:
+        return b * 3 + 1
+    return b - 2
+=== same: a function that calls equal functions
+def demo(a):
+    return a + 1
+
+def via(b):
+    print(demo(b))
+    return demo(b)
+
+def aa(x, y):
+    via(x)
+    return y
+---
+def demo(a):
+    return a + 1
+
+def via(b):
+    print(demo(b))
+    return demo(b)
+
+def bb(x, y):
+    via(x)
+    return y
+=== other: what a called function calls
+def demo(a):
+    return a + 1
+
+def via(b):
+    print(demo(b))
+    return demo(b)
+
+def aa(x, y):
+    via(x)
+    return y
+---
+def demo(a):
+    return a + 2
+
+def via(b):
+    print(demo(b))
+    return demo(b)
+
+def bb(x, y):
+    via(x)
+    return y
+=== same: an import inside an argument
+from q import Table
+from q import Column
+
+def aa(m, z):
+    z.go(m)
+    return Table(m, Column(m, 5))
+---
+from q import Table
+from q import Column
+
+def bb(m, z):
+    z.go(m)
+    return Table(m, Column(m, 5))
+=== other: an import inside an argument
+from q import Table
+from q import Column
+
+def aa(m, z):
+    z.go(m)
+    return Table(m, Column(m, 5))
+---
+from q import Table
+from r import Column
+
+def bb(m, z):
+    z.go(m)
+    return Table(m, Column(m, 5))
+=== other: an import inside a lambda
+from q import code
+
+def aa(m, z):
+    z.go(m)
+    return z.each(lambda x: code(x, m))
+---
+from r import code
+
+def bb(m, z):
+    z.go(m)
+    return z.each(lambda x: code(x, m))
+=== same: comments and local names in a function that is compared as written
+from q import ready
+
+def aa(client, url):
+    answer = client.get(url)
+    # what it says
+    assert ready()
+    said = answer.text()
+
+    return said.strip() + client.tail(url)
+---
+from q import ready
+
+def bb(session, place):
+    found = session.get(place)
+    assert ready()
+    body = found.text()
+    return body.strip() + session.tail(place)
+=== other: another local name in a function that is compared as written
+from q import ready
+
+def aa(client, url):
+    answer = client.get(url)
+    # what it says
+    assert ready()
+    said = answer.text()
+
+    return said.strip() + client.tail(url)
+---
+from q import ready
+
+def bb(session, place):
+    found = session.get(place)
+    assert ready()
+    body = found.text()
+    return body.strip() + session.tail(body)
+=== other: a keyword named like a local variable
+async def aa(session, url):
+    async with session.get(url) as answer:
+        return answer.go(url=url)
+---
+async def bb(session, path):
+    async with session.get(path) as answer:
+        return answer.go(path=path)
+=== other: order of effects, `o.run()`
+def aa(self, x, o):
+    y = yield
+    o.run()
+    return y
+def bb(self, x, o):
+    o.run()
+    y = yield
+    return y
+=== other: order of effects, `b = yield`
+def aa(self, x, o):
+    a = yield
+    b = yield
+    return a - b
+def bb(self, x, o):
+    b = yield
+    a = yield
+    return a - b
+=== other: order of effects, `old = o.v`
+def aa(self, x, o):
+    old = o.v
+    o.v = x
+    r = yield
+    o.v = old
+    return r
+def bb(self, x, o):
+    old = o.v
+    o.v = x
+    o.v = old
+    r = yield
+    return r
+=== other: order of effects, `y = yield x`
+def aa(self, x, o):
+    n = o.count
+    y = yield x
+    o.count = n + y
+    return n
+def bb(self, x, o):
+    y = yield x
+    n = o.count
+    o.count = n + y
+    return n
+=== other: order of effects, `y = await self`
+async def aa(self, x, o):
+    n = o[x]
+    y = await self
+    return [n, y]
+async def bb(self, x, o):
+    y = await self
+    n = o[x]
+    return [n, y]
+=== other: order of effects, `c = self.compute()`
+def aa(self, x, o):
+    t = self.total
+    t += self.compute()
+    return t
+def bb(self, x, o):
+    c = self.compute()
+    t = self.total
+    t += c
+    return t
+=== other: order of effects, `r = [o.go(y) for y in x]`
+def aa(self, x, o):
+    n = o.n
+    r = [o.go(y) for y in x]
+    return n, r
+def bb(self, x, o):
+    r = [o.go(y) for y in x]
+    n = o.n
+    return n, r
+=== same: order of effects, `r = yield x`
+def aa(self, x, o):
+    y = yield x
+    return y + 1
+def bb(self, x, o):
+    r = yield x
+    return r + 1
+=== other: code that sees names, `return render("p.html", locals())`
+import sys
+import inspect
+def aa(user):
+    title = fetch(user)
+    log(title)
+    return render("p.html", locals())
+def bb(item):
+    title = fetch(item)
+    log(title)
+    return render("p.html", locals())
+=== other: code that sees names, `return "%(user)s" % vars()`
+import sys
+import inspect
+def aa(user):
+    title = fetch(user)
+    log(title)
+    return "%(user)s" % vars()
+def bb(item):
+    title = fetch(item)
+    log(title)
+    return "%(user)s" % vars()
+=== other: code that sees names, `return dir()`
+import sys
+import inspect
+def aa(user):
+    title = fetch(user)
+    log(title)
+    return dir()
+def bb(item):
+    title = fetch(item)
+    log(title)
+    return dir()
+=== other: code that sees names, `return eval("user + 1")`
+import sys
+import inspect
+def aa(user):
+    title = fetch(user)
+    log(title)
+    return eval("user + 1")
+def bb(item):
+    title = fetch(item)
+    log(title)
+    return eval("user + 1")
+=== other: code that sees names, `return exec("user.append(1)")`
+import sys
+import inspect
+def aa(user):
+    title = fetch(user)
+    log(title)
+    return exec("user.append(1)")
+def bb(item):
+    title = fetch(item)
+    log(title)
+    return exec("user.append(1)")
+=== other: code that sees names, `return "{title}".format(**locals())`
+import sys
+import inspect
+def aa(user):
+    title = fetch(user)
+    log(title)
+    return "{title}".format(**locals())
+def bb(item):
+    title = fetch(item)
+    log(title)
+    return "{title}".format(**locals())
+=== other: code that sees names, `return sys._getframe().f_code.co_name`
+import sys
+import inspect
+def aa(user):
+    title = fetch(user)
+    log(title)
+    return sys._getframe().f_code.co_name
+def bb(user):
+    title = fetch(user)
+    log(title)
+    return sys._getframe().f_code.co_name
+=== other: code that sees names, `return inspect.currentframe()`
+import sys
+import inspect
+def aa(user):
+    title = fetch(user)
+    log(title)
+    return inspect.currentframe()
+def bb(user):
+    title = fetch(user)
+    log(title)
+    return inspect.currentframe()
+=== other: code that sees names, `return inspect.stack()`
+import sys
+import inspect
+def aa(user):
+    title = fetch(user)
+    log(title)
+    return inspect.stack()
+def bb(user):
+    title = fetch(user)
+    log(title)
+    return inspect.stack()
+=== same: code that sees names, `return render('p.html', title)`
+def aa(user):
+    title = fetch(user)
+    log(title)
+    return render('p.html', title)
+def bb(item):
+    title = fetch(item)
+    log(title)
+    return render('p.html', title)
+=== other: value at that time, `timeout = 60`
+timeout = 5
+def aa(url, t=timeout):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+timeout = 60
+def bb(url, t=timeout):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+=== other: value at that time, `timeout = a.y`
+import a
+timeout = a.x
+def aa(url, t=timeout):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+timeout = a.y
+def bb(url, t=timeout):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+=== other: value at that time, `timeout += 1`
+timeout = 5
+def aa(url, t=timeout + 1):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+timeout += 1
+def bb(url, t=timeout + 1):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+=== other: value at that time, `dec = make(2)`
+dec = make(1)
+@dec
+def aa(url, t):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+dec = make(2)
+@dec
+def bb(url, t):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+=== other: value at that time, `k = 7`
+for k in (1, 2):
+    use(k)
+def aa(url, t=k):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+k = 7
+def bb(url, t=k):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+=== other: value at that time, `from b import lim`
+from a import lim
+def aa(url, t=lim):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+from b import lim
+def bb(url, t=lim):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+=== other: value at that time, `def lim(): return 2`
+def lim(): return 1
+def aa(url, t=lim()):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+def lim(): return 2
+def bb(url, t=lim()):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+=== same: value at that time, `timeout = 5` for both
+timeout = 5
+def aa(url, t=timeout):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+def bb(url, t=timeout):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+=== same: value at that time, `import socket` for both
+import socket
+def aa(url, t=socket.T):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+def bb(url, t=socket.T):
+    r = fetch(url, t)
+    log(r, url)
+    return r
+=== other: scope of a name, `ys = map(lambda b: b.go(1), xs)`
+a = 1
+b = 2
+def aa(xs):
+    ys = map(lambda a: a.go(1), xs)
+    match ys:
+        case [1, *r]: return a
+    return ys
+def bb(xs):
+    ys = map(lambda b: b.go(1), xs)
+    match ys:
+        case [1, *r]: return b
+    return ys
+=== other: scope of a name, `cls = Option`
+from .core import Argument
+from .core import Option
+def aa(p, cls=None):
+    if cls is None:
+        cls = Argument
+    def deco(f):
+        memo(f, cls(p))
+        return f
+    return deco
+def bb(p, cls=None):
+    if cls is None:
+        cls = Option
+    def deco(f):
+        memo(f, cls(p))
+        return f
+    return deco
+=== other: scope of a name, `cls = Option`
+from .core import Argument
+from .core import Option
+def aa(p):
+    cls = Argument
+    if p:
+        cls = None
+    def deco(f):
+        memo(f, cls)
+        return f
+    return deco
+def bb(p):
+    cls = Option
+    if p:
+        cls = None
+    def deco(f):
+        memo(f, cls)
+        return f
+    return deco
+=== other: defined outside, `def h(x, y=2):`, in two directories
+def h(x, y=1):
+    return x + y
+def aa(xs):
+    return h(xs) * 3
+---
+def h(x, y=2):
+    return x + y
+def bb(xs):
+    return h(xs) * 3
+=== other: scope of a name, `t = [b * 3 + 1 for b in xs]`
+a = 1
+b = 2
+
+def aa(xs):
+    t = [a * 3 + 1 for a in xs]
+    t.append(7)
+    return t.add(a)
+
+def bb(xs):
+    t = [b * 3 + 1 for b in xs]
+    t.append(7)
+    return t.add(b)
+=== other: scope of a name, `t = sorted(xs, key=lambda b: b.go(3))`
+a = 1
+b = 2
+
+def aa(xs):
+    t = sorted(xs, key=lambda a: a.go(3))
+    t.append(7)
+    return t.add(a)
+
+def bb(xs):
+    t = sorted(xs, key=lambda b: b.go(3))
+    t.append(7)
+    return t.add(b)
+=== same: scope of a name, `t = sorted(xs, key=lambda b: b.go(3))`
+a = 1
+b = 2
+
+def aa(xs):
+    t = sorted(xs, key=lambda a: a.go(3))
+    t.append(7)
+    return t.add(a)
+
+def bb(xs):
+    t = sorted(xs, key=lambda b: b.go(3))
+    t.append(7)
+    return t.add(a)
+=== same: scope of a name, `t = [(b := g(x)) for x in xs]`
+def aa(xs):
+    t = [(a := g(x)) for x in xs]
+    t.append(7)
+    return t.add(a)
+
+def bb(xs):
+    t = [(b := g(x)) for x in xs]
+    t.append(7)
+    return t.add(b)
+=== other: scope of a name, `t = [(a := g(x)) for x in xs]`
+a = 1
+b = 2
+
+def aa(xs):
+    t = [(a := g(x)) for x in xs]
+    t.append(7)
+    return t.add(a)
+
+def bb(xs):
+    t = [(a := g(x)) for x in xs]
+    t.append(7)
+    return t.add(b)
+=== other: read by an inner function, `x = 2`
+def aa(p):
+    x = 1
+    def inner(f):
+        memo(f, x)
+        return f
+    return inner
+def bb(p):
+    x = 2
+    def inner(f):
+        memo(f, x)
+        return f
+    return inner
+=== other: read by an inner function, `memo(f, q)`
+def aa(p, q):
+    log(p, q)
+    def inner(f):
+        memo(f, p)
+        return f
+    return inner
+def bb(p, q):
+    log(p, q)
+    def inner(f):
+        memo(f, q)
+        return f
+    return inner
+=== other: read by an inner function, `x = 2`
+def aa(p):
+    x = 1
+    log(p)
+    return lambda f: memo(f, x)
+def bb(p):
+    x = 2
+    log(p)
+    return lambda f: memo(f, x)
+=== other: read by an inner function, `x = 2`
+def aa(p):
+    x = 1
+    class Q:
+        def m(self):
+            return memo(self, x)
+    return Q
+def bb(p):
+    x = 2
+    class Q:
+        def m(self):
+            return memo(self, x)
+    return Q
+=== other: read by an inner function, `x = 2`
+def aa(p):
+    x = 1
+    def a1():
+        def b1():
+            return memo(p, x)
+        return b1
+    return a1
+def bb(p):
+    x = 2
+    def a1():
+        def b1():
+            return memo(p, x)
+        return b1
+    return a1
+=== other: read by an inner function, `x = 2`
+def aa(p):
+    x = 1
+    def inner(f):
+        nonlocal x
+        x += f
+        return x
+    return inner
+def bb(p):
+    x = 2
+    def inner(f):
+        nonlocal x
+        x += f
+        return x
+    return inner
+=== other: read by an inner function, `x = 2`
+def aa(p):
+    x = 1
+    def inner(f):
+        nonlocal x
+        x = f
+        log(f)
+    p.go(inner)
+    return x
+def bb(p):
+    x = 2
+    def inner(f):
+        nonlocal x
+        x = f
+        log(f)
+    p.go(inner)
+    return x
+=== other: A loop same callee
+def aa(o, p, xs):
+    for i in xs:
+        t = 0 if p.x > 1 else o.h(1)
+    return o.h(1)
+---
+def bb(o, p, xs):
+    for i in xs:
+        t = 0 if o.x > 1 else o.h(1)
+    return o.h(1)
+=== other: A if form
+def aa(o, a, b, xs):
+    for i in xs:
+        if a:
+            t = o.h(1)
+    return o.h(1)
+---
+def bb(o, a, b, xs):
+    for i in xs:
+        if b:
+            t = o.h(1)
+    return o.h(1)
+=== other: A and form
+def aa(o, a, b, xs):
+    for i in xs:
+        t = a and o.h(1)
+    return o.h(1)
+---
+def bb(o, a, b, xs):
+    for i in xs:
+        t = b and o.h(1)
+    return o.h(1)
+=== other: idx store
+def aa(p, xs):
+    u = p.y
+    xs[u] = p.h(0)
+    return xs
+---
+def bb(p, xs):
+    xs[p.y] = p.h(0)
+    return xs
+=== other: attr store
+def aa(p, o):
+    u = p.y
+    u.k = p.h(0)
+    return o
+---
+def bb(p, o):
+    p.y.k = p.h(0)
+    return o
+=== other: is
+def aa(a, b):
+    return [a is b, a]
+---
+def bb(a, b):
+    return [a == b, a]
+=== same: is none
+def aa(a, b):
+    if a is None: return b
+    return [a, b]
+---
+def bb(a, b):
+    if a == None: return b
+    return [a, b]
+=== other: is not
+def aa(a, b):
+    return [a is not b, a]
+---
+def bb(a, b):
+    return [a != b, a]
+=== other: loop two equal calls
+def aa(o, a, n):
+    for i in range(n):
+        if a:
+            o.h(1)
+    o.h(1)
+    return o.h(1)
+---
+def bb(o, a, n):
+    for i in range(n):
+        o.h(1)
+    if a:
+        o.h(1)
+    return o.h(1)

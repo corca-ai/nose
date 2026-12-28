@@ -226,3 +226,51 @@ fn mutations_block_binding_domain_evidence() {
         assert!(binding_domain_record(&il, "xs").is_none());
     }
 }
+
+#[test]
+fn an_argument_of_a_nested_callback_still_escapes() {
+    // `outer(() => inner(xs))`: the walk of `outer` records every name in its argument, and the
+    // calls inside it are not walked again.
+    let interner = Interner::new();
+    for escaping in [&[sp(3), sp(5)][..], &[sp(3)], &[sp(5)], &[]] {
+        let xs = interner.intern("xs");
+        let mut b = IlBuilder::new(FileId(0));
+        let (assign, _) = array_assignment(&mut b, &interner, xs, sp(1), sp(2));
+        let callee = b.add(
+            NodeKind::Var,
+            Payload::Name(interner.intern("inner")),
+            sp(6),
+            &[],
+        );
+        let argument = b.add(NodeKind::Var, Payload::Name(xs), sp(7), &[]);
+        let inner = b.add(NodeKind::Call, Payload::None, sp(5), &[callee, argument]);
+        let body = b.add(NodeKind::Block, Payload::None, sp(4), &[inner]);
+        let callback = b.add(NodeKind::Lambda, Payload::None, sp(4), &[body]);
+        let callee = b.add(
+            NodeKind::Var,
+            Payload::Name(interner.intern("outer")),
+            sp(8),
+            &[],
+        );
+        let outer = b.add(NodeKind::Call, Payload::None, sp(3), &[callee, callback]);
+        let root = b.add(NodeKind::Func, Payload::None, sp(1), &[assign, outer]);
+        let mut il = finish_with_sequence_evidence(b, root);
+        for &span in escaping {
+            il.find_or_push_first_party_evidence(
+                EvidenceAnchor::node(span, NodeKind::Call),
+                EvidenceKind::Effect(EffectEvidenceKind::OpaqueArgumentEscape),
+                nose_semantics::BUILTIN_COMPAT_PACK_ID,
+                "test_opaque_argument_escape",
+                Vec::new(),
+            );
+        }
+
+        run(&mut il, &interner);
+
+        assert_eq!(
+            binding_domain_record(&il, "xs").is_none(),
+            !escaping.is_empty(),
+            "calls whose arguments escape: {escaping:?}"
+        );
+    }
+}

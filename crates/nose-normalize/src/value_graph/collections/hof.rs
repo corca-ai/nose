@@ -46,8 +46,8 @@ impl<'a> Builder<'a> {
         });
         if let ValOp::Hof(k) = self.nodes[cv as usize].op {
             if k == HoFKind::Map as u32 && self.nodes[cv as usize].args.len() == 2 {
-                let args = self.nodes[cv as usize].args.clone();
-                return (vec![args[0]], Some(args[1]), flat_map_depth_source);
+                let (elem, predicate) = self.collection_elem_with_pred(cv);
+                return (vec![elem], predicate, flat_map_depth_source);
             }
         }
         (vec![self.elem(cv)], None, flat_map_depth_source)
@@ -80,8 +80,10 @@ impl<'a> Builder<'a> {
             return self.mk(ValOp::Opaque(UNPROVEN_FLAT_MAP_COORDINATE_TAG), args);
         }
         let aliases_captured_coordinate = elems.iter().any(|&elem| {
-            env.values()
-                .any(|&captured| self.references(captured, elem))
+            self.reads_active_source(elem)
+                || env
+                    .values()
+                    .any(|&captured| self.references(captured, elem))
         });
         let preserves_element_coordinates = elems.iter().all(|&elem| {
             self.references(contrib, elem)
@@ -99,14 +101,7 @@ impl<'a> Builder<'a> {
             // repeated iteration over the same source needs distinct
             // outer/inner witnesses. Keep every unproven coordinate behind an
             // opaque boundary until multiplicity is modeled.
-            let mut args =
-                Vec::with_capacity(1 + elems.len() + usize::from(carried_pred.is_some()));
-            args.push(contrib);
-            args.extend(elems);
-            if let Some(predicate) = carried_pred {
-                args.push(predicate);
-            }
-            return self.mk(ValOp::Opaque(SOURCE_INDEPENDENT_MAP_TAG), args);
+            return self.source_bound_map(contrib, elems, carried_pred);
         }
         match carried_pred {
             Some(predicate) => self.mk(ValOp::Hof(HoFKind::Map as u32), vec![contrib, predicate]),
@@ -312,6 +307,31 @@ impl<'a> Builder<'a> {
         None
     }
 
+    fn bind_lambda_params(
+        &mut self,
+        kids: &[NodeId],
+        values: &[ValueId],
+        env: &mut FxHashMap<u32, ValueId>,
+    ) {
+        let kids = kids.iter().copied();
+        let params: Vec<NodeId> = kids
+            .filter(|&kid| self.il.kind(kid) == NodeKind::Param)
+            .filter(|&kid| matches!(self.il.node(kid).payload, Payload::Cid(_)))
+            .collect();
+        for (position, &param) in params.iter().enumerate() {
+            // `for x, y in pairs` of a comprehension takes each element apart, as a loop does.
+            let value = match *values {
+                [element] if self.il.meta.lang == Lang::Python && params.len() > 1 => {
+                    Some(self.destructured(element, position, params.len()))
+                }
+                _ => values.get(position).copied(),
+            };
+            if let (Some(value), Payload::Cid(cid)) = (value, self.il.node(param).payload) {
+                env.insert(cid, value);
+            }
+        }
+    }
+
     pub(in crate::value_graph) fn eval_lambda_body(
         &mut self,
         lambda: NodeId,
@@ -323,19 +343,12 @@ impl<'a> Builder<'a> {
         }
         let kids = self.il.children(lambda).to_vec();
         let mut env = parent_env.clone();
-        let mut pi = 0;
-        for &k in &kids {
-            if self.il.kind(k) == NodeKind::Param {
-                if let Payload::Cid(c) = self.il.node(k).payload {
-                    if let Some(&v) = params.get(pi) {
-                        env.insert(c, v);
-                    }
-                    pi += 1;
-                }
-            }
-        }
+        self.bind_lambda_params(&kids, params, &mut env);
         let body = *kids.last()?;
-        self.eval_block_return(body, &mut env)
+        let outer_sources = self.enter_sources(params);
+        let value = self.eval_block_return(body, &mut env);
+        self.leave_sources(outer_sources);
+        value
     }
 
     /// Whether one lexical callback parameter is mentioned by the callback
@@ -389,18 +402,12 @@ impl<'a> Builder<'a> {
         }
         let kids = self.il.children(lambda).to_vec();
         let mut env = parent_env.clone();
-        let mut pi = 0;
-        for &k in &kids {
-            if self.il.kind(k) == NodeKind::Param {
-                if let Payload::Cid(c) = self.il.node(k).payload {
-                    if let Some(&v) = params.get(pi) {
-                        env.insert(c, v);
-                    }
-                    pi += 1;
-                }
-            }
-        }
-        self.eval_filter_map_output(*kids.last()?, &mut env)
+        self.bind_lambda_params(&kids, params, &mut env);
+        let body = *kids.last()?;
+        let outer_sources = self.enter_sources(params);
+        let output = self.eval_filter_map_output(body, &mut env);
+        self.leave_sources(outer_sources);
+        output
     }
 
     fn eval_filter_map_output(

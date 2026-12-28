@@ -189,6 +189,9 @@ impl<'a> Builder<'a> {
         let map = self.resolve_receiver_map_value(receiver, env)?;
         let key = self.eval(kids[1], env);
         let default = self.eval_map_get_default_arg(result.args, kids[2], env)?;
+        if self.il.kind(kids[2]) == NodeKind::Lambda {
+            return Some(self.mk_lazy_map_default(map, key, default));
+        }
         Some(self.mk(
             ValOp::Call(builtin_tag(Builtin::GetOrDefault)),
             vec![map, key, default],

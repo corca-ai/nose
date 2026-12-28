@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-const STATE_SCHEMA: u32 = 3;
+const STATE_SCHEMA: u32 = 5;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 struct StreamKey {
@@ -18,7 +18,9 @@ struct StoredLocSeed {
     start_line: u32,
     end_line: u32,
     sem: usize,
+    lines: u32,
     source_lines: (u32, u32),
+    body: Option<(u32, u32, u32)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -98,7 +100,7 @@ pub(crate) fn detect_incremental(
                         grams[member] = kgrams(&streams[member].tags, window);
                     }
                     let (locs, pairs) =
-                        detect_primitives(streams, &grams, &members, window, min_tokens, min_lines);
+                        detect_primitives(streams, &grams, &members, min_tokens, min_lines);
                     (locs, pairs, false)
                 },
                 |(locs, pairs)| (locs, pairs, true),
@@ -261,7 +263,9 @@ fn store_component(
                 start_line: loc.start_line,
                 end_line: loc.end_line,
                 sem: loc.sem,
+                lines: loc.lines,
                 source_lines: loc.source_lines,
+                body: loc.body,
             })
             .collect(),
         pairs: pairs
@@ -284,7 +288,9 @@ fn restore_component(
                 start_line: loc.start_line,
                 end_line: loc.end_line,
                 sem: loc.sem,
+                lines: loc.lines,
                 source_lines: loc.source_lines,
+                body: loc.body,
             })
         })
         .collect::<Option<Vec<_>>>()?;

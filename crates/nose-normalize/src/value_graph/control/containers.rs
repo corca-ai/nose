@@ -11,7 +11,7 @@ impl<'a> Builder<'a> {
         node: NodeId,
         env: &mut FxHashMap<u32, ValueId>,
     ) {
-        for c in self.il.children(node).to_vec() {
+        for (position, c) in self.il.children(node).to_vec().into_iter().enumerate() {
             match self.il.kind(c) {
                 NodeKind::Func => {
                     let kids = self.il.children(c).to_vec();
@@ -35,9 +35,20 @@ impl<'a> Builder<'a> {
                             }
                         }
                     }
+                    let is_fragment = std::mem::replace(&mut self.is_fragment, false);
+                    let calls = std::mem::take(&mut self.calls);
+                    let reads = std::mem::take(&mut self.reads);
+                    let sinks = self.sinks.len();
                     if let Some(&body) = kids.last() {
                         self.process_stmt(body, &mut menv);
                     }
+                    self.forget_past_loops();
+                    self.settle_calls(None);
+                    self.mark_lost_calls(sinks);
+                    self.is_fragment = is_fragment;
+                    let method = std::mem::replace(&mut self.calls, calls);
+                    self.keep_method_markers(method, position);
+                    self.reads = reads;
                     self.param_domain = saved_param_domain;
                     self.param_ty = saved_param_ty;
                 }
@@ -97,7 +108,7 @@ impl<'a> Builder<'a> {
         // same-file mutation scan.
         let binding_domain =
             nose_semantics::domain_evidence_for_binding_lhs(self.il, self.interner, lhs)?;
-        if self.module_binding_mutated(name) {
+        if self.module_binding_mutated(name) || self.declares_no_value(lhs, rhs) {
             return None;
         }
         let value = self.eval(rhs, env);
@@ -133,6 +144,8 @@ impl<'a> Builder<'a> {
             .copied()
             .unwrap_or(cid);
         let h = combine(combine(0xC0AD_D1EC, key as u64), self.vhash[value as usize]);
+        self.inherit_unproven(h, &[value]);
+        self.recurrence_updates.insert(h, value);
         self.mk(ValOp::Recurrence(h), vec![])
     }
 
@@ -143,22 +156,11 @@ impl<'a> Builder<'a> {
         scope: &LoopRecurrenceScope,
     ) -> bool {
         let self_key = scope.loop_keys.get(&self_cid).copied();
-        let mut stack = vec![value];
-        let mut seen = FxHashSet::default();
-        while let Some(v) = stack.pop() {
-            if !seen.insert(v) {
-                continue;
-            }
-            match &self.nodes[v as usize].op {
-                ValOp::Loop(key) if Some(*key) != self_key && scope.loop_key_set.contains(key) => {
-                    return true;
-                }
-                ValOp::Recurrence(_) => return true,
-                _ => {}
-            }
-            stack.extend(self.nodes[v as usize].args.iter().copied());
-        }
-        false
+        self.any_in_value(value, |op| match op {
+            ValOp::Loop(key) => Some(*key) != self_key && scope.loop_key_set.contains(key),
+            ValOp::Recurrence(_) => true,
+            _ => false,
+        })
     }
 }
 

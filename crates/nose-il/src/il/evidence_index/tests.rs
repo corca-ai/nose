@@ -49,8 +49,7 @@ fn dependency_index_matches_linear_resolution_with_sparse_duplicate_and_cyclic_i
             .enumerate()
             .map(|(position, &id)| record(id, &[ids[(position + 1) % ids.len()]]))
             .collect::<Vec<_>>();
-        let mut index = EvidenceIndex::default();
-        index.extend_from(&evidence);
+        let index = EvidenceIndex::of(&evidence);
         // Statuses are live: changing one must not require rebuilding the index.
         for ambiguous in 0..=evidence.len() {
             for (position, record) in evidence.iter_mut().enumerate() {
@@ -76,11 +75,10 @@ fn dependency_index_matches_linear_resolution_with_sparse_duplicate_and_cyclic_i
 fn appended_positional_record_takes_precedence_over_earlier_duplicate() {
     let mut evidence = vec![record(2, &[]), record(7, &[])];
     evidence[0].status = EvidenceStatus::Ambiguous;
-    let mut index = EvidenceIndex::default();
-    index.extend_from(&evidence);
+    let mut index = EvidenceIndex::of(&evidence);
     assert!(!index.deps_walk(&evidence, &[EvidenceId(2)]));
     evidence.push(record(2, &[7]));
-    index.extend_from(&evidence);
+    index.push(&evidence[2]);
     assert!(index.deps_walk(&evidence, &[EvidenceId(2)]));
     evidence[1].dependencies.push(EvidenceId(99));
     assert!(!index.deps_walk(&evidence, &[EvidenceId(2)]));

@@ -28,9 +28,10 @@ use modules::{
     file_module_hashes, rust_importable_module_hashes, rust_module_identity, RustModuleIdentity,
 };
 use namespace_members::{collect_namespace_member_analyses, NamespaceMemberReplacement};
-use nose_il::{EvidenceId, Il, Interner, NodeId};
+use nose_il::{EvidenceId, Il, Interner, NodeId, Symbol, UnreadKind};
 use nose_semantics::semantics;
 use rayon::prelude::*;
+use rustc_hash::FxHashSet;
 use snapshot::{
     append_snapshot, prepend_root_statement, record_immutable_literal_export_evidence,
     record_imported_literal_snapshot_evidence, replace_assignment_rhs, replace_node_references,
@@ -193,6 +194,14 @@ fn apply_import_replacements(
         if !targets[file_idx] {
             continue;
         }
+        let known = file_replacements.iter().filter_map(|replacement| {
+            let il = &files[file_idx];
+            il.var_name(*il.children(replacement.stmt).first()?)
+        });
+        let known: FxHashSet<Symbol> = known.collect();
+        let names_known =
+            |il: &Il, node: NodeId| il.var_name(node).is_some_and(|name| known.contains(&name));
+        forget_import_bases(&mut files[file_idx], names_known);
         for replacement in file_replacements {
             let (rhs, snapshot_evidence) = append_replacement_snapshot(
                 &mut files[file_idx],
@@ -221,6 +230,9 @@ fn apply_namespace_member_replacements(
         if !targets[file_idx] {
             continue;
         }
+        let known = file_replacements.iter().map(|replacement| replacement.node);
+        let known: FxHashSet<NodeId> = known.collect();
+        forget_import_bases(&mut files[file_idx], |_, node| known.contains(&node));
         for replacement in file_replacements {
             let (rhs, snapshot_evidence) = append_replacement_snapshot(
                 &mut files[file_idx],
@@ -237,6 +249,24 @@ fn apply_namespace_member_replacements(
                 snapshot_evidence,
             );
         }
+    }
+}
+
+/// Where an import comes from says nothing more about the nodes whose value is `known` now.
+fn forget_import_bases(il: &mut Il, known: impl Fn(&Il, NodeId) -> bool) {
+    if il
+        .unread
+        .iter()
+        .all(|piece| piece.kind != UnreadKind::Place)
+    {
+        return;
+    }
+    let nodes = (0..il.nodes.len() as u32).map(NodeId);
+    let starts = nodes.filter(|&node| known(il, node));
+    let starts: FxHashSet<u32> = starts.map(|node| il.node(node).span.start_byte).collect();
+    if !starts.is_empty() {
+        let unread = il.remarks_mut().unread;
+        unread.retain(|it| it.kind != UnreadKind::Place || !starts.contains(&it.start_byte));
     }
 }
 

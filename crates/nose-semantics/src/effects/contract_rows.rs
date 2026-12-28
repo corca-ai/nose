@@ -214,10 +214,31 @@ fn method_effect_contract_lang(requested: Lang, contract_lang: Lang) -> Option<L
 }
 
 pub(super) fn method_effect_contracts(lang: Lang) -> impl Iterator<Item = MethodEffectContract> {
+    method_effect_contracts_where(lang, |_| true)
+}
+
+/// The first contract for a call. Most questions are about a name in no set.
+pub(super) fn method_effect_contract(
+    lang: Lang,
+    id: MethodEffectContractId,
+    method: &str,
+    arg_count: usize,
+) -> Option<MethodEffectContract> {
+    let wanted = |set: &MethodEffectContractSet| {
+        set.id == id && set.arity.matches(arg_count) && set.methods.contains(&method)
+    };
+    method_effect_contracts_where(lang, wanted).find(|contract| contract.method == method)
+}
+
+fn method_effect_contracts_where(
+    lang: Lang,
+    wanted: impl Fn(&MethodEffectContractSet) -> bool,
+) -> impl Iterator<Item = MethodEffectContract> {
     BUILDER_APPEND_METHOD_EFFECTS
         .iter()
         .chain(RECEIVER_MUTATION_METHOD_EFFECTS.iter())
         .copied()
+        .filter(move |set| wanted(set))
         .filter_map(move |set| {
             let lang = method_effect_contract_lang(lang, set.lang)?;
             Some((lang, set))

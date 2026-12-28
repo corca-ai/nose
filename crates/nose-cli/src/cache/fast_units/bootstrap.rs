@@ -32,24 +32,11 @@ pub(crate) fn open_session(
                 opts,
                 &cached.run,
                 Some(&snapshot.contexts),
+                false,
             );
             snapshot.artifacts = built.region_artifacts;
             snapshot.unit_pack = built.unit_pack;
             store_snapshot(&cached.run, opts, &snapshot);
-            let mut counts = rustc_hash::FxHashMap::default();
-            for unit in &built.public.units {
-                *counts.entry(unit.path.as_str()).or_insert(0) += 1;
-            }
-            let region_unit_counts = snapshot
-                .contexts
-                .iter()
-                .map(|context| {
-                    counts
-                        .get(context.region_path.as_str())
-                        .copied()
-                        .unwrap_or(0)
-                })
-                .collect();
             FastCachedUnits {
                 cached: built.public,
                 report: cached.report,
@@ -59,7 +46,7 @@ pub(crate) fn open_session(
                 run: cached.run,
                 langs,
                 snapshot,
-                region_unit_counts,
+                region_unit_counts: built.region_unit_counts,
             }
         }
     };

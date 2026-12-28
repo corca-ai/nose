@@ -17,7 +17,7 @@ place/effect, mutation-risk effect, selected library API occurrence,
 value-domain/law contracts, and sequence-surface facts.
 Cross-file immutable import replacement now covers dependency-backed root
 literals, supported imported collection/map values, and Go imported namespace
-members without treating raw names or import coordinate literals as proof.
+constants without treating raw names or import coordinate literals as proof.
 The imported provider-value lane reuses existing `LibraryApi` occurrence
 capabilities across the import boundary for JS/TS `new Map(...)`/`new Set(...)`,
 Python builtin/imported collection factories, and Java collection/map
@@ -1336,11 +1336,11 @@ migrated.
   depending on the importer static import proof plus copied provider evidence.
   Provider-side literal export safety now consumes a shared `nose-semantics`
   helper that admits concrete root literals, requires sequence-surface proof for
-  literal containers, uses the Go zero-map literal/entry contracts for imported
-  Go map values, and uses shared admitted occurrence resolvers for Java/Rust map
+  literal containers, and uses shared admitted occurrence resolvers for Java/Rust map
   factory calls plus JS/TS `new Map(...)` and `new Set(...)` constructor calls;
   raw import-coordinate sequences remain rejected as provider literal children.
-  Go namespace-member consumers such as `tables.Lookup` can be
+  A Go package `var` is never a provider, because any file of its package can
+  store to it. Go namespace-member consumers such as `tables.Lookup` can be
   replaced with a provider snapshot only when the namespace import proof is
   asserted, the provider export is unique and immutable, the consumer namespace
   is not rebound or parameter-shadowed, and the selected member is not written,
@@ -1585,7 +1585,7 @@ Semantic knowledge still appears in several forms outside the facade:
   evidence subgraph into the importer, preserves provider source-origin spans,
   rewires dependency ids, and records `ImportedLiteralSnapshot` provenance tied
   to the importer static import proof. The current positive product slice covers
-  imported map-default values for Python, Java, Go, and JS/TS constructor-backed
+  imported map-default values for Python, Java, and JS/TS constructor-backed
   Maps, imported immutable collection membership for JS/TS constructor-backed
   Sets plus TypeScript/Rust literals, and imported string-affix coordinates for
   TypeScript, Java, Rust, and Go, with mutation, shadowing, wrong-default, and

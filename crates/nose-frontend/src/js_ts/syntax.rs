@@ -1,6 +1,6 @@
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::is_js_identifier_continue;
-use tree_sitter::Node as TsNode;
 
 pub(super) fn static_string_key(lo: &Lowering, node: TsNode) -> Option<String> {
     let text = lo.text(node);

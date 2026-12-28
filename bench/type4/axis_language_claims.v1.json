@@ -66,13 +66,13 @@
         "go",
         "java",
         "javascript",
-        "typescript",
-        "swift"
+        "rust",
+        "swift",
+        "typescript"
       ],
       "closed_languages": [
         "python",
-        "ruby",
-        "rust"
+        "ruby"
       ],
       "hard_negative_group": "axis.membership_contains.adjacent",
       "evidence_producers": [
@@ -121,14 +121,13 @@
         "go",
         "java",
         "javascript",
-        "typescript",
         "python",
         "ruby",
-        "swift"
+        "rust",
+        "swift",
+        "typescript"
       ],
-      "closed_languages": [
-        "rust"
-      ],
+      "closed_languages": [],
       "hard_negative_group": "axis.map_default_lookup.adjacent",
       "evidence_producers": [
         "literal_map_default_lookup",
@@ -297,6 +296,7 @@
       "exact_languages": [
         "java",
         "python",
+        "rust",
         "swift"
       ],
       "closed_languages": [
@@ -304,8 +304,7 @@
         "go",
         "javascript",
         "typescript",
-        "ruby",
-        "rust"
+        "ruby"
       ],
       "hard_negative_group": "axis.filter_fusion.adjacent",
       "evidence_producers": [
@@ -323,7 +322,8 @@
       "risk_tier": "A",
       "exact_languages": [
         "java",
-        "python"
+        "python",
+        "rust"
       ],
       "closed_languages": [
         "c",
@@ -331,7 +331,6 @@
         "javascript",
         "typescript",
         "ruby",
-        "rust",
         "swift"
       ],
       "hard_negative_group": "axis.map_fusion.adjacent",

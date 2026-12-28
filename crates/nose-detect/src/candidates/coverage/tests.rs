@@ -40,7 +40,7 @@ fn exact_group_proof_reuse_preserves_mixed_group_witnesses() {
         })
         .collect::<Vec<_>>();
     let accepted = AcceptedPairs::from(pairs.clone());
-    let (groups, _) = crate::candidates::build_groups(
+    let (mut groups, _) = crate::candidates::build_groups(
         &units,
         &accepted,
         &raw,
@@ -48,6 +48,8 @@ fn exact_group_proof_reuse_preserves_mixed_group_witnesses() {
         &opts,
         false,
     );
+    // Proven sets inside a similar group follow the groups that own the edges.
+    groups.truncate(raw.len());
     assert_eq!(
         groups[0].witness.as_ref().unwrap().kind(),
         "exact-value-graph"
@@ -148,7 +150,7 @@ fn deferred_large_site_graph_matches_expanded_reference_after_sources_are_droppe
         .collect::<Vec<_>>();
     let accepted = AcceptedPairs::from(pairs.clone());
     let raw = vec![(0..units.len()).collect::<Vec<_>>()];
-    let (groups, _) = crate::candidates::build_groups(
+    let (mut groups, _) = crate::candidates::build_groups(
         &units,
         &accepted,
         &raw,
@@ -156,6 +158,8 @@ fn deferred_large_site_graph_matches_expanded_reference_after_sources_are_droppe
         &opts,
         false,
     );
+    // Proven sets inside a similar group follow the groups that own the edges.
+    groups.truncate(raw.len());
     let projected = projected_edges(&units, &raw, &groups, &accepted, &vec![None; raw.len()]);
     let expanded = pairs
         .iter()
@@ -239,7 +243,7 @@ fn projecting_before_materialization_keeps_the_same_direct_site_evidence() {
     unrelated.exact_safe = false;
     units.push(unrelated);
     let accepted = AcceptedPairs::from(pairs.clone());
-    let (groups, _) = crate::candidates::build_groups(
+    let (mut groups, _) = crate::candidates::build_groups(
         &units,
         &accepted,
         &raw,
@@ -247,6 +251,8 @@ fn projecting_before_materialization_keeps_the_same_direct_site_evidence() {
         &opts,
         false,
     );
+    // Proven sets inside a similar group follow the groups that own the edges.
+    groups.truncate(raw.len());
     let projected = projected_edges(&units, &raw, &groups, &accepted, &vec![None; raw.len()]);
     let expanded = pairs
         .iter()

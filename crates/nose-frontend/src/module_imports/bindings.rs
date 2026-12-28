@@ -141,7 +141,7 @@ impl BindingUseIndex {
                 NodeKind::Assign => {
                     if let Some(lhs) = nose_semantics::binding_write_target(il, node_id) {
                         let mut lhs_symbols = FxHashSet::default();
-                        collect_symbols_into_set(il, lhs, &mut lhs_symbols);
+                        lhs_symbols.extend(symbols_in(il, lhs));
                         for symbol in lhs_symbols {
                             *out.assignment_lhs_counts.entry(symbol).or_insert(0) += 1;
                         }
@@ -192,7 +192,7 @@ impl BindingUseIndex {
             return;
         };
         for &arg in args {
-            collect_symbols_into_set(il, arg, &mut self.escaping_call_arg_symbols);
+            self.escaping_call_arg_symbols.extend(symbols_in(il, arg));
         }
     }
 }
@@ -212,11 +212,10 @@ fn node_contains_symbol(il: &Il, node: NodeId, name: Symbol) -> bool {
             .any(|&child| node_contains_symbol(il, child, name))
 }
 
-fn collect_symbols_into_set(il: &Il, node: NodeId, out: &mut FxHashSet<Symbol>) {
-    if let Payload::Name(symbol) = il.node(node).payload {
-        out.insert(symbol);
-    }
-    for &child in il.children(node) {
-        collect_symbols_into_set(il, child, out);
-    }
+fn symbols_in(il: &Il, node: NodeId) -> impl Iterator<Item = Symbol> + '_ {
+    il.below(node)
+        .filter_map(|node| match il.node(node).payload {
+            Payload::Name(symbol) => Some(symbol),
+            _ => None,
+        })
 }

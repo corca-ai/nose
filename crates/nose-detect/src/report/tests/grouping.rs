@@ -267,6 +267,72 @@ fn existing_family_only_hides_a_same_unit_route_at_identical_sites() {
 }
 
 #[test]
+fn a_larger_family_hides_a_smaller_one_that_says_nothing_else() {
+    let group = |sites: [(u32, u32); 2]| Group {
+        score: 1.0,
+        members: sites
+            .map(|(start, end)| loc("a.rs", start, end, "rust"))
+            .to_vec(),
+        semantic_laws: Vec::new(),
+        abstraction_witness: None,
+        witness: None,
+    };
+    let shown = |inside: [(u32, u32); 2]| {
+        rank_families(&report(vec![group([(1, 30), (50, 90)]), group(inside)])).len()
+    };
+    assert_eq!(shown([(1, 12), (50, 62)]), 1);
+    assert_eq!(shown([(15, 26), (70, 85)]), 1);
+    // The larger family does not say that one of its sites repeats something.
+    assert_eq!(shown([(1, 12), (15, 26)]), 2);
+    assert_eq!(shown([(50, 62), (70, 85)]), 2);
+    // The same run once more, a few lines further down.
+    assert_eq!(shown([(1, 20), (4, 23)]), 1);
+}
+
+#[test]
+fn families_at_identical_sites_are_one_family() {
+    // A family is identified by its sites, so a second one could not be told apart.
+    let group = |connected: bool, run_lines: u32, score: f64, reversed: bool| {
+        let mut members = vec![loc("a.rs", 10, 40, "rust"), loc("a.rs", 50, 79, "rust")];
+        members[0].span_lines = run_lines;
+        if reversed {
+            members.reverse();
+        }
+        let evidence = if connected {
+            crate::WitnessEvidence::ConnectedMappedSubDag { value_nodes: 60 }
+        } else {
+            crate::WitnessEvidence::StructuralSimilarity {
+                mean_value_jaccard: 0.8,
+                mean_shape_jaccard: 0.9,
+            }
+        };
+        Group {
+            score,
+            members,
+            semantic_laws: Vec::new(),
+            abstraction_witness: None,
+            witness: Some(crate::EquivalenceWitness {
+                evidence,
+                graded: None,
+                graded_pair: None,
+            }),
+        }
+    };
+    for reversed in [false, true] {
+        // The first group has the higher value.
+        for (first, second) in [(false, false), (false, true), (true, false)] {
+            let ranked = rank_families(&report(vec![
+                group(first, 31, 1.0, false),
+                group(second, 20, 0.5, reversed),
+            ]));
+            assert_eq!(ranked.len(), 1, "{first} {second} {reversed}");
+            let witness = ranked[0].witness.as_ref().map(|witness| witness.kind());
+            assert_eq!(witness, Some("structural-similarity"), "{first} {second}");
+        }
+    }
+}
+
+#[test]
 fn single_site_family_does_not_subsume_reportable_family() {
     // A contiguous-channel group can be one long same-file window after
     // `family_of` coalesces overlapping matches. It is not itself reportable, so

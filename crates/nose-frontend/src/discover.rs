@@ -48,7 +48,8 @@ fn discover_inventory(root: &Path, exclude: &[String]) -> SourceInventory {
         // `!glob` in an override means "ignore matches"; with only ignore globs,
         // every non-matching file is still included.
         let mut ob = OverrideBuilder::new(root);
-        for g in exclude {
+        // A blank glob would become a bare `!` and exclude every file.
+        for g in exclude.iter().filter(|g| !g.trim().is_empty()) {
             let _ = ob.add(&format!("!{g}"));
         }
         if let Ok(ov) = ob.build() {

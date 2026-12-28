@@ -7,10 +7,19 @@ rust-version.workspace = true
 description = "Detect semantic (Type-4) code clones and refactoring candidates across many languages"
 homepage.workspace = true
 repository.workspace = true
+# Each test binary links the whole engine again, so there are two: `cli` runs the built `nose`,
+# `equivalence` calls the library. A new test file is a module of one of them.
+autotests = false
 
 [[bin]]
 name = "nose"
 path = "src/main.rs"
+
+[[test]]
+name = "cli"
+
+[[test]]
+name = "equivalence"
 
 [dependencies]
 nose-il = { workspace = true }
@@ -34,6 +43,9 @@ rmp-serde = { workspace = true }
 zstd = { workspace = true }
 fs2 = { workspace = true }
 notify = { workspace = true }
+
+[build-dependencies]
+sha2 = { workspace = true }
 
 [dev-dependencies]
 nose-il = { workspace = true }

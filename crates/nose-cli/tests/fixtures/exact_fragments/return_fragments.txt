@@ -1,0 +1,377 @@
+=== return fragments under opaque functions | whole functions too
+same arith_a.py arith_b.py without arith_neg.py
+same squares_a.py squares_b.py without squares_neg.py
+same product_a.py product_b.py without product_neg.py
+--- arith_a.py
+def arith_left(xs):
+    return (xs[0] + 1) * 2
+    audit(xs)
+--- arith_b.py
+def arith_right(ys):
+    return 2 * (ys[0] + 1)
+    trace(ys)
+--- arith_neg.py
+def arith_wrong(zs):
+    return (zs[0] + 2) * 2
+    audit(zs)
+--- squares_a.py
+def squares_left(xs):
+    return xs[0] * xs[0] + xs[1] * xs[1]
+    audit(xs)
+--- squares_b.py
+def squares_right(ys):
+    return ys[1] * ys[1] + ys[0] * ys[0]
+    trace(ys)
+--- squares_neg.py
+def squares_wrong(zs):
+    return zs[0] * zs[0] - zs[1] * zs[1]
+    audit(zs)
+--- product_a.py
+def product_left(xs):
+    return (xs[0] + xs[1]) * (xs[2] + 4)
+    audit(xs)
+--- product_b.py
+def product_right(ys):
+    return (4 + ys[2]) * (ys[0] + ys[1])
+    trace(ys)
+--- product_neg.py
+def product_wrong(zs):
+    return (zs[0] + zs[1]) * (zs[2] + 5)
+    audit(zs)
+=== conditional return fragments under opaque functions | whole functions too
+same square_guard_a.py square_guard_b.py without square_guard_neg.py
+same sum_guard_a.py sum_guard_b.py without sum_guard_neg.py
+same both_guard_a.py both_guard_b.py without both_guard_mutated.py
+--- square_guard_a.py
+def square_guard_left(xs):
+    if xs[0] > 0:
+        return xs[0] * xs[0]
+    audit(xs)
+--- square_guard_b.py
+def square_guard_right(ys):
+    if 0 < ys[0]:
+        return ys[0] * ys[0]
+    trace(ys)
+--- square_guard_neg.py
+def square_guard_wrong(zs):
+    if zs[0] > 1:
+        return zs[0] * zs[0]
+    audit(zs)
+--- sum_guard_a.py
+def sum_guard_left(xs):
+    if xs[0] + xs[1] > 10:
+        return xs[0] + xs[1]
+    audit(xs)
+--- sum_guard_b.py
+def sum_guard_right(ys):
+    if 10 < ys[0] + ys[1]:
+        return ys[0] + ys[1]
+    trace(ys)
+--- sum_guard_neg.py
+def sum_guard_wrong(zs):
+    if zs[0] + zs[1] > 10:
+        return zs[0] - zs[1]
+    audit(zs)
+--- both_guard_a.py
+def both_guard_left(xs):
+    if xs[0] > 0 and xs[1] > 0:
+        return xs[0] + xs[1]
+    audit(xs)
+--- both_guard_b.py
+def both_guard_right(ys):
+    if ys[1] > 0 and ys[0] > 0:
+        return ys[0] + ys[1]
+    trace(ys)
+--- both_guard_mutated.py
+def both_guard_mutated(zs):
+    zs.append(1)
+    if zs[0] > 0 and zs[1] > 0:
+        return zs[0] + zs[1]
+    audit(zs)
+=== conditional throw fragments under opaque functions | whole functions too
+same square_throw_guard_a.ts square_throw_guard_b.ts without square_throw_guard_neg.ts
+same sum_throw_guard_a.ts sum_throw_guard_b.ts without sum_throw_guard_neg.ts
+same both_throw_guard_a.ts both_throw_guard_b.ts without both_throw_guard_mutated.ts
+--- square_throw_guard_a.ts
+function squareThrowLeft(xs: number[]) {
+  if (xs[0] > 0) {
+    throw xs[0] * xs[0];
+  }
+  audit(xs);
+}
+--- square_throw_guard_b.ts
+function squareThrowRight(ys: number[]) {
+  if (0 < ys[0]) {
+    throw ys[0] * ys[0];
+  }
+  trace(ys);
+}
+--- square_throw_guard_neg.ts
+function squareThrowWrong(zs: number[]) {
+  if (zs[0] > 1) {
+    throw zs[0] * zs[0];
+  }
+  audit(zs);
+}
+--- sum_throw_guard_a.ts
+function sumThrowLeft(xs: number[]) {
+  if (xs[0] + xs[1] > 10) {
+    throw xs[0] + xs[1];
+  }
+  audit(xs);
+}
+--- sum_throw_guard_b.ts
+function sumThrowRight(ys: number[]) {
+  if (10 < ys[0] + ys[1]) {
+    throw ys[0] + ys[1];
+  }
+  trace(ys);
+}
+--- sum_throw_guard_neg.ts
+function sumThrowWrong(zs: number[]) {
+  if (zs[0] + zs[1] > 10) {
+    throw zs[0] - zs[1];
+  }
+  audit(zs);
+}
+--- both_throw_guard_a.ts
+function bothThrowLeft(x: number, y: number) {
+  if (x > 0 && y > 0) {
+    throw x + y;
+  }
+  audit(x);
+}
+--- both_throw_guard_b.ts
+function bothThrowRight(a: number, b: number) {
+  if (b > 0 && a > 0) {
+    throw a + b;
+  }
+  trace(a);
+}
+--- both_throw_guard_mutated.ts
+function bothThrowMutated(z: number, w: number) {
+  z = z + 1;
+  if (z > 0 && w > 0) {
+    throw z + w;
+  }
+  audit(z);
+}
+=== empty branch conditional exit fragments under opaque functions | whole functions too
+same empty_else_return_a.ts empty_else_return_b.ts without empty_else_return_neg.ts
+same empty_else_throw_a.ts empty_else_throw_b.ts without empty_else_throw_neg.ts
+same empty_then_throw_a.ts empty_then_throw_b.ts without empty_then_throw_mutated.ts
+--- empty_else_return_a.ts
+function emptyElseReturnLeft(xs: number[]) {
+  if (xs[0] > 0) {
+    return xs[0] * xs[0];
+  } else {
+  }
+  audit(xs);
+}
+--- empty_else_return_b.ts
+function emptyElseReturnRight(ys: number[]) {
+  if (0 < ys[0]) {
+    return ys[0] * ys[0];
+  } else {
+  }
+  trace(ys);
+}
+--- empty_else_return_neg.ts
+function emptyElseReturnWrong(zs: number[]) {
+  if (zs[0] > 1) {
+    return zs[0] * zs[0];
+  } else {
+  }
+  audit(zs);
+}
+--- empty_else_throw_a.ts
+function emptyElseThrowLeft(xs: number[]) {
+  if (xs[0] + xs[1] > 10) {
+    throw xs[0] + xs[1];
+  } else {
+  }
+  audit(xs);
+}
+--- empty_else_throw_b.ts
+function emptyElseThrowRight(ys: number[]) {
+  if (10 < ys[0] + ys[1]) {
+    throw ys[0] + ys[1];
+  } else {
+  }
+  trace(ys);
+}
+--- empty_else_throw_neg.ts
+function emptyElseThrowWrong(zs: number[]) {
+  if (zs[0] + zs[1] > 10) {
+    throw zs[0] - zs[1];
+  } else {
+  }
+  audit(zs);
+}
+--- empty_then_throw_a.ts
+function emptyThenThrowLeft(x: number, y: number) {
+  if (x > 0 && y > 0) {
+  } else {
+    throw x + y;
+  }
+  audit(x);
+}
+--- empty_then_throw_b.ts
+function emptyThenThrowRight(a: number, b: number) {
+  if (b > 0 && a > 0) {
+  } else {
+    throw a + b;
+  }
+  trace(a);
+}
+--- empty_then_throw_mutated.ts
+function emptyThenThrowMutated(z: number, w: number) {
+  z = z + 1;
+  if (z > 0 && w > 0) {
+  } else {
+    throw z + w;
+  }
+  audit(z);
+}
+=== conditional bare return fragments under opaque functions | whole functions too
+same bare_square_a.ts bare_square_b.ts without bare_square_neg.ts
+same bare_sum_a.ts bare_sum_b.ts without bare_sum_mutated.ts
+same bare_else_a.ts bare_else_b.ts without bare_else_neg.ts
+--- bare_square_a.ts
+function bareSquareLeft(xs: number[]) {
+  if (xs[0] > 0) {
+    return;
+  }
+  audit(xs);
+}
+--- bare_square_b.ts
+function bareSquareRight(ys: number[]) {
+  if (0 < ys[0]) {
+    return;
+  }
+  trace(ys);
+}
+--- bare_square_neg.ts
+function bareSquareWrong(zs: number[]) {
+  if (zs[0] > 1) {
+    return;
+  }
+  audit(zs);
+}
+--- bare_sum_a.ts
+function bareSumLeft(xs: number[]) {
+  if (xs[0] + xs[1] > 10) {
+    return;
+  }
+  audit(xs);
+}
+--- bare_sum_b.ts
+function bareSumRight(ys: number[]) {
+  if (10 < ys[0] + ys[1]) {
+    return;
+  }
+  trace(ys);
+}
+--- bare_sum_mutated.ts
+function bareSumMutated(zs: number[]) {
+  zs.push(1);
+  if (zs[0] + zs[1] > 10) {
+    return;
+  }
+  audit(zs);
+}
+--- bare_else_a.ts
+function bareElseLeft(x: number, y: number) {
+  if (x > 0 && y > 0) {
+  } else {
+    return;
+  }
+  audit(x);
+}
+--- bare_else_b.ts
+function bareElseRight(a: number, b: number) {
+  if (b > 0 && a > 0) {
+  } else {
+    return;
+  }
+  trace(a);
+}
+--- bare_else_neg.ts
+function bareElseWrong(z: number, w: number) {
+  if (z > 0 && w > 1) {
+  } else {
+    return;
+  }
+  audit(z);
+}
+=== conditional expr effect fragments under opaque functions | whole functions too
+same push_square_a.ts push_square_b.ts without push_square_neg.ts
+same push_sum_a.ts push_sum_b.ts without push_sum_neg.ts
+same push_else_a.ts push_else_b.ts without push_else_mutated.ts
+--- push_square_a.ts
+function pushSquareLeft(xs: number[], out: number[]) {
+  if (xs[0] > 0) {
+    out.push(xs[0] * xs[0]);
+  }
+  audit(xs);
+}
+--- push_square_b.ts
+function pushSquareRight(ys: number[], dst: number[]) {
+  if (0 < ys[0]) {
+    dst.push(ys[0] * ys[0]);
+  }
+  trace(ys);
+}
+--- push_square_neg.ts
+function pushSquareWrong(zs: number[], out: number[]) {
+  if (zs[0] > 1) {
+    out.push(zs[0] * zs[0]);
+  }
+  audit(zs);
+}
+--- push_sum_a.ts
+function pushSumLeft(xs: number[], out: number[]) {
+  if (xs[0] + xs[1] > 10) {
+    out.push(xs[0] + xs[1]);
+  }
+  audit(xs);
+}
+--- push_sum_b.ts
+function pushSumRight(ys: number[], dst: number[]) {
+  if (10 < ys[0] + ys[1]) {
+    dst.push(ys[0] + ys[1]);
+  }
+  trace(ys);
+}
+--- push_sum_neg.ts
+function pushSumWrong(zs: number[], out: number[]) {
+  if (zs[0] + zs[1] > 10) {
+    out.push(zs[0] - zs[1]);
+  }
+  audit(zs);
+}
+--- push_else_a.ts
+function pushElseLeft(x: number, y: number, out: number[]) {
+  if (x > 0 && y > 0) {
+  } else {
+    out.push(x + y);
+  }
+  audit(x);
+}
+--- push_else_b.ts
+function pushElseRight(a: number, b: number, dst: number[]) {
+  if (b > 0 && a > 0) {
+  } else {
+    dst.push(a + b);
+  }
+  trace(a);
+}
+--- push_else_mutated.ts
+function pushElseMutated(z: number, w: number, out: number[]) {
+  out.push(0);
+  if (z > 0 && w > 0) {
+  } else {
+    out.push(z + w);
+  }
+  audit(z);
+}

@@ -72,13 +72,10 @@ fn site_source(
     prefix_only: bool,
 ) -> Option<SiteSource> {
     let path = root.join(file).to_string_lossy().into_owned();
-    let all = lines.whole(&path)?;
-    let start = start.saturating_sub(1) as usize;
-    let end = (end as usize).min(all.len());
-    let slice = (start < end).then(|| &all[start..end])?;
+    let slice = lines.slice(&path, start, end)?;
     Some(SiteSource {
-        decorators: decorator_lines(lang, slice, prefix_only),
-        guards: platform_guards(slice),
+        decorators: decorator_lines(lang, &slice, prefix_only),
+        guards: platform_guards(&slice),
     })
 }
 

@@ -1,0 +1,671 @@
+=== other: other imports
+package p
+import "x/util"
+func aa(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p
+import "y/util"
+func bb(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== other: other imports, in two directories
+package p
+import "x/util"
+func aa(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p
+import "y/util"
+func bb(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== same: same import
+package p
+import "x/util"
+func aa(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p
+import "x/util"
+func bb(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== same: same import, in two directories
+package p
+import "x/util"
+func aa(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p
+import "x/util"
+func bb(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== other: other aliases
+package p
+import util "x/a"
+func aa(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p
+import util "x/b"
+func bb(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== other: other aliases, in two directories
+package p
+import util "x/a"
+func aa(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p
+import util "x/b"
+func bb(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== other: package with another name
+package p
+import "x/go-util"
+func aa(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p
+import "y/go-util"
+func bb(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== other: package with another name, in two directories
+package p
+import "x/go-util"
+func aa(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p
+import "y/go-util"
+func bb(by int) int {
+	next := util.Go(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== same: function of the package
+package p
+
+func aa(by int) int {
+	next := helper(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p
+
+func bb(by int) int {
+	next := helper(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== other: function of the package, in two directories
+package p
+
+func aa(by int) int {
+	next := helper(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p
+
+func bb(by int) int {
+	next := helper(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== other: another package in the directory
+package p
+
+func aa(by int) int {
+	next := helper(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p_test
+
+func bb(by int) int {
+	next := helper(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== other: another package in the directory, in two directories
+package p
+
+func aa(by int) int {
+	next := helper(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+---
+package p_test
+
+func bb(by int) int {
+	next := helper(by) + 3
+	if next > 10 { return next - by }
+	return next
+}
+=== same: assembly function of the package
+package p
+
+func enable(a int, b int) int
+
+func aa(a int, b int) int {
+	c := enable(a, b)
+	return c + a + 1
+}
+---
+package p
+
+func enable(a int, b int) int
+
+func bb(a int, b int) int {
+	c := enable(a, b)
+	return c + a + 1
+}
+=== other: assembly function of the package, in two directories
+package p
+
+func enable(a int, b int) int
+
+func aa(a int, b int) int {
+	c := enable(a, b)
+	return c + a + 1
+}
+---
+package p
+
+func enable(a int, b int) int
+
+func bb(a int, b int) int {
+	c := enable(a, b)
+	return c + a + 1
+}
+=== other: assembly of two packages
+package p
+
+func enable(a int, b int) int
+
+func aa(a int, b int) int {
+	c := enable(a, b)
+	return c + a + 1
+}
+---
+package q
+
+func enable(a int, b int) int
+
+func bb(a int, b int) int {
+	c := enable(a, b)
+	return c + a + 1
+}
+=== other: assembly of two packages, in two directories
+package p
+
+func enable(a int, b int) int
+
+func aa(a int, b int) int {
+	c := enable(a, b)
+	return c + a + 1
+}
+---
+package q
+
+func enable(a int, b int) int
+
+func bb(a int, b int) int {
+	c := enable(a, b)
+	return c + a + 1
+}
+=== same: programs with equal functions
+package main
+
+import "fmt"
+
+func demo(a int) int {
+	return a + 1
+}
+
+func aa(b int) int {
+	fmt.Println(demo(b))
+	return demo(b) * 2
+}
+
+func main() { aa(1) }
+---
+package main
+
+import "fmt"
+
+func demo(a int) int {
+	return a + 1
+}
+
+func bb(b int) int {
+	fmt.Println(demo(b))
+	return demo(b) * 2
+}
+
+func main() { bb(1) }
+=== other: programs with a function of the same name
+package main
+
+import "fmt"
+
+func demo(a int) int {
+	return a + 1
+}
+
+func aa(b int) int {
+	fmt.Println(demo(b))
+	return demo(b) * 2
+}
+
+func main() { aa(1) }
+---
+package main
+
+import "fmt"
+
+func demo(a int) int {
+	return a + 2
+}
+
+func bb(b int) int {
+	fmt.Println(demo(b))
+	return demo(b) * 2
+}
+
+func main() { bb(1) }
+=== same: programs with equal functions that run at once
+package main
+
+func demo(a int, w *Group) {
+	w.Done(a + 1)
+}
+
+func aa(w *Group) {
+	w.Add(1)
+	go demo(1, w)
+	go demo(2, w)
+	w.Wait()
+}
+
+func main() { aa(nil) }
+---
+package main
+
+func demo(a int, w *Group) {
+	w.Done(a + 1)
+}
+
+func bb(w *Group) {
+	w.Add(1)
+	go demo(1, w)
+	go demo(2, w)
+	w.Wait()
+}
+
+func main() { bb(nil) }
+=== other: programs with another function that runs at once
+package main
+
+func demo(a int, w *Group) {
+	w.Done(a + 1)
+}
+
+func aa(w *Group) {
+	w.Add(1)
+	go demo(1, w)
+	go demo(2, w)
+	w.Wait()
+}
+
+func main() { aa(nil) }
+---
+package main
+
+func demo(a int, w *Group) {
+	w.Done(a + 2)
+}
+
+func bb(w *Group) {
+	w.Add(1)
+	go demo(1, w)
+	go demo(2, w)
+	w.Wait()
+}
+
+func main() { bb(nil) }
+=== other: defined outside, `const K = 3`, in two directories
+package p
+const K float64 = 3
+func aa(n int) float64 {
+x := K / 2;
+return float64(x) + float64(n) }
+---
+package p
+const K = 3
+func bb(n int) float64 {
+x := K / 2;
+return float64(x) + float64(n) }
+=== other: defined outside, `func h(x int) int { return 3 }`, in two directories
+package p
+func h(x int) int8 { return 3 }
+func aa(n int) int {
+x := h(n);
+x += 127;
+return int(x) * 2 }
+---
+package p
+func h(x int) int { return 3 }
+func bb(n int) int {
+x := h(n);
+x += 127;
+return int(x) * 2 }
+=== other: scope of a name, `if b := g(x); b > 3 {`
+package p
+var a = 1
+var b = 2
+
+func aa(x int) int {
+	if a := g(x); a > 3 {
+		x += a * 2
+	}
+	x = x * 7
+	return x + a
+}
+
+func bb(x int) int {
+	if b := g(x); b > 3 {
+		x += b * 2
+	}
+	x = x * 7
+	return x + b
+}
+=== other: scope of a name, `t := 0`
+package p
+var a = 1
+var b = 2
+
+func aa(xs []int) int {
+	t := 0
+	for _, a := range xs {
+		t += a * 2
+	}
+	t = t * 7
+	return t + a
+}
+
+func bb(xs []int) int {
+	t := 0
+	for _, b := range xs {
+		t += b * 2
+	}
+	t = t * 7
+	return t + b
+}
+=== same: scope of a name, `if b := g(x); b > 3 {`
+package p
+var a = 1
+var b = 2
+
+func aa(x int) int {
+	if a := g(x); a > 3 {
+		x += a * 2
+	}
+	x = x * 7
+	return x + a
+}
+
+func bb(x int) int {
+	if b := g(x); b > 3 {
+		x += b * 2
+	}
+	x = x * 7
+	return x + a
+}
+=== same: scope of a name, `t := 0`
+package p
+var a = 1
+var b = 2
+
+func aa(xs []int) int {
+	t := 0
+	for _, a := range xs {
+		t += a * 2
+	}
+	t = t * 7
+	return t + a
+}
+
+func bb(xs []int) int {
+	t := 0
+	for _, b := range xs {
+		t += b * 2
+	}
+	t = t * 7
+	return t + a
+}
+=== other: read by an inner function, `x := 2`
+package p
+func aa(p int) func(int) int {
+  x := 1
+  return func(f int) int {
+    memo(f, x)
+    return f
+  }
+}
+func bb(p int) func(int) int {
+  x := 2
+  return func(f int) int {
+    memo(f, x)
+    return f
+  }
+}
+=== other: a variable and what it hides, `min := min(a, b)`
+package p
+func aa(a, b int) int {
+  max := max(a, b)
+  log(max, a)
+  return max
+}
+func bb(a, b int) int {
+  min := min(a, b)
+  log(min, a)
+  return min
+}
+=== other: a variable and what it hides, `var min = min(a, b)`
+package p
+func aa(a, b int) int {
+  var max = max(a, b)
+  log(max, a)
+  return max
+}
+func bb(a, b int) int {
+  var min = min(a, b)
+  log(min, a)
+  return min
+}
+=== other: a variable and what it hides, `if min := min(a, b); min > 3 {`
+package p
+func aa(a, b int) int {
+  if max := max(a, b); max > 3 {
+    log(max, a)
+    return max
+  }
+  return a
+}
+func bb(a, b int) int {
+  if min := min(a, b); min > 3 {
+    log(min, a)
+    return min
+  }
+  return a
+}
+=== other: a variable and what it hides, `mm := mm + a`
+package p
+var kk = 1
+var mm = 2
+func aa(a, b int) int {
+  kk := kk + a
+  log(kk, a)
+  return kk
+}
+func bb(a, b int) int {
+  mm := mm + a
+  log(mm, a)
+  return mm
+}
+=== other: a variable and what it hides, `r := run(mm, a)`
+package p
+var kk = 1
+var mm = 2
+func aa(a, b int) int {
+  r := run(kk, a)
+  kk := b
+  log(kk, a)
+  return kk + r
+}
+func bb(a, b int) int {
+  r := run(mm, a)
+  mm := b
+  log(mm, a)
+  return mm + r
+}
+=== same: the body of a helper and its call
+package p
+
+func aa(x int, y int) int {
+	total := x + y
+	return total*total + 1
+}
+---
+package p
+
+func squarePlusOne(value int) int {
+	return value*value + 1
+}
+
+func bb(x int, y int) int {
+	total := x + y
+	return squarePlusOne(total)
+}
+=== other: array copy
+func aa(a [4]int, b int) int {
+	q := a
+	q[0] = b
+	return a[0] * 2
+}
+---
+func bb(a [4]int, b int) int {
+	a[0] = b
+	return a[0] * 2
+}
+=== other: array local
+func aa(b int) int {
+	a := [4]int{1, 2, 3, 4}
+	q := a
+	q[0] = b
+	return a[0] * 2 + q[1]
+}
+---
+func bb(b int) int {
+	a := [4]int{1, 2, 3, 4}
+	a[0] = b
+	return a[0] * 2 + a[1]
+}
+=== other: var array
+func aa(b int) int {
+	var a [4]int
+	q := a
+	q[0] = b
+	return a[0] * 2 + b
+}
+---
+func bb(b int) int {
+	var a [4]int
+	a[0] = b
+	return a[0] * 2 + b
+}
+=== other: array field
+type T struct{ a [4]int }
+func aa(t *T, b int) int {
+	q := t.a
+	q[0] = b
+	return t.a[0] * 2 + b
+}
+---
+type T struct{ a [4]int }
+func bb(t *T, b int) int {
+	t.a[0] = b
+	return t.a[0] * 2 + b
+}
+=== other: array assign other
+func aa(a [4]int, b int) int {
+	var q [4]int
+	q = a
+	q[0] = b
+	return a[0] * 2 + b
+}
+---
+func bb(a [4]int, b int) int {
+	a[0] = b
+	return a[0] * 2 + b
+}
+=== same: slice alias fair
+func aa(a []int, b int) int {
+	q := a
+	q[0] = b
+	return a[0] * 2
+}
+---
+func bb(a []int, b int) int {
+	a[0] = b
+	return a[0] * 2
+}

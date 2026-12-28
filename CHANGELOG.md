@@ -6,16 +6,359 @@ break.
 
 ## [Unreleased]
 
+### Upgrading from 0.22
+
+nose finds more in this release, and its `exact` is stricter. The same code gives another report.
+
+| If you use | What happens | What to do |
+|---|---|---|
+| `--fail-on new` with a baseline | It can fail although your code is the same. | Review what is new, then run the same command with `--write-baseline` instead of `--fail-on new`. The old file still works until then. |
+| `--fail-on any` | It can fail where it passed: the default list is about a third longer. | Fix or [ignore](docs/structured-ignores.md) what is new, or start with a [baseline](docs/continuous-integration.md#baselines--incremental-adoption). |
+| `family_id` in `nose.ignore.json` | All ids are different. An old one still applies until the lines of the code move. | Run `nose query` once. It prints the new id for each old one that still applies. |
+| A script that reads the exit status | An error, such as a missing file, is now 2. Only a gate that found something is 1. | Handle 2 as an error. |
+| A script that keeps family or member ids | All ids are different. | Collect them again. |
+| `--cache-dir` | The cache is rebuilt once. | Nothing. |
+
+### All changes
+
+- Keep a family accepted if every line of it is source that a baseline has accepted and nobody has
+  changed, also if another version of nose groups it differently. A baseline now also records the
+  version that wrote it, and `--fail-on new` says if it was another one. Existing files stay valid.
+- Keep accepted duplicates accepted when their lines move. One line added at the top of a file used
+  to make `--fail-on new` report all of its duplicates again. Existing baselines work without being
+  written again. One more copy in the same file is still reported.
+- Keep them accepted as well when their file is renamed, moved or split. A copy of a file that is
+  still there is reported.
+- Family ids now stand for the source and no longer for line numbers, so an entry of
+  `nose.ignore.json` stays valid when lines are added above. All ids are different from before.
+  Entries with an old id still apply as long as the lines are the same, and nose prints the new id
+  for each. If a gate fails, nose also names the entries whose id names no family any more.
+- Exit with 2 instead of 1 if nose cannot do its work, such as for a missing baseline or a wrong
+  path. 1 now always means that a requested gate found something.
+- Record the settings of the analysis in a baseline, and name the ones that differ if
+  `--fail-on new` fails.
 - Bind self-duplication approvals to region content and ownership instead of
   source positions. Unrelated line shifts retain approval; changed bodies need
   review even at unchanged positions. Keep new, missing and budget checks.
 - Cross-compile an x86_64 Windows GNU release archive on Linux.
 - Reuse complete `--save-analysis` results with `--cache-dir` when all source
-  contents, membership, analysis settings and the engine binary are unchanged.
+  contents, membership, analysis settings and the engine are unchanged.
   Large captures can skip repeated feature loading and global comparison.
+- Never reuse cached results of another version of nose. Each cache key now holds a digest of the
+  sources nose is built from. Before, a number had to be raised by hand for each change of the
+  analysis, and a missed one brought back old results.
+- Fix `exact` claims for functions that differ in what happens around a point that can suspend or
+  leave the function (`await`, `yield`, Rust's `?`, Swift's `try`): a value read, a call or a
+  division before or after it.
+- Fix `exact` claims for functions that differ only in the name of a local variable, if other code
+  sees that name: `locals()`, `eval`, `dir()`, Ruby's `binding`, a C macro with `#v`, Rust's
+  `dbg!` and `stringify!`.
+- Fix `exact` claims for functions with the same source if a name in it stands for something else at
+  each place: a Python default or decorator whose variable is set again in between, and a C or Rust
+  macro that is defined again, also one that another macro uses.
+- Fix `exact` claims that mixed up a local variable with something outside of the same name. A
+  variable of a block, lambda or loop now has its name only there (`xs.map(a => a.go()); a`), in Java
+  and Ruby a call `max(a, b)` no longer counts as the variable `max`, and a variable that only an
+  inner function reads is compared too.
+- Fix `exact` claims for functions that use a constant or function of another type in each file,
+  such as `K / 2` with `const K float64 = 3` and with `const K = 3`, and for Rust closures that
+  differ in `move` if they change what they capture.
+- Fix `exact` claims for code that differs in what lowering read without a trace: the end of a Rust
+  block that drops a guard, a guard that lives as long as its statement, `defer` in Swift's
+  `do { }`, the suffix of `1u16`, `#ifdef` and `#ifndef`, Java's `assert`, Python's `is` and `==`,
+  `a || b` as a number in C, a Go array that `q := a` copies, `x => { a: 1 }` and `x => ({ a: 1 })`,
+  Ruby's `"a": 1` and `"a" => 1`, and a file that sets `JSON.parse`.
+- Fix `exact` claims for classes whose methods differ in the order or number of their calls, for
+  a call in a loop that is made once more after it, for a division that can fail before a call, and
+  for `xs[p.y] = p.h()` in Python and Rust, where the right side runs first.
+- Report `if (c) return a; return b` and `return c ? a : b` as `exact` also when `a` or `b` calls
+  something.
+- Show a family that repeats something within one place, also if that place as a whole is like
+  another one. The larger family used to hide it.
+- Show duplicates that were folded away under an entry about something else. An overlapping family
+  is now folded only under a visible one that shows at least half of the lines at at least half of
+  its places. Before, two common places were enough, also through a chain of other folded families,
+  so a family of 66 places could disappear behind one that showed two of them, and a copy of 100
+  lines behind a helper of nine lines in it.
+- Find a copy that starts within another copy, and keep copies of a part of a function apart from
+  copies of all of it. Both used to end up in one family of places with little in common, which
+  the default list leaves out.
+- The default list holds more families than before, about a third more in 18 projects, so
+  `--fail-on any` can fail where it passed.
+- Show only the copied lines of functions that start alike and go on differently. Such a family used
+  to cover all of the functions, and the default list left it out for having too little in common.
+- Rank copies of two or three lines, such as constructors, lower. The order counts the lines that a
+  helper saves, and now leaves out the two that the helper needs itself.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.
+- Fix `exact` claims for units that differ only in what the normalized code leaves out:
+  parameter, return and local types, default values, `*rest` and keyword-only parameters,
+  constructed Go types and JSX event handlers. nose now records all source text that lowering
+  did not read and compares it before it claims `exact`. Such pairs are still reported as
+  `similar`. Existing caches are rebuilt once.
+- Find copies whose called functions, members or types were renamed. `near` compared these names
+  as text, against its documentation. On five projects, 73 % instead of 54 % of the copies
+  in a test set are found and none is lost.
+- Report more equal functions as `exact`: two functions in the same scope of one file that use
+  the same names from outside, such as an imported function nose does not know. Before, one such
+  name ruled out the claim. In 45 projects this adds about 230 groups to 5,500.
+- Report functions and methods with the same source in the same scope of one file as `exact`, also
+  when they use constructs nose does not model, such as macros or closures with effects. Functions
+  that keep state of their own, use their own name or line, or have a decorator are left out.
+- Fix `exact` claims for functions that make the same calls in another order and keep the results
+  in variables first (`a = g(x); b = h(x)` and `b = h(x); a = g(x)`), for Go's `len` of a string,
+  which counts bytes, against lengths in characters, and for Python functions with a default value
+  that they keep, such as `seen=[]`.
+- Report JavaScript and Ruby functions as `exact` when they differ in the names of parameters
+  without types and use names from outside, and Python's `return a, b` and `return (a, b)`.
+- Fix `exact` claims for C and Go code that differs only in `&` or `*` before a field or an
+  element (`return &e->d` and `return e->d`), for JavaScript and TypeScript code that differs
+  only in `new` before an imported name, for text that a grammar does not accept, such as the type
+  in Swift's `x: __owned String`, and for Java array parameters with different
+  element types (`byte[]` and `char[]`).
+- Fix `exact` claims for Go functions that differ only in a returned value after the first
+  (`return x, true` and `return x, false`).
+- Fix `exact` claims for code that uses two different outer variables with equal initial values,
+  such as two lists that start empty (`befores.append(x)` and `afters.append(x)`). The initial
+  value now stands for the variable only if the file does nothing but read it; a Swift `var`
+  never qualifies.
+- Fix `exact` claims for operators whose one operand changes what the other one reads
+  (`n++ < n` and `n > n++`, `a[0]++ * a[0]` and `a[0] * a[0]++`).
+- Fix `exact` claims for functions that differ in when a value is read, stored or changed: a field,
+  an outer variable, `*p` or an element read before or after a call; a list that two loops fill;
+  Python's `xs += [c]` and `xs = xs + [c]`; the order of calls and assignments in a `try` body that a
+  handler can see; a variable that only one branch sets; and a store to a variable that an earlier
+  closure reads (`t.on(() => b); b = 2`). A call now also counts as a possible change of a variable
+  whose address was stored (`q = &p; fill(q)`) or that an inner function assigns.
+- Report far more equal functions as `exact`. nose refused the claim for a call on anything but a
+  variable (`a.b().c()`, `xs[0].f()`, `f(x)(y)`), `await`, `yield`, Rust's `?`, Swift's `try`, literals
+  with escapes, C's `sizeof`, `x in xs` of an unknown collection, and Python's unpacking, slices,
+  `@classmethod`, `@staticmethod` and `@property`. It now models them. In 11 projects nose
+  now refuses 33 % instead of 64 % of the functions before it compares them.
+- Fix `exact` claims for functions that use a name from an import relative to their file
+  (`from .a import go`, `import "./a"`, `use super::a`) and stand in different directories, for
+  Rust paths through different imported modules of one name, for C functions with a `static`
+  local variable, and for JavaScript's `const g = a.k; g(x)` and `a.k(x)`, which differ in `this`.
+- Report Python and JavaScript functions as `exact` across files if the names they use from outside
+  are names of the language, such as `isinstance` or `JSON`, and across the classes of one file.
+  Python functions with the same decorators in the same scope can be `exact` too.
+- Fix `exact` claims for functions that store to variables of the same name in different files or
+  functions.
+- Fix `exact` claims for Rust code that differs in `&` or `*` before an argument or the object of
+  a method, such as `(*a).clone()` and `a.clone()`.
+- Report more equal functions as `exact` across files and types. nose now looks up what an outer name
+  stands for: an import, a constant, a function or macro of the file, a field of the type, or a name
+  of the language or package. Functions that nose cannot model in full, and very small ones, are
+  `exact` if their source is the same and each name in it stands for the same. In 12 projects,
+  3,700 `exact` groups become 4,900.
+- Fix `exact` claims for C and Go functions that call a function which each file only declares, such
+  as `void handle(FILE *);`. Its body can be another one in each program.
+- Fix `exact` claims for Python functions whose default values name something else in each file
+  (`def f(a, k=LIMIT)`).
+- Read `import { f } from "a"` and `import { f, g } from "a"` alike, and the same in Python. A name
+  was only resolved if its statement imported nothing else.
+- Tell the names of an unpacking loop apart: `for x, y in a` gave both the same value, so uses of
+  `x` and `y` looked alike in `near` as well.
+- Read hexadecimal, octal and binary literals beyond a digit as their value in more languages, so
+  `0xFF` and `255` match, and tell Swift's `try`, `try?` and `try!`, and `yield` and `yield from`,
+  apart.
+- Fix `exact` claims for functions that differ in the attributes or names in JSX, a condition of
+  `#if`, the sign or an escape of a default value, the direction of a loop, Python's
+  `raise ... from` and `try ... else`, a character and a string (`'a'` and `"a"`), or the blocks and
+  grouping inside a nested body that nose does not model.
+- Report functions as `exact` that test the opposite condition with swapped branches
+  (`if not x: return a` before `return b`, and `if x: return b` before `return a`) for any type.
+- Read a Go `return` without values as a return of the named results. Functions that assign them
+  differently counted as `exact`, and `return` and `return n` did not match.
+- Compare more outer names by what they refer to: classes in `catch` and `rescue`, paths in Rust
+  macros and format strings, names in Ruby, and `Set` or `Map` tables that a file sets once.
+- Fix `exact` results that depended on the order of the functions in a file, if some of them call
+  each other or themselves.
+- Fix cached results that could show another one of two nested tags with the same lines.
+- Score and group candidates with less work, and more of it on all threads. Conditions of `exact`
+  claims are only worked out for functions whose value another function has too.
+- Keep a proven `exact` pair visible when a similar copy exists: the pair is now also reported
+  as a family of its own instead of only as part of a `similar` family.
+- Fix analysis that never finished on short nested source: runs of `-` or `+`,
+  nested compound assignments and updates, long `??` chains, chains of operators
+  without a core operator (`@`, `>>>`), and nested signed sums or membership tests.
+  Work now grows linearly with nesting. The same holds for a `match`, `switch`, `case`, `if let`,
+  destructuring or chained comparison inside the value that another one tests; 22 levels used to
+  take gigabytes of memory.
+- Analyze very large single files faster: same-file definitions, evidence records and
+  direct call targets are now looked up by key instead of by scanning the file for each
+  call. A Python file with 4,000 small functions took 4.8 s instead of 21 s of CPU time.
+  Results are unchanged.
+- Fix gates that passed when they should not: a failing `--fail-on` no longer exits 0
+  when the reader closes the pipe, and `base=` no longer misses divergent edits because
+  of git diff settings, `-diff` attributes or file names that git quotes.
+- Fix cached and `--watch` results that differed from a clean run: unproven copies
+  reported as exact, results that depended on file order or offsets, and missed changes
+  to local C headers, test or dependency directories, semantic-pack locks and new Go
+  package imports. Existing caches are rebuilt once.
+- Fix a `--watch` crash on projects with Vue, Svelte or HTML files, and notice
+  `.git/info/exclude`.
+- Fix path handling: a checkout below a directory named `build`, `vendor` or `tests` no
+  longer counts as generated or test code; `nose.ignore.json` paths match in the `base=`
+  view from a subdirectory; `at=FILE:LINE` opens the named file; printed follow-up
+  commands quote their roots; SARIF locations are percent-encoded URIs, with `file://`
+  for absolute paths.
+- Fix baselines for sources that are not valid UTF-8, generated-header detection in files
+  over 64 KiB with non-ASCII text, and `base=REF --format markdown`.
+- Fix `nose-ignore` above Python and Ruby classes and Rust attributes. It only counts in
+  comments and no longer affects the next function.
+- Fix `<script>` and `<style>` extraction after a regex with a quote, an uppercase closing
+  tag, a self-closing block or an HTML template. `lang="tsx"` uses the TSX grammar, and
+  blocks that hold data are not analyzed as JavaScript.
+- Stop reporting an imported constant as a copy of the file that defines it.
+- Fix exact matches between functions that behave differently because a construct was
+  dropped or simplified on the way in:
+  - All C-family languages: `switch` fallthrough, `default` order and `break`, `do`/`while`,
+    labels, `goto`, octal literals, comments inside parentheses, and the value of `i++`.
+  - JavaScript and TypeScript: `?.`, spread arguments, tagged templates and generators.
+  - Java: casts, `instanceof` types, constructed classes, `catch` types, `finally`, resources,
+    `synchronized`, `yield` and `for` loops with several updates.
+  - Go and C: parallel assignment, type assertions, conversions, variadic calls, results of
+    multi-value calls, C casts, and `#if`/`#else` arms.
+  - Swift: `else`, `guard`, comma conditions, `for ... where`, `repeat`, `switch` exits, tuple
+    bindings, `catch` patterns, optional chaining, one-sided ranges, `inout` arguments and
+    properties written without `self.`.
+  - Ruby: `unless`, `until`, `rescue` types, `ensure`, `&.`, splats, block arguments, instance,
+    class and global variables, `defined?`, heredoc text, and values of `break` and `next`.
+  - Rust: `let ... else`, casts, labels, `break` values, positional patterns, names bound by a
+    pattern, struct types and fields, `[x; n]`, `static mut`, and operators inside macros.
+  - Python: `m[i, j]`, exception types, `finally`, `for ... else`, `global` and `nonlocal` names, and `case`
+    patterns with several elements, a sign or a guard.
+- Fix exact matches that ignored part of the behavior during normalization: loop updates that
+  only the loop reads, values that a compared loop, `if` or `try` leaves behind, `and`/`or`
+  guards in another order, indices that do not cover the collection, nested loops over one
+  collection, `continue` in a `for` loop, `try` against plain sequences, callback bodies after
+  their first statement, folds without a seed, operands with side effects in another order,
+  Python and Ruby `|` on collections, conditions used as Booleans or as `1`/`0`, defaults that
+  are computed eagerly or lazily, the source of a `len(...)`, float minimum and maximum,
+  integer constants beyond 64 bits, and values read by closures and spreads.
+- Fix exact matches between functions that call something a different number of times or on the
+  other side of an effect, that read a field, element or length before and after a statement
+  that changes it, or that differ in an unused lookup or division that can fail.
+- Do not read a field, global or outer variable as a constant when another function changes it:
+  with `size = 10` and a method that sets `size`, `size * k` counted as an exact copy of `10 * k`.
+  Stores to a Java field without `this.`, a Go package variable or an outer JavaScript variable
+  are kept; they used to vanish like stores to an unused local.
+- Group Swift and Python expressions by the operator precedence of the language: `a && b || c`,
+  `w & mask == 0` and `-a + b` in Swift, `a & b ^ c` in Python. Chains with a custom Swift operator
+  next to others are never reported as exact. Keep Swift `nil` in tuples, blocks, patterns and
+  interpolations, and count `&+=` on a property without `self.` as a store.
+- Fix exact matches between loops that count or repeat a constant over different collections,
+  between an `async for` and a plain `for`, and between a value read before and after its variable is
+  rebound: by a loop, a `with`, `except` or `catch` name, an assignment inside an expression, a
+  closure, or an `&x` argument in C, Go, Rust and Swift.
+- Fix exact matches between JSX, Vue, Svelte or HTML fragments that differ in a condition, loop
+  source, component name or rendered whitespace, and between CSS rules that differ in `!important`,
+  the order of overlapping properties, nested rules, at-rules, commas, strings, `@apply` or an
+  earlier Tailwind `--value(..)` declaration.
+- C: keep stores to globals and `static` locals, and calls of functions known only by a prototype;
+  functions that differ there no longer match exactly. In C, Go, JavaScript and TypeScript, a
+  variable declared in a block no longer hides a store to an outer variable of the same name.
+- Java and C: a number suffix is part of the value. `1L << n` no longer matches `1 << n` exactly, nor
+  `x * 0.1f` `x * 0.1`. JavaScript `for await` no longer matches `for ... of`, and Go and C literals
+  keep their field names.
+- In Rust, Swift, Go and JavaScript/TypeScript, an inner variable with the name of an outer one no
+  longer counts as the same variable, and a Go or JavaScript store to an outer variable is kept when
+  a block in the function declares the same name. Functions with different results were reported as
+  exact copies.
+- Rust functions that take different parts of a tuple or struct parameter are no longer equal, and
+  `except name:` in Python compares the variable, not its spelling.
+- HTML, Vue, Svelte, JSX and CSS files that are not UTF-8: values that differ only in bytes that do
+  not decode are no longer equal.
+- Exact matching no longer treats a variable as its initial value when another file can store to it:
+  Java fields that are neither `final` nor `private`, Go package variables, and C globals that are
+  neither `const` nor `static`.
+- Python: `except*` differs from `except`, every caught type counts, and a set differs from a list.
+  Rust: the explicit types of a method call count, so `parse::<i8>()` differs from `parse::<u8>()`.
+- Do not treat names declared without a value as equal: C prototypes, Go `var` declarations and
+  Java fields.
+- Report the equal arms of two `switch`, `match` or `case` statements at their own lines, not at
+  those of the whole statement.
+- Compare the whole statement when a loop, `if`, `try` or `do` block is matched on its own.
+  `for (i = 0; …)` counted as an exact copy of `for (i = 1; …)`, `if x := first(); …` of
+  `if x := last(); …`, and two `do` loops with one condition matched whatever their bodies did.
+- Do not list a family again when a larger one covers all of its copies at places other than the
+  larger family's first.
+- Fix Markdown duplicates: `exact` now needs the same text, code and link targets; adding copies no
+  longer hides a family; a `#` line inside a code fence is no heading; sections are found inside much
+  longer ones and in mixed scripts; and `removable` counts only what is shared.
+- Report a broken source file that sends the parser into endless error recovery, instead of
+  never finishing. One such Rust line was enough to block a whole scan.
+- Analyze large Java, JavaScript and Rust files faster: `this.field` types, shadowed names, test
+  functions and struct fields are collected once per file.
+- Analyze functions with thousands of assignments and comparisons faster: one function with 4,000 of
+  each takes about 40 % of the CPU time it took.
+- Analyze deeply nested JavaScript callbacks without re-reading the inner ones at every level: a file
+  with 400 levels took 4.7 s and takes 0.1 s.
+- **Changed:** unknown `surface=`, `lang=` and `group=` values, empty filter values and
+  blank `--exclude` globs are errors. `reinvented` rejects filters, gates and report
+  formats that it cannot apply. `file=` selects by the exact path of the representative
+  copy, like `group=file`; use `path~` for substrings.
+- **Changed:** families that lie wholly in vendored or generated paths (`vendor/`, `deps/`,
+  `node_modules/`, `dist/`, `build/`, `gen/`, `*.min.*`, …) are listed as `surface=generated` with
+  `all`; they used to be dropped without a trace. A directory counts only by its whole name, at
+  any level: a top-level `deps/` now does, `myvendor/` no longer does.
+- **Changed:** `lines`, `dup` and the five-line minimum of a `copy-paste` family count the lines of
+  the copied run, not of the function or file around it.
+- Keep copies visible that a larger, looser family covers. When the larger one was `shallow` or
+  `hidden`, the default list showed neither. Twelve equal lines in two otherwise different functions
+  could go missing that way.
+- Find copy-paste that an unrelated place masked. Each fragment was compared only with the first
+  place that starts like it; now with up to eight. A copy that goes on longer than an earlier one is
+  reported in full, and a run no longer overlaps its own copy in repeated code.
+- Score `near` candidates and compare Markdown sections faster, with the same results.
+- Keep the same one of a method and its body, which have the same lines, with and without a cache.
+- `nose verify` says how many of the units that nose calls `exact` it has compared, including
+  functions that are `exact` because they use the same outer names. It no longer prints `SOUND`
+  when no results were compared, and lists `exact` pairs whose symbolic traces differ apart from
+  the other leads.
+- Update `serde` to 1.0.230 and `serde_json` to 1.0.157, which fix RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0659. The previous `serde` release was withdrawn.
+- Projects with large generated pages, such as API documentation in HTML, take less time to rank and
+  score. The results are the same.
+- Read each syntax tree once into a compact list, and build the tables of library functions once per
+  run. Seven projects take about 20 % fewer CPU instructions than with
+  0.22.1, although more is compared. The results are the same.
+- Analyze projects with less work, above all large Java projects: `near` gives up a pair as soon as
+  it cannot reach the threshold, each file is walked once for most checks, surfaces are
+  classified once, and to find runs of JS and TS imports only the start of a file is parsed again.
+  The results are the same.
+- Fix `exact` claims for functions that differ in what runs or when: a call whose result nothing
+  uses, in a condition or a loop; a call before or after a loop, `break` or `if`; what ends the inner
+  and what the outer of two loops; the order of nested loops over two sources; a read before or after
+  a store in the same iteration or branch; and text joined in another order.
+- Fix `exact` claims for functions whose local variable only unread text names, such as a variable
+  that a Java anonymous class uses or a Go constant in an array type.
+- Fix `exact` claims for functions that differ in a Rust attribute the language does not define
+  (`#[retry(3)]`, `#[tokio::test(flavor = "multi_thread")]`), or in where the name of a Java
+  annotation or Rust attribute comes from, and for a Java static import that a class of the file
+  hides. `@Nullable` and the like say nothing about what a method does and no longer count.
+- Report functions as `exact` that differ only in a variable that nothing reads, and in an early
+  `return` in one or the other branch of an `if`.
+- Lower the type of a C declaration such as `item_t *a = b;` as a type, not as a second variable.
+- Fix `exact` claims for functions that differ in what fails and when: `xs[i]`, `a / b` or a field of
+  something that may be null before or after a call, what a handler or `finally` then sees, and calls
+  on one side of `and`, `or` or a conditional expression.
+- Fix `exact` claims for functions that differ in what a name stands for: an import whose name is
+  only used inside an argument, a closure or an anonymous class; a Rust type with other
+  `impl` blocks; what a called function calls in turn, and long called functions; another
+  version of a Java class with the same name; and functions with one name in several Go programs of a
+  directory.
+- Report functions as `exact` that are compared as written and differ in comments, layout or the names
+  of local variables, and more functions with `assert`, `async` or `defer` in them.
+- Read C variables of an inner block as variables of their own, and an assignment as a value.
+- Read files with CRLF line ends or a byte order mark like any other.
+- Fix three ends of the whole run by one file: Ruby text of more than 255 bytes right after `<<`
+  (`out <<"..."`), a `#[test]` with nothing after it, and `{:w$}` after some characters in a Rust
+  format.
+- Fix analysis that took minutes for a chain of Go or C calls that take `&x`, for many `n++` and for
+  many `a = b && f(a)` in one function.
 
 ## [0.22.1] - 2026-11-22
 

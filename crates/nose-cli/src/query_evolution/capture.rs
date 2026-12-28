@@ -65,7 +65,8 @@ pub(crate) fn capture(args: &QueryArgs, path: &Path) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(path)?;
+        .open(path)
+        .with_context(|| format!("creating analysis output {}", path.display()))?;
     if let Err(e) = file.write_all(&bytes) {
         drop(file);
         let _ = std::fs::remove_file(path);

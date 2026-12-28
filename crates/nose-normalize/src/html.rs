@@ -20,7 +20,10 @@
 //!    value/text, so a content difference never merges.
 //!
 //! The multiset also carries every descendant's subtree hash (tagged [`TAG_NODE`]) so
-//! the structural `near` channel can score partial markup similarity.
+//! the structural `near` channel can score partial markup similarity. Those hashes leave out
+//! what a control repeats over or depends on, the space around text, and whether a tag names a
+//! component: the same shell over another list is similar, not equal. Only the root hash holds
+//! all of it.
 
 use nose_il::{stable_symbol_hash, Il, NodeId, NodeKind, Payload};
 
@@ -51,7 +54,7 @@ pub(crate) fn declarative_fingerprint(
     }
     let mut value = Vec::new();
     let mut lits = Vec::new();
-    let root_hash = subtree_hash(il, interner, root, &mut value, &mut lits);
+    let root_hash = subtree_hash(il, interner, root, &mut value, &mut lits).exact;
     value.push(tagged(TAG_ROOT, root_hash));
     let returns = vec![tagged(TAG_ROOT, root_hash)];
     value.sort_unstable();
@@ -59,8 +62,28 @@ pub(crate) fn declarative_fingerprint(
     Some((value, lits, returns))
 }
 
+/// The hashes of one subtree, or of a sequence of siblings.
+#[derive(Clone, Copy, Default)]
+struct SubtreeHash {
+    /// The rendered DOM, with what each control repeats over or depends on.
+    exact: u64,
+    /// The same without the control headers and the space around text, and with component
+    /// names in lowercase.
+    shell: u64,
+}
+
+impl SubtreeHash {
+    /// Append the next sibling (order IS significant).
+    fn append(&mut self, next: SubtreeHash) {
+        self.exact = combine(self.exact, next.exact);
+        if next.shell != 0 {
+            self.shell = combine(self.shell, next.shell);
+        }
+    }
+}
+
 /// The collision-resistant DOM hash of the subtree at `node`. Side effect: records each
-/// element/text descendant's subtree hash into `value` (tagged [`TAG_NODE`], for the
+/// element/text descendant's shell hash into `value` (tagged [`TAG_NODE`], for the
 /// near channel) and each text/attribute-value hash into `lits`.
 fn subtree_hash(
     il: &Il,
@@ -68,76 +91,79 @@ fn subtree_hash(
     node: NodeId,
     value: &mut Vec<u64>,
     lits: &mut Vec<u64>,
-) -> u64 {
+) -> SubtreeHash {
+    let name = il.name_text(node, interner);
     match il.kind(node) {
         NodeKind::HtmlElement => {
-            let tag = match il.node(node).payload {
-                Payload::Name(s) => stable_symbol_hash(interner.resolve(s)),
-                _ => 0,
-            };
             // Attributes: order-independent → collect and sort. Child nodes: ordered.
             let mut attr_hashes = Vec::new();
-            let mut child_fold = 0u64;
+            let mut children = SubtreeHash::default();
             for &c in il.children(node) {
                 match il.kind(c) {
                     NodeKind::HtmlAttr => attr_hashes.push(attr_hash(il, interner, c, lits)),
                     NodeKind::HtmlElement | NodeKind::HtmlText | NodeKind::HtmlControl => {
-                        let h = subtree_hash(il, interner, c, value, lits);
-                        child_fold = combine(child_fold, h); // ordered
+                        children.append(subtree_hash(il, interner, c, value, lits));
                     }
                     _ => {}
                 }
             }
             attr_hashes.sort_unstable();
-            let mut h = combine(0xE1E_0000 ^ tag, child_fold);
-            for a in attr_hashes {
-                h = combine(h, a);
-            }
-            value.push(tagged(TAG_NODE, h));
+            let hash = |tag: &str, children: u64| {
+                let head = combine(0xE1E_0000 ^ stable_symbol_hash(tag), children);
+                attr_hashes.iter().fold(head, |h, &a| combine(h, a))
+            };
+            let h = SubtreeHash {
+                exact: hash(name, children.exact),
+                shell: hash(&name.to_ascii_lowercase(), children.shell),
+            };
+            value.push(tagged(TAG_NODE, h.shell));
             h
         }
         NodeKind::HtmlText => {
-            let t = match il.node(node).payload {
-                Payload::Name(s) => stable_symbol_hash(interner.resolve(s)),
-                _ => 0,
-            };
-            let h = combine(0x7E47, t);
-            value.push(tagged(TAG_TEXT, h));
-            lits.push(tagged(TAG_TEXT, h));
-            h
+            let exact = combine(0x7E47, stable_symbol_hash(name));
+            let words = name.trim_ascii();
+            if words.is_empty() {
+                return SubtreeHash { exact, shell: 0 };
+            }
+            let shell = combine(0x7E47, stable_symbol_hash(words));
+            value.push(tagged(TAG_TEXT, shell));
+            lits.push(tagged(TAG_TEXT, shell));
+            SubtreeHash { exact, shell }
         }
         // A control wrapper (repeat / conditional). Its hash mixes the control KIND with
         // its template children, so a `{#each}<li>` (repeat of li) can NEVER collide with a
         // single static `<li>` — the exact channel keeps a loop distinct from one element.
+        // A `Lit` child is a header: the iterable or condition of the template after it.
         NodeKind::HtmlControl => {
-            let kind = match il.node(node).payload {
-                Payload::Name(s) => stable_symbol_hash(interner.resolve(s)),
-                _ => 0,
-            };
-            let mut child_fold = 0u64;
+            let mut children = SubtreeHash::default();
             for &c in il.children(node) {
-                if matches!(
-                    il.kind(c),
-                    NodeKind::HtmlElement | NodeKind::HtmlText | NodeKind::HtmlControl
-                ) {
-                    child_fold = combine(child_fold, subtree_hash(il, interner, c, value, lits));
+                match (il.kind(c), il.node(c).payload) {
+                    (NodeKind::Lit, Payload::Name(header)) => {
+                        let header = stable_symbol_hash(interner.resolve(header));
+                        children.exact = combine(children.exact, combine(0xC04D, header));
+                    }
+                    (NodeKind::HtmlElement | NodeKind::HtmlText | NodeKind::HtmlControl, _) => {
+                        children.append(subtree_hash(il, interner, c, value, lits));
+                    }
+                    _ => {}
                 }
             }
-            let h = combine(0xC02_0000 ^ kind, child_fold);
-            value.push(tagged(TAG_NODE, h));
+            let kind = 0xC02_0000 ^ stable_symbol_hash(name);
+            let h = SubtreeHash {
+                exact: combine(kind, children.exact),
+                shell: combine(kind, children.shell),
+            };
+            value.push(tagged(TAG_NODE, h.shell));
             h
         }
-        _ => 0,
+        _ => SubtreeHash::default(),
     }
 }
 
 /// Hash of one attribute. Name is already lowercased; the value is canonicalized: a
-/// boolean attribute ≡ empty value, and `class` is a token SET (order-insensitive).
+/// boolean attribute ≡ empty value, and a literal `class` is a token SET (order-insensitive).
 fn attr_hash(il: &Il, interner: &nose_il::Interner, attr: NodeId, lits: &mut Vec<u64>) -> u64 {
-    let name = match il.node(attr).payload {
-        Payload::Name(s) => interner.resolve(s),
-        _ => "",
-    };
+    let name = il.name_text(attr, interner);
     // Inline `style="…"` is lowered to a CssRule child — fold in the FULL CSS
     // computed-style fingerprint so inline styles get color/shorthand/cascade canon
     // (`style="margin:0 0 0 0;color:#fff"` ≡ `style="color:white;margin:0"`).
@@ -162,7 +188,7 @@ fn attr_hash(il: &Il, interner: &nose_il::Interner, attr: NodeId, lits: &mut Vec
             _ => None,
         })
         .unwrap_or(""); // boolean attribute → empty value
-    let value = if name == "class" {
+    let value = if name == "class" && !raw.contains('{') {
         let mut toks: Vec<&str> = raw.split_whitespace().collect();
         toks.sort_unstable();
         toks.join(" ")

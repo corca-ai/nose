@@ -35,7 +35,7 @@ pub(super) fn finish(units: &mut [UnitFeat], shape_features: bool, seeds: &[u64]
             let value = if unit.value.is_empty() {
                 shape
             } else {
-                Some(inputs.intern(&unit.value))
+                Some(inputs.intern(unit.signature_values()))
             };
             if unit.value.is_empty() {
                 if let Some(i) = value {
@@ -45,14 +45,11 @@ pub(super) fn finish(units: &mut [UnitFeat], shape_features: bool, seeds: &[u64]
             (shape, value)
         })
         .collect::<Vec<_>>();
+    let common = minhash::CommonFeatures::of(&inputs.features, seeds);
     let mut signatures = inputs
         .features
         .par_iter()
-        .map(|features| {
-            let mut distinct = features.to_vec();
-            distinct.dedup();
-            minhash::sign(&distinct, seeds)
-        })
+        .map(|features| common.sign(features, seeds))
         .collect::<Vec<_>>();
     let mut uses = inputs.uses;
     drop(inputs.index);

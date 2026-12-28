@@ -11,7 +11,7 @@ use std::path::Path;
 mod inventory;
 
 const SOURCE_SNAPSHOT_SCHEMA: u32 = 1;
-const RAW_IL_SCHEMA: u32 = 8;
+const RAW_IL_SCHEMA: u32 = 15;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -67,6 +67,7 @@ struct SourceResult {
     snapshot_hit: bool,
     error: Option<String>,
     skip_reason: Option<String>,
+    consulted: Vec<String>,
 }
 
 struct SourceLoad<'a> {
@@ -84,6 +85,7 @@ struct SourceSnapshot {
     kind: SourceIdentityKind,
     bytes: Vec<u8>,
     skip_reason: Option<String>,
+    consulted: Vec<String>,
 }
 
 impl SourceResult {
@@ -97,6 +99,7 @@ impl SourceResult {
             snapshot_hit,
             error: None,
             skip_reason: None,
+            consulted: Vec::new(),
         }
     }
 
@@ -127,6 +130,7 @@ impl SourceResult {
             snapshot_hit,
             error: None,
             skip_reason: snapshot.skip_reason.clone(),
+            consulted: snapshot.consulted.clone(),
         }
     }
 }
@@ -186,6 +190,7 @@ pub(super) fn build_raw_corpus_cached(
                 digest: *digest.as_bytes(),
                 lang: result.lang,
                 skip_reason: result.skip_reason.clone(),
+                consulted: result.consulted.clone(),
                 source_kind: result
                     .source_kind
                     .expect("readable sources have an identity kind"),
@@ -278,17 +283,18 @@ pub(super) fn discover_source_files(
         .into_par_iter()
         .map(|(path, lang)| {
             let bytes = std::fs::read(&path).ok()?;
-            let digest = analysis_digest(&path, lang, &bytes, policy);
+            let identity = analysis_identity(&path, lang, &bytes, policy);
             let skip_reason = nose_frontend::source_skip_reason(Path::new(&path), lang, &bytes)
                 .map(str::to_owned);
             let source_kind = SourceIdentityKind::ContentSha256;
             Some(CachedSourceFile {
                 logical_path: logical_roots.path(Path::new(&path)),
                 path,
-                digest: *digest.as_bytes(),
+                digest: *identity.digest.as_bytes(),
                 lang,
                 source_kind,
                 skip_reason,
+                consulted: identity.consulted,
             })
         })
         .collect()
@@ -359,8 +365,10 @@ fn load_source(request: SourceLoad<'_>) -> SourceResult {
 
 fn source_snapshot(request: &SourceLoad<'_>) -> Option<SourceSnapshot> {
     let bytes = std::fs::read(request.path).ok()?;
+    let identity = analysis_identity(request.path, request.lang, &bytes, request.policy);
     Some(SourceSnapshot {
-        digest: analysis_digest(request.path, request.lang, &bytes, request.policy),
+        digest: identity.digest,
+        consulted: identity.consulted,
         kind: SourceIdentityKind::ContentSha256,
         skip_reason: nose_frontend::source_skip_reason(
             Path::new(request.path),
@@ -372,27 +380,46 @@ fn source_snapshot(request: &SourceLoad<'_>) -> Option<SourceSnapshot> {
     })
 }
 
+/// Everything that lowering one source depends on.
+pub(super) struct AnalysisIdentity {
+    pub(super) digest: ContentDigest,
+    /// Paths of the other files that lowering consults.
+    pub(super) consulted: Vec<String>,
+}
+
 /// Bind the exact working bytes and path-dependent frontend profile. Reading the
 /// working file also covers Git index flags, filters, and edits during discovery.
-pub(super) fn analysis_digest(
+pub(super) fn analysis_identity(
     path: &str,
     lang: Lang,
     bytes: &[u8],
     policy: nose_frontend::InlineSuppression,
-) -> ContentDigest {
+) -> AnalysisIdentity {
+    let (consulted, texts): (Vec<_>, Vec<_>) = nose_frontend::consulted_files(path, lang, bytes)
+        .into_iter()
+        .map(|(path, text)| (path.to_string_lossy().into_owned(), text))
+        .unzip();
+    // A missing file differs from an empty one.
+    let texts = texts
+        .iter()
+        .flat_map(|text| [text.is_some().to_string(), text.clone().unwrap_or_default()])
+        .collect::<Vec<_>>();
+    let texts = texts.iter().map(String::as_bytes).collect::<Vec<_>>();
     let extension = Path::new(path)
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    ContentDigest::derive(
+    let digest = ContentDigest::derive(
         // Bind admission policy before raw-IL reuse, including unchanged sources.
-        b"nose.source-analysis.v6",
+        b"nose.source-analysis.v7",
         &[
             portable_il::source_digest(lang, bytes).as_bytes(),
             extension.as_bytes(),
             policy.as_str().as_bytes(),
+            &framed(&texts),
         ],
-    )
+    );
+    AnalysisIdentity { digest, consulted }
 }
 
 fn restore_raw_bundle(request: &SourceLoad<'_>, raw_key: ArtifactKey) -> Option<Vec<Il>> {

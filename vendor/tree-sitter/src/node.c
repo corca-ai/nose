@@ -598,6 +598,70 @@ TSNode ts_node_named_child(TSNode self, uint32_t child_index) {
   return ts_node__child(self, child_index, false);
 }
 
+// The children of one node, whose own children are listed instead of it when it is hidden.
+typedef struct {
+  NodeChildIterator iterator;
+  const TSFieldMapEntry *fields, *fields_end;
+  // The fields of the hidden nodes around the children.
+  TSChildFields outer;
+} ChildLevel;
+
+static inline ChildLevel ts_node__child_level(const TSNode *node, TSChildFields outer) {
+  ChildLevel level = {ts_node_iterate_children(node), NULL, NULL, outer};
+  if (!level.iterator.parent.ptr) return level;
+  uint32_t production_id = level.iterator.parent.ptr->production_id;
+  ts_language_field_map(node->tree->language, production_id, &level.fields, &level.fields_end);
+  while (level.fields < level.fields_end && level.fields->inherited) level.fields++;
+  while (level.fields < level.fields_end && level.fields_end[-1].inherited) level.fields_end--;
+  return level;
+}
+
+static inline TSChildFields ts_node__child_fields(const ChildLevel *level, TSNode child) {
+  TSChildFields own = {0, 0};
+  if (ts_subtree_extra(ts_node__subtree(child))) return own;
+  uint32_t index = level->iterator.structural_child_index - 1;
+  for (const TSFieldMapEntry *map = level->fields; map < level->fields_end; map++) {
+    if (map->inherited || map->child_index != index) continue;
+    if (own.first) {
+      own.second = map->field_id;
+      return own;
+    }
+    own.first = map->field_id;
+  }
+  if (!own.first) return level->outer;
+  own.second = level->outer.first;
+  return own;
+}
+
+uint32_t ts_node_children(
+  TSNode self,
+  TSNode *children,
+  TSChildFields *fields,
+  uint32_t capacity
+) {
+  uint32_t count = 0;
+  TSNode child;
+  ChildLevel level = ts_node__child_level(&self, (TSChildFields) {0, 0});
+  Array(ChildLevel) outer = array_new();
+  while (count < capacity) {
+    if (!ts_node_child_iterator_next(&level.iterator, &child)) {
+      if (outer.size == 0) break;
+      level = array_pop(&outer);
+    } else if (ts_node__is_relevant(child, true)) {
+      children[count] = child;
+      fields[count] = ts_node__child_fields(&level, child);
+      count++;
+    } else if (ts_node__relevant_child_count(child, true) > 0) {
+      TSChildFields around = ts_node__child_fields(&level, child);
+      // Most hidden nodes are the only child, and nothing is left to come back to.
+      if (!ts_node_child_iterator_done(&level.iterator)) array_push(&outer, level);
+      level = ts_node__child_level(&child, around);
+    }
+  }
+  array_delete(&outer);
+  return count;
+}
+
 TSNode ts_node_child_by_field_id(TSNode self, TSFieldId field_id) {
 recur:
   if (!field_id || ts_node_child_count(self) == 0) return ts_node__null();

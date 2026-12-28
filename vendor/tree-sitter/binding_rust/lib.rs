@@ -1742,6 +1742,27 @@ impl<'tree> Node<'tree> {
         unsafe { ffi::ts_node_named_child_count(self.0) as usize }
     }
 
+    /// Append this node's children to `children`, and the fields that hold each to `fields`. This
+    /// costs less than a cursor.
+    #[doc(alias = "ts_node_children")]
+    pub fn append_children(&self, children: &mut Vec<Self>, fields: &mut Vec<ffi::TSChildFields>) {
+        let count = self.child_count();
+        if count == 0 {
+            return;
+        }
+        children.reserve(count);
+        fields.reserve(count);
+        // SAFETY: both have room for `count` more, the call writes no more than that, and `Node` has
+        // the layout of `TSNode`.
+        unsafe {
+            let nodes = children.as_mut_ptr().add(children.len()).cast();
+            let numbers = fields.as_mut_ptr().add(fields.len());
+            let written = ffi::ts_node_children(self.0, nodes, numbers, count as u32);
+            children.set_len(children.len() + written as usize);
+            fields.set_len(fields.len() + written as usize);
+        }
+    }
+
     /// Get the first child with the given field name.
     ///
     /// If multiple children may have the same field name, access them using

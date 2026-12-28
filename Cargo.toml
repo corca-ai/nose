@@ -98,6 +98,13 @@ inherits = "dev"
 debug = 0
 incremental = false
 
+# Optimized workspace tests. Thin LTO would optimize the whole engine again for each test binary,
+# and one codegen unit would compile each crate on one core.
+[profile.release-test]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+
 # The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"

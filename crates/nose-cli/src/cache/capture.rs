@@ -34,8 +34,6 @@ impl AnalysisCaptureCache {
                 environment.insert(key.to_owned(), value.to_str()?.to_owned());
             }
         }
-        // Development binaries can have the same version but different semantics.
-        let engine = ContentDigest::sha256(&std::fs::read(std::env::current_exe().ok()?).ok()?);
         let channels = settings.channels;
         let configuration = serde_json::to_vec(&(
             &args.paths,
@@ -60,7 +58,6 @@ impl AnalysisCaptureCache {
                 .map(|lock| lock.decision_digest().to_string()),
             crate::detect_pipeline::candidate_limit(args.max_candidate_pairs).ok()?,
             environment,
-            engine,
         ))
         .ok()?;
         Some(Self {
@@ -199,9 +196,18 @@ mod tests {
     fn captures_follow_the_managed_storage_budget() {
         let (_project, mut cache) = cache();
         cache.max_bytes = 1;
-        cache.store(cache.current_sources(), b"larger than the budget");
+        // Pruning is skipped while the store is in use. A process that another test starts holds a
+        // copy of the open lease until it runs its own program, so give it a moment.
+        let within_budget = (0..100).any(|_| {
+            cache.store(cache.current_sources(), b"larger than the budget");
+            let pruned = super::super::admin::status(&cache.dir, cache.max_bytes).bytes <= 1;
+            if !pruned {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            pruned
+        });
+        assert!(within_budget);
         assert!(cache.load().is_none());
-        assert!(super::super::admin::status(&cache.dir, cache.max_bytes).bytes <= 1);
     }
 
     #[test]

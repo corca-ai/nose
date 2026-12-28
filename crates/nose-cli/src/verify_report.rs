@@ -4,7 +4,8 @@ use crate::verify_collect::{
     verify_record_behavior_is_trivial, OracleTranche, VerifyExclusions, VerifyOracle, VerifyRec,
 };
 use crate::verify_soundness::{
-    classify_verify_soundness, hard_gate_equal_behavior_representative_pairs, VerifyRecPair,
+    classify_verify_soundness, hard_gate_equal_behavior_representative_pairs, ExactPairs,
+    SoundnessDisagreement, VerifyRecPair,
 };
 use anyhow::Result;
 use nose_detect::multiset_jaccard;
@@ -110,53 +111,89 @@ pub(super) fn print_verify_exclusions(exclusions: &VerifyExclusions) {
     );
 }
 
+/// Canon preservation: full-normalize behavior must equal pre-canon core behavior.
+pub(super) fn report_canon_preservation(oracle: &VerifyOracle) {
+    println!("\nCANON PRESERVATION — normalization preserves behavior:");
+    println!(
+        "  units checked (interpretable both ways): {}",
+        oracle.canon_checked
+    );
+    if oracle.canon_checked == 0 {
+        println!("  NOT CHECKED: no unit could be run both ways");
+    } else if oracle.canon_violations.is_empty() {
+        println!("  PRESERVED: every canon-changed unit computes the same thing ✓");
+    } else {
+        println!(
+            "  [!] {} unit(s) whose behavior CHANGED under canonicalization:",
+            oracle.canon_violations.len()
+        );
+        for loc in &oracle.canon_violations {
+            println!("    {loc}");
+        }
+    }
+}
+
 /// Soundness: fingerprint-equal ⟹ behavior-equal. Prints the section and returns the
 /// HARD false-merge count (the input to the `--max-violations` gate). A disagreement
 /// where either behavior carries a symbolic value is reported separately as an
 /// ADVISORY lead: symbolic identity is keyed on pre-canon syntax, so a proof-backed
 /// canonicalization (AC ordering, distribution) can legitimately make two equivalent
 /// units' symbolic traces differ — those need a human look, not a red gate.
-pub(super) fn report_verify_soundness(recs: &[VerifyRec]) -> usize {
-    let summary = classify_verify_soundness(recs);
+pub(super) fn report_verify_soundness(recs: &[VerifyRec], exact: &ExactPairs) -> usize {
+    let mut summary = classify_verify_soundness(recs);
+    summary.false_merges.extend_from_slice(&exact.false_merges);
     println!("\nSOUNDNESS — fingerprint-equal ⟹ behavior-equal (exact claim surface):");
     println!("  fingerprint groups (≥2): {}", summary.fingerprint_groups);
+    println!(
+        "  units the product calls exact with another: {}",
+        exact.total()
+    );
+    println!("    compared by result: {}", exact.compared);
+    println!(
+        "    compared only by symbolic trace or with inputs of unknown type: {}",
+        exact.compared_weakly
+    );
+    println!("    not compared: {}", exact.not_compared);
     let n_violations = summary.false_merges.len();
     if summary.false_merges.is_empty() {
-        println!("  SOUND: no false merges ✓");
+        println!("  {}", exact.verdict());
     } else {
         println!("  [!] {n_violations} VIOLATION(S) (false merges):");
-        for disagreement in summary.false_merges.iter().take(20) {
-            println!(
-                "    {}  ≡?  {}   ({} differing inputs)",
-                disagreement.a, disagreement.b, disagreement.differing_inputs
-            );
-        }
+        print_disagreements(&summary.false_merges, 20, "≡?");
+    }
+    if !exact.differing.is_empty() {
+        println!(
+            "  [?] exact pairs whose symbolic traces differ (inspect these first — not gated): {}",
+            exact.differing.len()
+        );
+        print_disagreements(&exact.differing, 20, "≡?");
     }
     if !summary.lossy_fingerprint_collisions.is_empty() {
         println!(
             "  lossy-fingerprint collisions (outside the exact claim — diagnostics, not gated): {}",
             summary.lossy_fingerprint_collisions.len()
         );
-        for disagreement in summary.lossy_fingerprint_collisions.iter().take(10) {
-            println!(
-                "    {}  ≠  {}   ({} differing inputs)",
-                disagreement.a, disagreement.b, disagreement.differing_inputs
-            );
-        }
+        print_disagreements(&summary.lossy_fingerprint_collisions, 10, "≠");
     }
     if !summary.advisory_disagreements.is_empty() {
         println!(
             "  advisory (symbolic or non-hard-domain disagreements — divergence, not gated): {}",
             summary.advisory_disagreements.len()
         );
-        for disagreement in summary.advisory_disagreements.iter().take(10) {
-            println!(
-                "    {}  ≢?  {}   ({} differing inputs)",
-                disagreement.a, disagreement.b, disagreement.differing_inputs
-            );
-        }
+        print_disagreements(&summary.advisory_disagreements, 10, "≢?");
     }
     n_violations
+}
+
+fn print_disagreements(disagreements: &[SoundnessDisagreement], most: usize, relation: &str) {
+    for SoundnessDisagreement {
+        a,
+        b,
+        differing_inputs,
+    } in disagreements.iter().take(most)
+    {
+        println!("    {a}  {relation}  {b}   ({differing_inputs} differing inputs)");
+    }
 }
 
 /// Falsification search (#317): for each fingerprint-equal group the FIXED battery found

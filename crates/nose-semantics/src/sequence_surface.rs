@@ -7,6 +7,8 @@ pub const SEQ_VALUE_COLLECTION: u64 = 1;
 pub const SEQ_VALUE_TUPLE: u64 = 2;
 pub const SEQ_VALUE_MAP: u64 = 3;
 pub const SEQ_VALUE_PAIR: u64 = 4;
+/// A set display such as the Python `{a, b}`: it holds what `[a, b]` holds, but is another value.
+pub const SEQ_VALUE_SET: u64 = 5;
 pub const SEQ_VALUE_RECORD_GUARD: u64 = 7;
 pub const SEQ_VALUE_OWN_PROPERTY_GUARD: u64 = 8;
 pub const SEQ_VALUE_RUST_STRUCT_EXPRESSION: u64 = stable_symbol_hash("rust_struct_expression");
@@ -49,6 +51,25 @@ pub fn sequence_surface_kind_for_tag(lang: Lang, tag: Option<&str>) -> Option<Se
     }
 }
 
+/// The tag of a sequence, if it has one.
+fn seq_tag<'i>(il: &Il, interner: &'i Interner, node: NodeId) -> Option<Option<&'i str>> {
+    match il.node(node).payload {
+        _ if il.kind(node) != NodeKind::Seq => None,
+        Payload::None => Some(None),
+        Payload::Name(name) => Some(Some(interner.resolve(name))),
+        _ => None,
+    }
+}
+
+/// What the tag of a sequence says that it is; evidence has to agree.
+pub fn sequence_surface_kind_by_tag(
+    il: &Il,
+    interner: &Interner,
+    node: NodeId,
+) -> Option<SequenceSurfaceKind> {
+    sequence_surface_kind_for_tag(il.meta.lang, seq_tag(il, interner, node)?)
+}
+
 pub(super) fn seq_surface_contract_for_tag(
     lang: Lang,
     tag: Option<&str>,
@@ -63,7 +84,10 @@ pub(super) fn seq_surface_contract_for_tag(
             imported_literal: false,
         },
         SequenceSurfaceKind::Collection => SeqSurfaceContract {
-            value_tag: SEQ_VALUE_COLLECTION,
+            value_tag: match tag {
+                Some("set") => SEQ_VALUE_SET,
+                _ => SEQ_VALUE_COLLECTION,
+            },
             exact_tree_safe: true,
             membership_collection: true,
             map_entry_list: true,
@@ -138,15 +162,8 @@ pub fn seq_surface_contract_for_node(
     interner: &Interner,
     node: NodeId,
 ) -> Option<SeqSurfaceContract> {
-    if il.kind(node) != NodeKind::Seq {
-        return None;
-    }
-    let raw_tag = match il.node(node).payload {
-        Payload::None => None,
-        Payload::Name(name) => Some(interner.resolve(name)),
-        _ => return None,
-    };
-    let (raw_kind, raw_contract) = seq_surface_contract_for_tag(il.meta.lang, raw_tag)?;
+    let tag = seq_tag(il, interner, node)?;
+    let (raw_kind, raw_contract) = seq_surface_contract_for_tag(il.meta.lang, tag)?;
     match sequence_surface_evidence_at_sequence_span(il, il.node(node).span) {
         EvidenceResolution::Found(kind) if kind == raw_kind => Some(raw_contract),
         EvidenceResolution::Found(_)
@@ -218,15 +235,7 @@ pub(super) fn sequence_surface_evidence_matches_node(
     node: NodeId,
     expected: SequenceSurfaceKind,
 ) -> bool {
-    if il.kind(node) != NodeKind::Seq {
-        return false;
-    }
-    let raw_tag = match il.node(node).payload {
-        Payload::None => None,
-        Payload::Name(name) => Some(interner.resolve(name)),
-        _ => return false,
-    };
-    if sequence_surface_kind_for_tag(il.meta.lang, raw_tag) != Some(expected) {
+    if sequence_surface_kind_by_tag(il, interner, node) != Some(expected) {
         return false;
     }
     matches!(

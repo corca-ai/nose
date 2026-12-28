@@ -38,6 +38,17 @@ impl OperatorSemantics {
         self.lang == Lang::Ruby
     }
 
+    /// Whether `op` also combines two collections with a result that depends on their order:
+    /// Python's `dict | dict` keeps the right value of a shared key, and Ruby's array `|` and
+    /// `&` keep the order of the left array.
+    pub fn combines_collections_in_order(self, op: Op) -> bool {
+        match self.lang {
+            Lang::Python => op == Op::BitOr,
+            Lang::Ruby => matches!(op, Op::BitOr | Op::BitAnd),
+            _ => false,
+        }
+    }
+
     pub fn strict_operand_domain(self, op: Op) -> Option<ValueDomain> {
         self.strict_numeric_operand_operator(op)
             .then_some(ValueDomain::Number)
@@ -204,14 +215,23 @@ impl OperatorSemantics {
         if params.is_empty() {
             return Vec::new();
         }
+        // The nodes that can tell something, in the order of the walk.
+        let mut telling = Vec::new();
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if matches!(
+                il.kind(node),
+                NodeKind::BinOp | NodeKind::UnOp | NodeKind::Index
+            ) {
+                telling.push(node);
+            }
+            stack.extend_from_slice(il.children(node));
+        }
         let mut evidence: FxHashMap<u32, ValueDomain> = FxHashMap::default();
         for _ in 0..params.len() + 1 {
             let mut next = evidence.clone();
-            let mut stack = vec![root];
-            while let Some(node) = stack.pop() {
-                let kids = il.children(node);
-                self.note_param_domain_evidence(il, node, kids, &evidence, &mut next);
-                stack.extend_from_slice(kids);
+            for &node in &telling {
+                self.note_param_domain_evidence(il, node, il.children(node), &evidence, &mut next);
             }
             if next == evidence {
                 break;

@@ -1,5 +1,4 @@
 use super::*;
-use crate::tree_sitter_ext::last_named_child;
 
 /// A block's trailing expression (no semicolon, not a statement/item/comment).
 pub(super) fn is_tail_expr(k: &str) -> bool {
@@ -18,47 +17,9 @@ pub(super) fn lower_block(lo: &mut Lowering, node: TsNode) -> NodeId {
 pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
     let span = lo.span(node);
     match node.kind() {
-        "let_declaration" => {
-            let pattern = node.child_by_field_name("pattern");
-            let type_domain = node
-                .child_by_field_name("type")
-                .and_then(|ty| lo.type_domain_from_text_with_dependencies(lo.text(ty)));
-            let rhs = node
-                .child_by_field_name("value")
-                .map(|v| lower_expr(lo, v))
-                .unwrap_or_else(|| lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]));
-            if let Some(pattern) = pattern {
-                if let Some(assigns) = lower_static_projection_pattern(lo, pattern, rhs, span) {
-                    let out = if assigns.len() == 1 {
-                        assigns[0]
-                    } else {
-                        lo.add(NodeKind::Block, Payload::None, span, &assigns)
-                    };
-                    return Some(out);
-                }
-            }
-            if let Some(assigns) = rust_struct_pattern_text_projection(lo, node, rhs, span) {
-                let out = if assigns.len() == 1 {
-                    assigns[0]
-                } else {
-                    lo.add(NodeKind::Block, Payload::None, span, &assigns)
-                };
-                return Some(out);
-            }
-            let lhs = pattern
-                .and_then(|p| ident_of(lo, p))
-                .map(|s| {
-                    let local = lo.interner.resolve(s).to_string();
-                    if let Some(domain) = type_domain.clone() {
-                        lo.record_binding_domain_resolution(span, &local, domain);
-                    }
-                    lo.add(NodeKind::Var, Payload::Name(s), span, &[])
-                })
-                .unwrap_or_else(|| lo.empty_block(span));
-            Some(lo.add(NodeKind::Assign, Payload::None, span, &[lhs, rhs]))
-        }
+        "let_declaration" => Some(lower_let(lo, node)),
         "expression_statement" => {
-            let inner = node.named_child(0)?;
+            let inner = first_named_non_comment(node)?;
             match inner.kind() {
                 // assignments and control flow are statements, not expr-statements —
                 // lower directly so they converge with other languages' forms.
@@ -66,6 +27,9 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
                 k if is_control_expr(k) => Some(lower_expr(lo, inner)),
                 _ => {
                     let e = lower_expr(lo, inner);
+                    if inner.kind() == "break_expression" && lo.b.kind(e) == NodeKind::Block {
+                        return Some(e); // `break value`
+                    }
                     Some(lo.add(NodeKind::ExprStmt, Payload::None, span, &[e]))
                 }
             }
@@ -75,6 +39,51 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
         k if is_item(k) => lower_item(lo, node),
         // a bare expression as the block's tail
         _ => Some(lower_expr(lo, node)),
+    }
+}
+/// `let PAT = v;`, and `let PAT = v else { … };` as `if !(v matches PAT) { … }` before the
+/// bindings.
+fn lower_let(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
+    let pattern = node.child_by_field_name("pattern");
+    let rhs = node
+        .child_by_field_name("value")
+        .map(|v| lower_expr(lo, v))
+        .unwrap_or_else(|| lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]));
+    if let Some(local) = pattern.and_then(|pattern| ident_of(lo, pattern)) {
+        let type_domain = node
+            .child_by_field_name("type")
+            .and_then(|ty| lo.type_domain_from_text_with_dependencies(lo.text(ty)));
+        if let Some(domain) = type_domain {
+            let local = lo.interner.resolve(local).to_string();
+            lo.record_binding_domain_resolution(span, &local, domain);
+        }
+        let lhs = lo.add(NodeKind::Var, Payload::Name(local), span, &[]);
+        return lo.add(NodeKind::Assign, Payload::None, span, &[lhs, rhs]);
+    }
+    let mut stmts = Vec::new();
+    if let Some(pattern) = pattern {
+        let mut value = rhs;
+        if let Some(diverge) = node.child_by_field_name("alternative") {
+            if lo.b.kind(rhs) != NodeKind::Var {
+                value = bind_temporary(lo, pattern, rhs, span, &mut stmts);
+            }
+            if let Some(test) = lower_match_pattern_condition(lo, value, pattern, span) {
+                let missed = lo.add(NodeKind::UnOp, Payload::Op(Op::Not), span, &[test]);
+                let diverge = lower_block(lo, diverge);
+                stmts.push(lo.add(NodeKind::If, Payload::None, span, &[missed, diverge]));
+            }
+        }
+        stmts.extend(rust_bind_pattern(lo, pattern, value, span));
+    }
+    match stmts.as_slice() {
+        [] => {
+            // `let _ = v;` binds nothing but still evaluates `v`.
+            let nothing = lo.empty_block(span);
+            lo.add(NodeKind::Assign, Payload::None, span, &[nothing, rhs])
+        }
+        [only] => *only,
+        _ => lo.add(NodeKind::Block, Payload::None, span, &stmts),
     }
 }
 pub(super) fn is_item(k: &str) -> bool {
@@ -95,63 +104,99 @@ pub(super) fn is_control_expr(k: &str) -> bool {
 }
 pub(super) fn lower_if(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
+    let mut binds = Vec::new();
     let cond = node
         .child_by_field_name("condition")
-        .map(|c| lower_cond(lo, c))
+        .map(|c| lower_cond(lo, c, &mut binds))
         .unwrap_or_else(|| lo.empty_block(span));
     let then = node
         .child_by_field_name("consequence")
         .map(|c| lower_block(lo, c))
         .unwrap_or_else(|| lo.empty_block(span));
+    let then = block_after(lo, binds, then);
     let mut kids = vec![cond, then];
     if let Some(alt) = node.child_by_field_name("alternative") {
         // `else` wraps a block or another if_expression
-        let e = alt
-            .named_child(0)
+        let e = first_named_non_comment(alt)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lower_expr(lo, alt));
         kids.push(e);
     }
     lo.add(NodeKind::If, Payload::None, span, &kids)
 }
+/// `block` with the assignments that bind the names of a pattern in front.
+pub(super) fn block_after(lo: &mut Lowering, mut binds: Vec<NodeId>, block: NodeId) -> NodeId {
+    if binds.is_empty() {
+        return block;
+    }
+    let span = lo.b.node(block).span;
+    binds.push(block);
+    lo.add(NodeKind::Block, Payload::None, span, &binds)
+}
 /// `if let PAT = expr` / `let PAT = expr` condition → preserve the pattern test
 /// as `expr == PAT`. Rust enum-variant/const pattern resolution is still carried
-/// by post-lower occurrence evidence on the lowered pattern nodes.
-pub(super) fn lower_cond(lo: &mut Lowering, node: TsNode) -> NodeId {
-    match node.kind() {
-        "let_condition" => lower_let_condition(lo, node),
-        "let_chain" => lower_let_chain(lo, node),
-        _ => lower_expr(lo, node),
-    }
-}
-pub(super) fn lower_let_chain(lo: &mut Lowering, node: TsNode) -> NodeId {
+/// by post-lower occurrence evidence on the lowered pattern nodes. The assignments for the names
+/// that the pattern binds go to `binds`; they belong in front of the body.
+fn lower_cond(lo: &mut Lowering, node: TsNode, binds: &mut Vec<NodeId>) -> NodeId {
+    let parts = match node.kind() {
+        "let_chain" => Lowering::named_children(node),
+        _ => vec![node],
+    };
     let span = lo.span(node);
-    let mut tests: Vec<NodeId> = Lowering::named_children(node)
-        .into_iter()
-        .filter(|child| !is_type_level(child.kind()))
-        .map(|child| lower_cond(lo, child))
-        .collect();
-    if tests.is_empty() {
-        return lo.empty_block(span);
+    let mut places = Vec::new();
+    let mut acc = None;
+    for part in parts {
+        if is_type_level(part.kind()) {
+            continue;
+        }
+        let test = match part.kind() {
+            "let_condition" => lower_let_condition(lo, part, &mut places, binds),
+            _ => lower_condition_with(lo, part, &places),
+        };
+        acc = crate::lower::combine_optional_conditions(lo, span, acc, Some(test));
     }
-    let mut acc = tests.remove(0);
-    for test in tests {
-        acc = lo.add(NodeKind::BinOp, Payload::Op(Op::And), span, &[acc, test]);
-    }
-    acc
+    acc.unwrap_or_else(|| lo.empty_block(span))
 }
-pub(super) fn lower_let_condition(lo: &mut Lowering, node: TsNode) -> NodeId {
+/// A `let` outside of an `if` or `while` condition, for example in the guard of an arm. The names
+/// that it binds do not reach their readers, so it stays opaque if there are any.
+pub(super) fn lower_detached_cond(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let mut binds = Vec::new();
+    let cond = lower_cond(lo, node, &mut binds);
+    if binds.is_empty() {
+        return cond;
+    }
+    lo.raw(node.kind(), lo.span(node), &[cond])
+}
+fn lower_let_condition(
+    lo: &mut Lowering,
+    node: TsNode,
+    places: &mut Vec<(Symbol, NodeId)>,
+    binds: &mut Vec<NodeId>,
+) -> NodeId {
     let span = lo.span(node);
     let Some(value_node) = node
         .child_by_field_name("value")
-        .or_else(|| last_named_child(node))
+        .or_else(|| crate::lower::last_named_non_comment(node))
     else {
-        return lower_expr(lo, node);
+        return lo.raw(node.kind(), span, &[]);
     };
-    let value = lower_expr(lo, value_node);
-    node.child_by_field_name("pattern")
-        .and_then(|pattern| lower_match_pattern_condition(lo, value, pattern, span))
-        .unwrap_or(value)
+    let value = lower_condition_with(lo, value_node, places);
+    let Some(pattern) = node.child_by_field_name("pattern") else {
+        return value;
+    };
+    // The assignments run in order, so a later value reads the names that are already assigned.
+    let assigned = match places.is_empty() {
+        true => value,
+        false => {
+            crate::lower::operand_copy_boundary(lo, value_node, lower_expr).unwrap_or_else(|| {
+                crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, value_node))
+            })
+        }
+    };
+    binds.extend(rust_bind_pattern(lo, pattern, assigned, span));
+    let test = lower_match_pattern_condition(lo, value, pattern, span);
+    places.extend(pattern_places(lo, pattern, value, span));
+    test.unwrap_or(value)
 }
 #[cfg(test)]
 pub(super) fn rust_item_declares_name(src: &str, name: &str) -> bool {
@@ -197,19 +242,31 @@ pub(super) fn rust_item_qualifier_token(token: &str) -> bool {
 }
 pub(super) fn lower_for(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let pat = node
-        .child_by_field_name("pattern")
-        .and_then(|p| ident_of(lo, p))
-        .map(|s| lo.add(NodeKind::Var, Payload::Name(s), span, &[]))
-        .unwrap_or_else(|| lo.empty_block(span));
+    let pattern = node.child_by_field_name("pattern");
     let iter = node
         .child_by_field_name("value")
         .map(|v| lower_expr(lo, v))
         .unwrap_or_else(|| lo.empty_block(span));
-    let body = node
+    let local = pattern.and_then(|pattern| ident_of(lo, pattern));
+    let mut binds = Vec::new();
+    let pat = match (local, pattern) {
+        (Some(local), _) => lo.add(NodeKind::Var, Payload::Name(local), span, &[]),
+        // `for (i, x) in xs` is `for item in xs { i = item.0; x = item.1; … }`.
+        (None, Some(pattern)) => {
+            let item = lo.matched_var(pattern, span);
+            binds = rust_bind_pattern(lo, pattern, item, span);
+            item
+        }
+        (None, None) => lo.empty_block(span),
+    };
+    let mut body = node
         .child_by_field_name("body")
         .map(|b| lower_block(lo, b))
         .unwrap_or_else(|| lo.empty_block(span));
+    if !binds.is_empty() {
+        binds.push(body);
+        body = lo.add(NodeKind::Block, Payload::None, span, &binds);
+    }
     lo.add(
         NodeKind::Loop,
         Payload::Loop(LoopKind::ForEach),
@@ -218,7 +275,16 @@ pub(super) fn lower_for(lo: &mut Lowering, node: TsNode) -> NodeId {
     )
 }
 pub(super) fn lower_while(lo: &mut Lowering, node: TsNode) -> NodeId {
-    crate::lower::while_loop(lo, node, lower_cond, lower_block)
+    let binds = std::cell::RefCell::new(Vec::new());
+    crate::lower::while_loop(
+        lo,
+        node,
+        |lo, cond| lower_cond(lo, cond, &mut binds.borrow_mut()),
+        |lo, body| {
+            let body = lower_block(lo, body);
+            block_after(lo, binds.take(), body)
+        },
+    )
 }
 pub(super) fn lower_loop(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);

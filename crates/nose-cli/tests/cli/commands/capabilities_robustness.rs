@@ -372,6 +372,47 @@ fn deeply_nested_file_does_not_overflow() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Generated code has functions like these. Work that grows with the square of their length takes
+/// minutes here instead of a few seconds.
+#[test]
+fn a_long_function_is_analyzed_in_time() {
+    let project = TempProject::new("long_functions");
+    let lines =
+        |count: usize, line: &dyn Fn(usize) -> String| -> String { (0..count).map(line).collect() };
+    let tests = lines(8000, &|k| {
+        format!("\tif g(i) {{\n\t\tr = {}\n\t}}\n", k % 5)
+    });
+    let constants = lines(2000, &|k| format!("const K{k} float64 = {k}\n"));
+    let sums = lines(2000, &|k| format!("\tr += x * K{k}\n"));
+    project.write(
+        "tests.go",
+        &format!("package p\nfunc F(i int) int {{\n\tr := 0\n{tests}\treturn r\n}}\n"),
+    );
+    project.write(
+        "constants.go",
+        &format!("package q\n{constants}func F(x float64) float64 {{\n\tr := 0.0\n{sums}\treturn r\n}}\n"),
+    );
+    let guards = lines(6000, &|k| {
+        format!("    if not check(a.x{k}):\n        return 'bad{k}'\n")
+    });
+    project.write(
+        "guards.py",
+        &format!("def validate(a):\n{guards}    return a\n"),
+    );
+    let data = "9f86d081884c7d65".repeat(20_000);
+    project.write(
+        "data.html",
+        &format!("<script type=text/plain>{data}</script>"),
+    );
+    project.write(
+        "braces.vue",
+        &format!("<template><p>{}</p></template>", "{{ ".repeat(80_000)),
+    );
+    let start = std::time::Instant::now();
+    project.query_semantic_min_json();
+    assert!(start.elapsed().as_secs() < 90, "took {:?}", start.elapsed());
+}
+
 fn capabilities_doc_example() -> serde_json::Value {
     let docs_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

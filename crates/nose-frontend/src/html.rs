@@ -18,13 +18,21 @@
 //! wrapper — distinct from a single element so a loop never exact-merges with one element.
 //! Anything unrecognized becomes `Raw` (no panics).
 
+mod content;
+pub(crate) mod text;
+
+use self::content::{header_node, lower_content, Context};
+use self::text::{
+    attribute_value, compact_expression, split_top_level, spread_value, vue_repeat_header, Edge,
+};
+use crate::css::add_declaration;
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{
     FileId, Il, Interner, Lang, NodeId, NodeKind, Payload, RegionKind, SourceGranularity, Span,
     Symbol, UnitBodyKind, UnitContainerKind, UnitDomain, UnitDomains, UnitEvidenceFlag, UnitKind,
     UnitOrigin, UnitSubkind,
 };
-use tree_sitter::Node as TsNode;
 
 pub(crate) fn lower(
     file: FileId,
@@ -56,20 +64,15 @@ pub(crate) fn lower_with_container(
 
 fn lower_document(lo: &mut Lowering, root: TsNode, container_kind: UnitContainerKind) -> NodeId {
     let span = lo.span(root);
-    let kids = lower_children(lo, &Lowering::named_children(root), false, container_kind);
+    let context = Context {
+        pre: false,
+        inside: Edge::Block,
+        container_kind,
+        span,
+    };
+    let nodes = root.named_children().collect::<Vec<_>>();
+    let kids = lower_content(lo, &nodes, 0, lo.src.len(), context);
     lo.add(NodeKind::Module, Payload::None, span, &kids)
-}
-
-/// A Svelte block marker — which tree-sitter-html parses as plain `text`.
-#[derive(Clone, Copy)]
-enum SvelteMarker {
-    /// `{#each}` (repeat) / `{#if}`,`{#await}`,`{#key}` (conditional) — opens a control frame.
-    Open(&'static str),
-    /// `{/each}`,`{/if}`,… — closes the current control frame.
-    Close,
-    /// `{:else}`,`{:then}`,`{:catch}` — an in-block boundary; kept flat (no extra nesting).
-    Boundary,
-    None,
 }
 
 #[derive(Clone, Copy)]
@@ -94,163 +97,113 @@ impl MarkupControlKind {
     }
 }
 
-fn svelte_marker(text: &str) -> SvelteMarker {
-    let t = text.trim_start();
-    if t.starts_with("{#each") {
-        SvelteMarker::Open("repeat")
-    } else if t.starts_with("{#if") || t.starts_with("{#await") || t.starts_with("{#key") {
-        SvelteMarker::Open("if")
-    } else if t.starts_with("{/") {
-        SvelteMarker::Close
-    } else if t.starts_with("{:") {
-        SvelteMarker::Boundary
+/// The canonical name of an element, or of its start tag.
+fn tag_name(lo: &Lowering, node: TsNode, container_kind: UnitContainerKind) -> String {
+    let tag = match node.kind() {
+        "element" => node
+            .named_child(0)
+            .filter(|c| matches!(c.kind(), "start_tag" | "self_closing_tag")),
+        _ => Some(node),
+    };
+    let raw = tag
+        .and_then(|tag| tag.named_child(0))
+        .map_or("", |name| lo.text(name));
+    let lower = raw.to_ascii_lowercase();
+    let name = canonical_tag_name(&lower);
+    // `<Button>` in a component file is a component, `<button>` an element.
+    let component = container_kind != UnitContainerKind::HtmlDocument
+        && raw.starts_with(|c: char| c.is_ascii_uppercase());
+    if component && name == lower {
+        raw.to_string()
     } else {
-        SvelteMarker::None
+        name.to_string()
     }
 }
 
-/// Lower a sibling sequence, grouping Svelte block markers (`{#each}`…`{/each}`,
-/// `{#if}`…`{/if}`) into [`NodeKind::HtmlControl`] wrappers around the enclosed template.
-/// Vue `v-for`/`v-if` (an attribute on the element) and JSX `.map`/`&&` are wrapped at
-/// their own sites; this handles only Svelte's text-marker form. A control wrapper keeps a
-/// loop/conditional structurally distinct from a single element (exact-channel soundness),
-/// while `node_tag` abstracts it so the three dialects' control idioms converge in `near`.
-fn lower_children(
-    lo: &mut Lowering,
-    nodes: &[TsNode],
-    pre: bool,
-    container_kind: UnitContainerKind,
-) -> Vec<NodeId> {
-    // Stack of open control frames; frame 0 is the output.
-    let mut stack: Vec<(&'static str, Vec<NodeId>)> = vec![("", Vec::new())];
-    for &c in nodes {
-        if c.kind() == "text" {
-            match svelte_marker(lo.text(c)) {
-                SvelteMarker::Open(kind) => {
-                    stack.push((kind, Vec::new()));
-                    continue;
-                }
-                SvelteMarker::Close if stack.len() > 1 => {
-                    let span = lo.span(c);
-                    let (kind, kids) = stack.pop().unwrap();
-                    let ksym = lo.sym(kind);
-                    let ctl = lo.add(NodeKind::HtmlControl, Payload::Name(ksym), span, &kids);
-                    stack.last_mut().unwrap().1.push(ctl);
-                    continue;
-                }
-                SvelteMarker::Close | SvelteMarker::Boundary => continue,
-                SvelteMarker::None => {}
-            }
-        }
-        if let Some(id) = lower_node(lo, c, pre, container_kind) {
-            stack.last_mut().unwrap().1.push(id);
-        }
-    }
-    // Defensive: fold any still-open frame (malformed markup) so nothing is dropped.
-    while stack.len() > 1 {
-        let span = lo.span(nodes[0]);
-        let (kind, kids) = stack.pop().unwrap();
-        let ksym = lo.sym(kind);
-        let ctl = lo.add(NodeKind::HtmlControl, Payload::Name(ksym), span, &kids);
-        stack.last_mut().unwrap().1.push(ctl);
-    }
-    stack.pop().unwrap().1
-}
-
+/// Lower an element subtree → `HtmlElement(tag)`. Every element registers as a detection unit;
+/// the size gate keeps trivial single elements from matching.
+///
 /// `pre`: are we inside a whitespace-PRESERVING element (`<pre>`/`<textarea>`)? There
 /// the renderer keeps whitespace verbatim, so collapsing it would merge DOM-distinct
-/// blocks — a false merge. Elsewhere flow whitespace is insignificant and collapsed.
-fn lower_node(
-    lo: &mut Lowering,
-    node: TsNode,
-    pre: bool,
-    container_kind: UnitContainerKind,
-) -> Option<NodeId> {
-    match node.kind() {
-        "element" => Some(lower_element(lo, node, false, pre, container_kind)),
-        // Drop <script>/<style> element shells from the markup region entirely — they are
-        // analyzed as their own JS/CSS regions and are pure cross-dialect noise (Svelte/Vue
-        // SFCs carry them inline).
-        "script_element" | "style_element" => None,
-        // Text and entities (`&amp;`, `&nbsp;`) are both content — fold to HtmlText.
-        "text" | "entity" => lower_text(lo, node, pre),
-        "doctype" | "comment" | "erroneous_end_tag" => None,
-        other => {
-            let s = lo.span(node);
-            Some(lo.raw(other, s, &[]))
-        }
-    }
-}
-
-/// Lower an element subtree → `HtmlElement(tag)`. When `raw_content`, child content is
-/// dropped (script/style bodies). Every element registers as a detection unit; the size
-/// gate keeps trivial single elements from matching.
+/// blocks — a false merge. Elsewhere [`text::flow_text`] decides what renders.
 fn lower_element(
     lo: &mut Lowering,
     node: TsNode,
-    raw_content: bool,
     pre: bool,
     container_kind: UnitContainerKind,
 ) -> NodeId {
     let span = lo.span(node);
-    let mut attrs = Vec::new();
     let mut tag = None;
+    let mut children = Vec::new();
     let mut has_rendered_attrs = false;
     let mut has_bound_attrs = false;
-    // A Vue control directive (`v-for`/`v-if`) on this element wraps it in an HtmlControl.
-    let mut control: Option<MarkupControlKind> = None;
-    // Whitespace is significant inside this element if we are already in a preformatted
-    // context OR this element is one (`<pre>`/`<textarea>`). The start tag is the first
-    // child, so `child_pre` is set before any text/child element is lowered.
-    let mut child_pre = pre;
+    // Vue control directives (`v-for`/`v-if`) on this element wrap it in an HtmlControl.
+    let mut controls = Vec::new();
     let mut content = Vec::new();
-    for c in Lowering::named_children(node) {
+    let (mut from, mut to) = (node.end_byte(), node.end_byte());
+    for c in node.named_children() {
         match c.kind() {
             "start_tag" | "self_closing_tag" => {
-                let lowered = lower_tag(lo, c);
+                let lowered = lower_tag(lo, c, container_kind);
                 if tag.is_none() {
                     tag = lowered.tag;
-                    if let Some(sym) = tag {
-                        child_pre = pre || matches!(lo.interner.resolve(sym), "pre" | "textarea");
-                    }
-                    control = tag_control_kind(lo, c);
+                    controls = lowered.controls;
+                    from = c.end_byte();
                 }
                 has_rendered_attrs |= lowered.has_rendered_attrs;
                 has_bound_attrs |= lowered.has_bound_attrs;
-                attrs.extend(lowered.attrs);
+                children.extend(lowered.attrs);
             }
-            "end_tag" | "raw_text" => {}
-            _ if !raw_content => content.push(c),
-            _ => {}
+            "end_tag" => to = c.start_byte(),
+            _ => content.push(c),
         }
     }
-    let mut children = attrs;
-    children.extend(lower_children(lo, &content, child_pre, container_kind));
     let tag_sym = tag.unwrap_or_else(|| lo.sym(""));
+    let name = lo.interner.resolve(tag_sym);
+    let preserves = matches!(name, "pre" | "textarea");
+    if preserves {
+        // The parser drops a line break right after the start tag.
+        let rest = lo.src.get(from..to).unwrap_or_default();
+        from += [&b"\r\n"[..], b"\n"]
+            .iter()
+            .find(|line| rest.starts_with(line))
+            .map_or(0, |line| line.len());
+    }
+    let context = Context {
+        pre: pre || preserves,
+        inside: Edge::inside(name),
+        container_kind,
+        span,
+    };
+    children.extend(lower_content(lo, &content, from, to, context));
     let el = lo.add(
         NodeKind::HtmlElement,
         Payload::Name(tag_sym),
         span,
         &children,
     );
+    let unit_name = tag.map(|_| lo.sym(&name.to_ascii_lowercase()));
     lo.push_unit_with_origin(
         el,
         UnitKind::Block,
-        tag,
-        html_element_origin(container_kind, control, has_rendered_attrs, has_bound_attrs),
+        unit_name,
+        html_element_origin(
+            container_kind,
+            &controls,
+            has_rendered_attrs,
+            has_bound_attrs,
+        ),
     );
-    match control {
-        Some(kind) => {
-            let ksym = lo.sym(kind.name());
-            lo.add(NodeKind::HtmlControl, Payload::Name(ksym), span, &[el])
-        }
-        None => el,
-    }
+    controls.iter().rev().fold(el, |inner, (kind, header)| {
+        let header = header_node(lo, header, span);
+        let kind = Payload::Name(lo.sym(kind.name()));
+        lo.add(NodeKind::HtmlControl, kind, span, &[header, inner])
+    })
 }
 
 fn html_element_origin(
     container_kind: UnitContainerKind,
-    control: Option<MarkupControlKind>,
+    controls: &[(MarkupControlKind, String)],
     has_rendered_attrs: bool,
     has_bound_attrs: bool,
 ) -> UnitOrigin {
@@ -262,7 +215,7 @@ fn html_element_origin(
         RegionKind::Markup,
     )
     .with_container(container_kind);
-    if let Some(control) = control {
+    for (control, _) in controls {
         origin = origin
             .with_evidence(UnitEvidenceFlag::ContainsMarkupControl)
             .with_evidence(control.evidence());
@@ -278,24 +231,36 @@ fn html_element_origin(
 struct LoweredTag {
     tag: Option<Symbol>,
     attrs: Vec<NodeId>,
+    controls: Vec<(MarkupControlKind, String)>,
     has_rendered_attrs: bool,
     has_bound_attrs: bool,
 }
 
 /// Extract `(tag, attributes)` from a `start_tag` / `self_closing_tag`.
-fn lower_tag(lo: &mut Lowering, tag_node: TsNode) -> LoweredTag {
+fn lower_tag(lo: &mut Lowering, tag_node: TsNode, container_kind: UnitContainerKind) -> LoweredTag {
     let mut tag = None;
     let mut attrs = Vec::new();
     let mut has_rendered_attrs = false;
     let mut has_bound_attrs = false;
+    let mut link = false;
+    let mut names: Vec<String> = Vec::new();
     for c in Lowering::named_children(tag_node) {
         match c.kind() {
             "tag_name" if tag.is_none() => {
-                let lower = lo.text(c).to_ascii_lowercase();
-                tag = Some(lo.sym(canonical_tag_name(&lower)));
+                let name = tag_name(lo, tag_node, container_kind);
+                link = name == "a" && !lo.text(c).eq_ignore_ascii_case("a");
+                tag = Some(lo.sym(&name));
             }
             "attribute" => {
-                if let Some(a) = lower_attr(lo, c) {
+                let name = attr_name(lo, c);
+                // The parser keeps the first of two attributes with one name.
+                if names.contains(&name) {
+                    continue;
+                }
+                let expressions = container_kind == UnitContainerKind::SvelteComponent;
+                let lowered = lower_attr(lo, c, &name, link, expressions, &names);
+                names.push(name);
+                if let Some(a) = lowered {
                     has_rendered_attrs = true;
                     has_bound_attrs |= a.bound;
                     attrs.push(a.id);
@@ -304,36 +269,77 @@ fn lower_tag(lo: &mut Lowering, tag_node: TsNode) -> LoweredTag {
             _ => {}
         }
     }
+    let controls = if names.iter().any(|name| name.starts_with("v-")) {
+        vue_controls(lo, tag_node)
+    } else {
+        Vec::new()
+    };
     LoweredTag {
         tag,
         attrs,
+        controls,
         has_rendered_attrs,
         has_bound_attrs,
     }
 }
 
-/// The Vue control directive on a start tag, if any: `v-for` → a `repeat`, `v-if`/
-/// `v-else-if`/`v-else`/`v-show` → an `if`. Used to wrap the element in `HtmlControl`.
-fn tag_control_kind(lo: &Lowering, tag_node: TsNode) -> Option<MarkupControlKind> {
-    for c in Lowering::named_children(tag_node) {
-        if c.kind() != "attribute" {
-            continue;
-        }
-        let Some(n) = Lowering::named_children(c)
-            .into_iter()
-            .find(|x| x.kind() == "attribute_name")
-        else {
-            continue;
-        };
-        match canonical_attr_name(&lo.text(n).to_ascii_lowercase()).as_str() {
-            "v-for" => return Some(MarkupControlKind::Repeat),
-            "v-if" | "v-else-if" | "v-else" | "v-show" => {
-                return Some(MarkupControlKind::Conditional);
+/// The Vue control directives on a start tag, outermost first, each with what it depends on:
+/// `v-for` → a `repeat`, `v-if`/`v-else-if`/`v-else`/`v-show` → an `if`.
+fn vue_controls(lo: &Lowering, tag_node: TsNode) -> Vec<(MarkupControlKind, String)> {
+    let mut controls = Lowering::named_children(tag_node)
+        .into_iter()
+        .filter(|c| c.kind() == "attribute")
+        .filter_map(|c| {
+            let expression = attr_value(lo, c).unwrap_or("");
+            let compact = compact_expression(expression);
+            Some(match attr_name(lo, c).as_str() {
+                "v-if" => (0, MarkupControlKind::Conditional, compact),
+                "v-else-if" => (
+                    0,
+                    MarkupControlKind::Conditional,
+                    format!(":else if {compact}"),
+                ),
+                "v-else" => (0, MarkupControlKind::Conditional, ":else".to_string()),
+                "v-for" => (1, MarkupControlKind::Repeat, vue_repeat_header(expression)),
+                "v-show" => (
+                    2,
+                    MarkupControlKind::Conditional,
+                    format!("v-show {compact}"),
+                ),
+                _ => return None,
+            })
+        })
+        .collect::<Vec<_>>();
+    controls.sort_by_key(|(order, ..)| *order);
+    controls
+        .into_iter()
+        .map(|(_, kind, header)| (kind, header))
+        .collect()
+}
+
+/// The lowercased name of an attribute, with Vue shorthands spelled out.
+fn attr_name(lo: &Lowering, attr: TsNode) -> String {
+    attr.named_child(0)
+        .filter(|c| c.kind() == "attribute_name")
+        .map(|name| match lo.exact_text(name.byte_range()) {
+            expression if expression.starts_with('{') => expression.to_string(),
+            name => canonical_attr_name(&name.to_ascii_lowercase()),
+        })
+        .unwrap_or_default()
+}
+
+/// The value of an attribute without its quotes, or `None` for a boolean attribute.
+fn attr_value<'a>(lo: &Lowering<'a>, attr: TsNode) -> Option<&'a str> {
+    Lowering::named_children(attr)
+        .into_iter()
+        .find_map(|c| match c.kind() {
+            "attribute_value" => Some(lo.exact_text(c.byte_range())),
+            "quoted_attribute_value" => {
+                let range = c.byte_range();
+                Some(lo.exact_text(range.start + 1..range.end.saturating_sub(1)))
             }
-            _ => {}
-        }
-    }
-    None
+            _ => None,
+        })
 }
 
 /// `name="value"` → `HtmlAttr(name)[Lit(Name=raw value)]`; a boolean attribute has no
@@ -345,54 +351,64 @@ struct LoweredAttr {
     bound: bool,
 }
 
-fn lower_attr(lo: &mut Lowering, node: TsNode) -> Option<LoweredAttr> {
+fn lower_attr(
+    lo: &mut Lowering,
+    node: TsNode,
+    name: &str,
+    link: bool,
+    expressions: bool,
+    earlier: &[String],
+) -> Option<LoweredAttr> {
     let span = lo.span(node);
-    let mut name = None;
-    let mut value = None;
-    for c in Lowering::named_children(node) {
-        match c.kind() {
-            "attribute_name" if name.is_none() => name = Some(lo.text(c).to_ascii_lowercase()),
-            "quoted_attribute_value" => {
-                let inner = Lowering::named_children(c)
-                    .into_iter()
-                    .find(|x| x.kind() == "attribute_value")
-                    .map(|x| lo.text(x))
-                    .unwrap_or("");
-                value = Some(inner.to_string());
-            }
-            "attribute_value" if value.is_none() => value = Some(lo.text(c).to_string()),
-            _ => {}
-        }
-    }
-    let name = canonical_attr_name(&name.unwrap_or_default());
+    let value = attr_value(lo, node);
     // Classify the (possibly dialect-specific) attribute. A directive binding of a real
     // DOM attribute (`:src`→`src`, Svelte `bind:value`→`value`, `v-model`→`value`) keeps
-    // the rendered attribute name; its value is the binding EXPRESSION text, kept verbatim
-    // (NOT collapsed to a hole) so the exact fingerprint stays faithful — two attributes
-    // with different bound expressions must not be claimed equal. The `near` channel
-    // abstracts the value (node_tag) so cross-dialect shells still converge structurally.
-    let (name, bound) = match classify_attr(&name) {
-        AttrKind::Drop => return None,
-        AttrKind::Bound(real) => (canonical_rendered_attr(&real).to_string(), true),
-        AttrKind::Plain => (canonical_rendered_attr(&name).to_string(), false),
+    // the rendered attribute name; its value is the binding EXPRESSION text in braces, as
+    // Svelte and JSX spell it (NOT collapsed to a hole), so the exact fingerprint stays
+    // faithful — a binding equals neither another expression nor the same text as a literal.
+    // The `near` channel abstracts the value (node_tag) so cross-dialect shells still
+    // converge structurally.
+    let braced = |expression: &str| match compact_expression(expression) {
+        // Svelte writes the braces itself; in Vue they are an object literal.
+        bound if expressions && bound.starts_with('{') => bound,
+        bound => format!("{{{bound}}}"),
     };
-    // Inline `style="…"` is a CSS declaration block — lower it as a (selector-less)
-    // `CssRule` child so the markup fingerprint reuses the full CSS computed-style
-    // canonicalization (color/shorthand/unit/cascade) for it. A *bound* `:style` is a
-    // dynamic expression, not a literal block — keep it as a plain attribute.
-    if name == "style" && !bound {
-        let rule = lower_inline_style(lo, value.as_deref().unwrap_or(""), span);
-        let nsym = lo.sym(&name);
-        return Some(LoweredAttr {
-            id: lo.add(NodeKind::HtmlAttr, Payload::Name(nsym), span, &[rule]),
-            bound,
-        });
-    }
+    let literal_style =
+        name == "style" && value.is_some_and(|style| !style.contains('{') && !style.contains("/*"));
+    let (name, value, bound) = match classify_attr(name) {
+        AttrKind::Drop => return None,
+        AttrKind::Bound(real) => {
+            let value = braced(value.unwrap_or(&real));
+            (real, Some(value), true)
+        }
+        AttrKind::Expression => (name.to_string(), value.map(compact_expression), true),
+        AttrKind::Shorthand(real) => {
+            let value = format!("{{{real}}}");
+            (real, Some(value), true)
+        }
+        AttrKind::Spread(object) => {
+            let object = object.as_deref().or(value).unwrap_or("");
+            let earlier = earlier.iter().map(String::as_str);
+            ("...".to_string(), Some(spread_value(object, earlier)), true)
+        }
+        AttrKind::Plain => {
+            let value = value.map(|value| attribute_value(name, value, expressions));
+            (name.to_string(), value, false)
+        }
+    };
+    let name = canonical_rendered_attr(&name, link).to_string();
     let nsym = lo.sym(&name);
-    let children: Vec<NodeId> = match value {
-        Some(v) => {
-            let vsym = lo.sym(&normalize_ws(&v));
-            vec![lo.add(NodeKind::Lit, Payload::Name(vsym), span, &[])]
+    let children = match value {
+        // Inline `style="…"` is a CSS declaration block — lower it as a (selector-less)
+        // `CssRule` child so the markup fingerprint reuses the full CSS computed-style
+        // canonicalization (color/shorthand/unit/cascade) for it. A bound or templated
+        // style is a dynamic expression, not a literal block — keep it as a plain attribute.
+        Some(style) if literal_style => {
+            vec![lower_inline_style(lo, &style, span)]
+        }
+        Some(value) => {
+            let value = Payload::Name(lo.sym(&value));
+            vec![lo.add(NodeKind::Lit, value, span, &[])]
         }
         None => Vec::new(),
     };
@@ -414,9 +430,9 @@ fn canonical_tag_name(name: &str) -> &str {
 
 /// Map a framework component's prop to the DOM attribute it renders,
 /// so `<router-link :to="x">` (→ `<a href>`) converges with a hand-written `<a href>`.
-fn canonical_rendered_attr(name: &str) -> &str {
+fn canonical_rendered_attr(name: &str, link: bool) -> &str {
     match name {
-        "to" => "href",
+        "to" if link => "href",
         other => other,
     }
 }
@@ -426,8 +442,14 @@ enum AttrKind {
     /// Framework control/event/bookkeeping — not a rendered attribute. Dropped.
     Drop,
     /// A dynamic binding of a real DOM attribute; the `String` is the rendered name and
-    /// the value becomes a hole (`v-bind:src`→`src`, `bind:value`→`value`, `v-model`→`value`).
+    /// the value is an expression (`v-bind:src`→`src`, `bind:value`→`value`, `v-model`→`value`).
     Bound(String),
+    /// A directive that renders something of its own (`v-html`, `v-slot:name`, `class:name`).
+    Expression,
+    /// Svelte `{name}` for `name={name}`.
+    Shorthand(String),
+    /// All attributes of an object: `v-bind="object"`, `{...object}`.
+    Spread(Option<String>),
     /// An ordinary rendered attribute (static or `{…}`-valued).
     Plain,
 }
@@ -441,10 +463,7 @@ fn classify_attr(name: &str) -> AttrKind {
         || name.starts_with("in:")
         || name.starts_with("out:")
         || name.starts_with("animate:")
-        || name.starts_with("class:")
-        || name.starts_with("style:")
-        || name.starts_with('#')
-        || matches!(name, "key" | "slot" | "ref" | "is" | "bind:this")
+        || matches!(name, "key" | "ref" | "bind:this")
         || matches!(
             name,
             "v-for"
@@ -452,18 +471,29 @@ fn classify_attr(name: &str) -> AttrKind {
                 | "v-else"
                 | "v-else-if"
                 | "v-show"
-                | "v-pre"
                 | "v-cloak"
                 | "v-once"
-                | "v-html"
-                | "v-text"
-                | "v-slot"
                 | "v-bind:key"
                 | "v-bind:ref"
-                | "v-bind:is"
         )
     {
         return AttrKind::Drop;
+    }
+    if matches!(name, "v-html" | "v-text" | "v-slot")
+        || name.starts_with("v-slot:")
+        || name.starts_with("class:")
+        || name.starts_with("style:")
+    {
+        return AttrKind::Expression;
+    }
+    if let Some(real) = name.strip_prefix('{').and_then(|n| n.strip_suffix('}')) {
+        return match real.strip_prefix("...") {
+            Some(object) => AttrKind::Spread(Some(object.to_string())),
+            None => AttrKind::Shorthand(real.to_string()),
+        };
+    }
+    if name == "v-bind" {
+        return AttrKind::Spread(None);
     }
     if name == "v-model" {
         return AttrKind::Bound("value".to_string());
@@ -478,13 +508,15 @@ fn classify_attr(name: &str) -> AttrKind {
 }
 
 /// Canonicalize Vue/Svelte directive shorthands so the two spellings of one binding
-/// match: `:x` ≡ `v-bind:x`, `@x` ≡ `v-on:x`. Other names pass through (already
+/// match: `:x` ≡ `v-bind:x`, `@x` ≡ `v-on:x`, `#x` ≡ `v-slot:x`. Other names pass through (already
 /// lowercased). Svelte's explicit `bind:`/`on:` are left as-is.
 fn canonical_attr_name(name: &str) -> String {
     if let Some(rest) = name.strip_prefix(':') {
         format!("v-bind:{rest}")
     } else if let Some(rest) = name.strip_prefix('@') {
         format!("v-on:{rest}")
+    } else if let Some(rest) = name.strip_prefix('#') {
+        format!("v-slot:{rest}")
     } else {
         name.to_string()
     }
@@ -495,52 +527,12 @@ fn canonical_attr_name(name: &str) -> String {
 /// their RAW text and the CSS fingerprint can canonicalize them.
 fn lower_inline_style(lo: &mut Lowering, value: &str, span: Span) -> NodeId {
     let mut decls = Vec::new();
-    for part in value.split(';') {
-        let Some((prop, val)) = part.split_once(':') else {
-            continue;
-        };
-        let prop = prop.trim().to_ascii_lowercase();
-        if prop.is_empty() {
-            continue;
+    for part in split_top_level(value, ';') {
+        if let Some((property, value)) = part.split_once(':') {
+            if !property.trim().is_empty() {
+                decls.push(add_declaration(lo, property, value, span));
+            }
         }
-        let psym = lo.sym(&prop);
-        let tokens: Vec<NodeId> = val
-            .split_whitespace()
-            .map(|t| {
-                let tsym = lo.sym(t);
-                lo.add(NodeKind::Lit, Payload::Name(tsym), span, &[])
-            })
-            .collect();
-        decls.push(lo.add(NodeKind::CssDecl, Payload::Name(psym), span, &tokens));
     }
     lo.add(NodeKind::CssRule, Payload::None, span, &decls)
-}
-
-fn lower_text(lo: &mut Lowering, node: TsNode, pre: bool) -> Option<NodeId> {
-    let span = lo.span(node);
-    // In a preformatted element keep whitespace VERBATIM (it is significant — collapsing
-    // it would merge DOM-distinct `<pre>`/`<textarea>` blocks); otherwise collapse it
-    // (flow whitespace is insignificant).
-    let raw = lo.text(node);
-    let text = if pre {
-        raw.to_string()
-    } else {
-        normalize_ws(raw)
-    };
-    if text.is_empty() {
-        return None;
-    }
-    // Interpolation text (`{x}`, `{{ x }}`) keeps its verbatim source: the exact
-    // fingerprint distinguishes different expressions; the `near` channel abstracts the
-    // text node (node_tag) so same-shell components still converge across dialects. Svelte
-    // block markers are restructured into `HtmlControl` upstream (see `collect_nodes`), so
-    // any `{#…}`/`{/…}` reaching here is left as text.
-    let sym = lo.sym(&text);
-    Some(lo.add(NodeKind::HtmlText, Payload::Name(sym), span, &[]))
-}
-
-/// Collapse internal whitespace runs to single spaces and trim — DOM-insignificant
-/// formatting differences must not split a clone family.
-fn normalize_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }

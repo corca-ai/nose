@@ -175,6 +175,8 @@ pub(super) fn family_matches(
         "surface" => Some(effective_surface(f, ov).to_string()),
         "shape" | "extraction_shape" => Some(f.extraction_shape().to_string()),
         "dir" => Some(family_dir(f)),
+        // The representative copy, as `group=file` buckets it; `path~` searches every copy.
+        "file" => f.locations.first().map(|l| l.file.clone()),
         "same_symbol" => Some(family_same_symbol(f).to_string()),
         "spotclass" => family_spotclass(f).map(str::to_string),
         "status" => since.map(|c| family_status(f, c).to_string()),
@@ -200,7 +202,7 @@ pub(super) fn family_matches(
                 _ => fval.as_deref().is_some_and(|s| s.contains(val)),
             },
             QOp::Eq => match field {
-                "path" | "file" => path_has(val),
+                "path" => path_has(val),
                 "lang" | "language" => lang_match(val, true),
                 "witness" => f.witness.as_ref().map(|w| w.kind()) == Some(witness_alias(val)),
                 _ => {

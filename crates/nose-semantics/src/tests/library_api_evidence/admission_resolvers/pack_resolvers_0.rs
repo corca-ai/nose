@@ -52,62 +52,18 @@ fn admitted_library_api_call_resolvers_require_evidence() {
 
 #[test]
 fn admitted_property_node_resolver_requires_api_occurrence_evidence() {
-    let (il, interner, field, _receiver) = js_length_field_il();
-    assert!(
-        admitted_property_builtin_at_field(&il, &interner, field).is_none(),
-        "raw JS length field shape alone must not admit property builtin semantics"
-    );
-
     let contract =
         library_property_builtin_contract(Lang::JavaScript, "length").expect("length contract");
-    let (mut missing_dependency, interner, field, _receiver) = js_length_field_il();
-    missing_dependency.push_evidence(asserted_library_api_node_record_with_provenance(
+    let (mut il, interner, field, receiver) = js_length_field_il();
+    il.push_evidence(evidence(
         0,
-        &missing_dependency,
-        field,
-        contract.id,
-        contract.callee,
-        0,
-        &[],
-        PROPERTY_BUILTIN_PROTOCOL_PACK_ID,
-        PROPERTY_BUILTIN_PROTOCOL_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_property_builtin_at_field(&missing_dependency, &interner, field).is_none(),
-        "property API occurrence without receiver-domain dependency is rejected"
-    );
-
-    let (mut wrong_pack, interner, field, receiver) = js_length_field_il();
-    wrong_pack.push_evidence(evidence(
-        0,
-        EvidenceAnchor::node(wrong_pack.node(receiver).span, NodeKind::Var),
+        EvidenceAnchor::node(il.node(receiver).span, NodeKind::Var),
         EvidenceKind::Domain(DomainEvidence::Collection),
         EvidenceStatus::Asserted,
     ));
-    wrong_pack.push_evidence(asserted_library_api_node_record(
+    let record = asserted_library_api_node_record_with_provenance(
         1,
-        &wrong_pack,
-        field,
-        contract.id,
-        contract.callee,
-        0,
-        &[0],
-    ));
-    assert!(
-        admitted_property_builtin_at_field(&wrong_pack, &interner, field).is_none(),
-        "legacy broad property API occurrence evidence is rejected"
-    );
-
-    let (mut admitted, interner, field, receiver) = js_length_field_il();
-    admitted.push_evidence(evidence(
-        0,
-        EvidenceAnchor::node(admitted.node(receiver).span, NodeKind::Var),
-        EvidenceKind::Domain(DomainEvidence::Collection),
-        EvidenceStatus::Asserted,
-    ));
-    admitted.push_evidence(asserted_library_api_node_record_with_provenance(
-        1,
-        &admitted,
+        &il,
         field,
         contract.id,
         contract.callee,
@@ -115,8 +71,10 @@ fn admitted_property_node_resolver_requires_api_occurrence_evidence() {
         &[0],
         PROPERTY_BUILTIN_PROTOCOL_PACK_ID,
         PROPERTY_BUILTIN_PROTOCOL_PRODUCER_ID,
-    ));
-    let resolved = admitted_property_builtin_at_field(&admitted, &interner, field).unwrap();
+    );
+    let resolved = admitted_with_provenance(&mut il, record, |il| {
+        admitted_property_builtin_at_field(il, &interner, field)
+    });
     assert_eq!(
         resolved.contract.id,
         LibraryApiContractId::PropertyBuiltin(Builtin::Len)
@@ -134,18 +92,12 @@ fn admitted_rust_option_some_node_resolver_requires_pack_provenance() {
 
 #[test]
 fn admitted_rust_option_none_sentinel_resolver_requires_pack_provenance() {
-    let (il, interner, none) = rust_none_node_il();
-    assert!(
-        admitted_rust_option_none_sentinel_at_node(&il, &interner, none).is_none(),
-        "raw Rust None node alone must not admit Option sentinel semantics"
-    );
-
     let contract = library_rust_option_none_sentinel_contract(Lang::Rust, "None")
         .expect("Rust None sentinel contract");
-    let (mut wrong_pack, interner, none) = rust_none_node_il();
-    wrong_pack.push_evidence(language_core_symbol_record(
+    let (mut il, interner, none) = rust_none_node_il();
+    il.push_evidence(language_core_symbol_record(
         0,
-        EvidenceAnchor::node(wrong_pack.node(none).span, NodeKind::Var),
+        EvidenceAnchor::node(il.node(none).span, NodeKind::Var),
         SymbolEvidenceKind::UnshadowedGlobal {
             name_hash: stable_symbol_hash("None"),
         },
@@ -153,63 +105,9 @@ fn admitted_rust_option_none_sentinel_resolver_requires_pack_provenance() {
         &[],
         Lang::Rust,
     ));
-    wrong_pack.push_evidence(asserted_library_api_node_record_with_provenance(
+    let record = asserted_library_api_node_record_with_provenance(
         1,
-        &wrong_pack,
-        none,
-        contract.id,
-        contract.callee,
-        0,
-        &[0],
-        BUILTIN_COMPAT_PACK_ID,
-        RUST_STDLIB_OPTION_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_rust_option_none_sentinel_at_node(&wrong_pack, &interner, none).is_none(),
-        "Rust Option None evidence under the compatibility pack is rejected"
-    );
-
-    let (mut wrong_producer, interner, none) = rust_none_node_il();
-    wrong_producer.push_evidence(language_core_symbol_record(
-        0,
-        EvidenceAnchor::node(wrong_producer.node(none).span, NodeKind::Var),
-        SymbolEvidenceKind::UnshadowedGlobal {
-            name_hash: stable_symbol_hash("None"),
-        },
-        EvidenceStatus::Asserted,
-        &[],
-        Lang::Rust,
-    ));
-    wrong_producer.push_evidence(asserted_library_api_node_record_with_provenance(
-        1,
-        &wrong_producer,
-        none,
-        contract.id,
-        contract.callee,
-        0,
-        &[0],
-        RUST_STDLIB_OPTION_PACK_ID,
-        "wrong.rust.stdlib.option-api",
-    ));
-    assert!(
-        admitted_rust_option_none_sentinel_at_node(&wrong_producer, &interner, none).is_none(),
-        "Rust Option None evidence with the wrong producer is rejected"
-    );
-
-    let (mut wrong_emitter, interner, none) = rust_none_node_il();
-    wrong_emitter.push_evidence(language_core_symbol_record(
-        0,
-        EvidenceAnchor::node(wrong_emitter.node(none).span, NodeKind::Var),
-        SymbolEvidenceKind::UnshadowedGlobal {
-            name_hash: stable_symbol_hash("None"),
-        },
-        EvidenceStatus::Asserted,
-        &[],
-        Lang::Rust,
-    ));
-    let mut external_record = asserted_library_api_node_record_with_provenance(
-        1,
-        &wrong_emitter,
+        &il,
         none,
         contract.id,
         contract.callee,
@@ -218,39 +116,8 @@ fn admitted_rust_option_none_sentinel_resolver_requires_pack_provenance() {
         RUST_STDLIB_OPTION_PACK_ID,
         RUST_STDLIB_OPTION_PRODUCER_ID,
     );
-    external_record.provenance.emitter = EvidenceEmitter::External;
-    wrong_emitter.push_evidence(external_record);
-    assert!(
-        admitted_rust_option_none_sentinel_at_node(&wrong_emitter, &interner, none).is_none(),
-        "Rust Option None evidence from an external emitter is rejected"
-    );
-
-    let (mut admitted, interner, none) = rust_none_node_il();
-    admitted.push_evidence(language_core_symbol_record(
-        0,
-        EvidenceAnchor::node(admitted.node(none).span, NodeKind::Var),
-        SymbolEvidenceKind::UnshadowedGlobal {
-            name_hash: stable_symbol_hash("None"),
-        },
-        EvidenceStatus::Asserted,
-        &[],
-        Lang::Rust,
-    ));
-    admitted.push_evidence(asserted_library_api_node_record_with_provenance(
-        1,
-        &admitted,
-        none,
-        contract.id,
-        contract.callee,
-        0,
-        &[0],
-        RUST_STDLIB_OPTION_PACK_ID,
-        RUST_STDLIB_OPTION_PRODUCER_ID,
-    ));
-    assert_eq!(
-        admitted_rust_option_none_sentinel_at_node(&admitted, &interner, none)
-            .expect("Rust None should admit")
-            .id,
-        LibraryApiContractId::RustOptionNoneSentinel
-    );
+    let sentinel = admitted_with_provenance(&mut il, record, |il| {
+        admitted_rust_option_none_sentinel_at_node(il, &interner, none)
+    });
+    assert_eq!(sentinel.id, LibraryApiContractId::RustOptionNoneSentinel);
 }

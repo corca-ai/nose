@@ -114,13 +114,18 @@ pub(crate) fn discover_for_roots(roots: &[PathBuf]) -> anyhow::Result<PathBuf> {
         })
 }
 
-pub(crate) fn print_effective(args: &crate::cli_args::QueryArgs) -> anyhow::Result<()> {
+pub(crate) fn print_effective(
+    args: &crate::cli_args::QueryArgs,
+    query: &crate::query_terms::Query,
+) -> anyhow::Result<()> {
     let source = args.config.clone().or_else(discover);
     let cfg = load_query(source.as_deref())?;
-    let (settings, _) = crate::query_dataset::resolve_query_settings(
-        args,
-        crate::query_options::QUERY_DEFAULT_MODES,
-    )?;
+    let default_modes = if query.base.is_some() {
+        crate::query_options::DIVERGENCE_DEFAULT_MODES
+    } else {
+        crate::query_options::QUERY_DEFAULT_MODES
+    };
+    let (settings, _) = crate::query_dataset::resolve_query_settings(args, default_modes)?;
     let modes = settings.channels.mode_names();
     let mut generated = cfg.generated_paths;
     generated.extend(args.generated_path.iter().cloned());
@@ -136,7 +141,7 @@ pub(crate) fn print_effective(args: &crate::cli_args::QueryArgs) -> anyhow::Resu
                 "include-inline-suppressed": args.include_inline_suppressed,
                 "mode": modes, "min-members": settings.min_members,
                 "min-value": settings.min_value, "min-lines": settings.min_lines,
-                "min-size": settings.min_tokens, "sort": settings.sort,
+                "min-size": settings.min_tokens, "sort": query.sort.unwrap_or(settings.sort),
                 "exclude": settings.exclude, "generated-paths": generated,
                 "cache-max-bytes": settings.cache_max_bytes,
                 "ignore-file": args.ignore_file.clone().or(cfg.ignore_file).or_else(|| {

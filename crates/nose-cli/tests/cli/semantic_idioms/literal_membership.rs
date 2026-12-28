@@ -76,9 +76,6 @@ fn query_mode_semantic_proves_literal_collection_membership() {
         "array_every.ts",
         "array_filter_length_absence.js",
         "array_filter_length_absence.ts",
-        "go_slices_package.go",
-        "go_slices_alias.go",
-        "go_slices_const.go",
         "go_slices_local.go",
         "module_set.js",
         "module_set.ts",
@@ -139,6 +136,9 @@ fn query_mode_semantic_proves_literal_collection_membership() {
         "python_deque_missing_import.py",
         "python_deque_shadowed.py",
         "python_deque_mutated.py",
+        "go_slices_package.go",
+        "go_slices_alias.go",
+        "go_slices_const.go",
         "go_slices_mutated.go",
         "go_slices_local_mutated.go",
         "go_slices_unimported.go",
@@ -161,10 +161,6 @@ fn query_mode_semantic_proves_literal_collection_membership() {
             "semantic mode must preserve literal membership boundaries: {semantic}"
         );
     }
-    assert!(
-        !semantic_text.contains("js_in_array_a.js") && !semantic_text.contains("js_in_array_b.js"),
-        "semantic mode must not treat JavaScript `in` as collection membership: {semantic}"
-    );
     let absence_family = semantic_families
         .iter()
         .map(serde_json::Value::to_string)

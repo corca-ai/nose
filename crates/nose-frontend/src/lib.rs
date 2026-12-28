@@ -22,7 +22,6 @@ mod rust;
 mod source_artifacts;
 mod swift;
 mod swift_cross_file_shadows;
-mod tree_sitter_ext;
 mod type_domain_aliases;
 
 #[cfg(test)]
@@ -37,7 +36,7 @@ pub use corpus::{
     try_lower_source_regions, try_lower_source_regions_with_policy, PreparedCorpusResolution,
 };
 pub use coverage::{coverage, raw_node_surface, CoverageReport, RawSurface};
-pub use declaration_facts::{declaration_facts, DeclarationFacts};
+pub use declaration_facts::{declaration_facts, declaration_facts_up_to, DeclarationFacts};
 pub use discover::{
     discover_paths, discover_source_inventory, discover_unique_paths, SourceInventory,
 };
@@ -50,10 +49,40 @@ pub use module_imports::{
 
 use nose_il::{FileId, Il, Interner, Lang};
 
+/// Other files that lowering this source reads, with the text it would use. A cached
+/// result of the source is valid only while they stay the same.
+pub fn consulted_files(
+    path: &str,
+    lang: Lang,
+    src: &[u8],
+) -> Vec<(std::path::PathBuf, Option<String>)> {
+    if lang == Lang::C {
+        c::consulted_headers(path, src)
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_helpers {
-    use nose_il::{Il, Interner, NodeId, NodeKind, Payload, SourceProtocolKind};
+    use nose_il::{Il, Interner, NodeId, NodeKind, Op, Payload, SourceProtocolKind};
     use nose_semantics::source_protocol_at_node;
+
+    /// Integers on the right of every `==`, as lowered `case` labels.
+    pub(crate) fn compared_ints(il: &Il) -> Vec<i64> {
+        il.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.kind == NodeKind::BinOp && n.payload == Payload::Op(Op::Eq))
+            .filter_map(|(idx, _)| match il.children(NodeId(idx as u32)) {
+                [_, rhs] => match il.node(*rhs).payload {
+                    Payload::LitInt(value) => Some(value),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
 
     pub(crate) fn payload_names_for_kind(
         il: &Il,
@@ -123,6 +152,8 @@ pub fn lower_source_with_policy(
     interner: &Interner,
     policy: InlineSuppression,
 ) -> anyhow::Result<Il> {
+    let original = src;
+    let src = &*without_mark(src, lang);
     let mut il = match lang {
         Lang::Python => python::lower(file, path, src, interner),
         Lang::JavaScript | Lang::TypeScript => js_ts::lower(file, path, src, lang, interner),
@@ -140,9 +171,21 @@ pub fn lower_source_with_policy(
         swift_cross_file_shadows::close_local_dictionary_default_subscript(&mut il, interner);
     }
     il.source = Some(std::sync::Arc::new(nose_il::SourceDocument::new(
-        src.to_vec(),
+        original.to_vec(),
     )));
     Ok(il)
+}
+
+/// The source with spaces for a byte order mark, which markup would take for text. The parsers of
+/// programs skip it.
+pub(crate) fn without_mark(src: &[u8], lang: Lang) -> std::borrow::Cow<'_, [u8]> {
+    const MARK: &[u8] = b"\xef\xbb\xbf";
+    let is_markup = matches!(lang, Lang::Css | Lang::Vue | Lang::Svelte | Lang::Html);
+    let mut source = std::borrow::Cow::Borrowed(src);
+    if is_markup && src.starts_with(MARK) {
+        source.to_mut()[..MARK.len()].fill(b' ');
+    }
+    source
 }
 
 /// Parse a Java conformance fixture with the product grammar and reject error
@@ -179,6 +222,7 @@ mod tests {
     };
 
     mod basic_origins;
+    mod operand_copies;
     mod type_contracts;
 
     fn unit_named<'a>(

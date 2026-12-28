@@ -75,6 +75,11 @@ impl<'a> Interp<'a> {
         if matches!(rv, Value::Err) {
             return Ok(Value::Err);
         }
+        // Units with equal fingerprints convert in the same places, so leaving the operand as it
+        // is hides no difference between them, and the code around it stays checked.
+        if is_type_conversion(self.interner.resolve(field)) {
+            return Ok(rv);
+        }
         Ok(Value::Sym(sym_id(
             0x00F1_E1D1,
             &[hashed(&self.interner.resolve(field)), vhash(&rv)],

@@ -15,7 +15,7 @@ use census::{census_outcome, push_verify_census, synthetic_blocker, CensusLocati
 mod support;
 use support::{
     admission_rejection_for_rec, oracle_exclusion_diagnostic, param_domain_signature,
-    param_domains, plain_source_parameters, subtree_node_count, trailing_unused_input_projections,
+    param_domains, plain_source_parameters, trailing_unused_input_projections,
     unit_value_fingerprint_and_contracts,
 };
 mod tranche;
@@ -159,10 +159,7 @@ pub(super) fn collect_verify_recs(
                     let root = unit.root;
                     (n.kind(root) == nose_il::NodeKind::Func
                         && (census
-                            || !verify_battery_over_budget(
-                                subtree_node_count(&n, root),
-                                battery.len(),
-                            )))
+                            || !verify_battery_over_budget(n.below(root).count(), battery.len())))
                     .then_some(root)
                 })
                 .collect();
@@ -275,7 +272,7 @@ fn collect_file_verify_recs(request: FileVerifyRequest<'_>, oracle: &mut VerifyO
         };
         // The same function in the core IL (by span) — interpret THAT, not `n`.
         let span0 = n.node(root).span;
-        let tokens = subtree_node_count(n, root);
+        let tokens = n.below(root).count();
         let raw_root = raw_func.get(&(span0.start_byte, span0.end_byte)).copied();
         let raw_source = RuntimeDiagnosticSource {
             il: raw,

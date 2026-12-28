@@ -212,7 +212,7 @@ fn payload_key(il: &Il, node: NodeId, interner: &Interner) -> u64 {
         Payload::Name(s) => fxh(&[7, str_hash(interner.resolve(s))]),
         Payload::Cid(c) => match il.cid_names.get(c as usize) {
             Some(&s) => fxh(&[8, str_hash(interner.resolve(s))]),
-            None => fxh(&[8]),
+            None => fxh(&[8, u64::from(c), 0]),
         },
         Payload::Builtin(b) => fxh(&[9, b as u64]),
         Payload::HoF(k) => fxh(&[10, k as u64]),
@@ -464,16 +464,8 @@ impl FileReferents {
             .iter()
             .find(|u| u.root == root)
             .and_then(|u| u.name);
-        let mut free: Vec<Symbol> = Vec::new();
-        let mut stack = vec![root];
-        while let Some(n) = stack.pop() {
-            if il.kind(n) == NodeKind::Var {
-                if let Payload::Name(s) = il.node(n).payload {
-                    free.push(s);
-                }
-            }
-            stack.extend(il.children(n).iter().copied());
-        }
+        let names = il.below(root).filter_map(|node| il.var_name(node));
+        let mut free: Vec<Symbol> = names.collect();
         free.sort_unstable_by_key(|s| interner.resolve(*s).to_string());
         free.dedup();
         for sym in free {
@@ -526,10 +518,7 @@ pub fn value_dag(
     context: Option<&ValueFingerprintContext>,
     referents: &FileReferents,
 ) -> ValueDag {
-    let mut b = match context {
-        Some(ctx) => Builder::new_with_context(il, interner, ctx),
-        None => Builder::new(il, interner),
-    };
+    let mut b = Builder::for_context(il, interner, context);
     // The witness build keeps the `await` wrapper visible (vs the fingerprint build's transparency)
     // so the graded anti-unification can align an async fn with its sync twin and label it
     // `async-mirror` — see `crates/nose-detect/src/witness/anti_unify.rs`.
@@ -561,6 +550,11 @@ pub fn value_dag(
             value: s.value,
             effect_ord: s.effect_ord,
         })
+        .chain(b.call_markers().iter().map(|&value| VgSink {
+            kind: sink_kind(SinkKind::Cond),
+            value,
+            effect_ord: None,
+        }))
         .collect();
     ValueDag {
         nodes,

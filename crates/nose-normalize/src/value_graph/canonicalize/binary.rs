@@ -49,6 +49,8 @@ impl<'a> Builder<'a> {
     //   • both operands PROVEN Bool → boolean-and/or, which IS commutative
     //     (`X && Y` = `Y && X` for booleans) — sort operands so `p∧q` converges with
     //     `q∧p` (e.g. `(a>b)∧(b>0)` vs `(0<b)∧(b<a)` after comparison-direction canon).
+    //     An operand that guards the next one (`i < len(a) and a[i] == k`) keeps its place;
+    //     see `sort_short_circuit_leaves`.
     //   • otherwise → short-circuit VALUE-and/or, which is NOT commutative and yields
     //     the deciding operand's VALUE: `a or b ≡ a if a else b`, `a and b ≡ b if a
     //     else a`. Canonicalize to the positional `Phi` the ternary builds, so a guard
@@ -90,9 +92,7 @@ impl<'a> Builder<'a> {
                 } else if let Some(v) = self.lattice_lt_eq_to_le(args[0], args[1]) {
                     return Some(v);
                 }
-                if self.vhash[args[0] as usize] > self.vhash[args[1] as usize] {
-                    args.swap(0, 1);
-                }
+                self.sort_short_circuit_leaves(args);
             } else if is_or {
                 return Some(self.mk(ValOp::Phi, vec![args[0], args[0], args[1]]));
             } else {
@@ -112,7 +112,7 @@ impl<'a> Builder<'a> {
             self.flatten_into(args[1], o, &mut leaves);
             if leaves.len() > 2 && self.value_law_satisfied(ValueLaw::BooleanAssociativity, &leaves)
             {
-                leaves.sort_unstable_by_key(|&v| self.vhash[v as usize]);
+                self.sort_short_circuit_leaves(&mut leaves);
                 return Some(self.intern_ac_chain(o, &leaves));
             }
         }
@@ -127,20 +127,33 @@ impl<'a> Builder<'a> {
     // synthesized here). Sound: any operand permutation of an AC chain is denotation-
     // preserving (`normalize.value_graph.algebra`). String/list `+` is NOT reordered
     // (it is ordered concat); `* & | ^` Err on non-numeric regardless of order.
-    /// A `Reduce(Add)` (a `sum`) forces its elements numeric — `sum` of non-numbers Errs
-    /// in every order — so the per-element contribution's direct `+` operands may commute.
-    /// For JS-family and possibly-float reductions, this recovers operand-order convergence
-    /// without flattening nested additions or changing their observable source grouping.
+    /// A `Reduce(Add)` that starts from a number (a `sum`) forces its elements numeric — adding
+    /// others Errs in every order — so the per-element contribution's direct `+` operands may
+    /// commute. In JavaScript the sum turns into text instead. For possibly-float reductions, this
+    /// recovers operand-order convergence without flattening nested additions or changing their
+    /// observable source grouping.
     pub(super) fn commute_numeric_reduce_contrib(&mut self, op: &ValOp, args: &mut [ValueId]) {
         let ValOp::Reduce(o) = *op else { return };
-        if o != Op::Add as u32 || args.is_empty() {
+        if o != Op::Add as u32 {
             return;
         }
-        // The element contribution is the last arg (`[init, contrib]` or `[contrib]`); the
-        // optional seed in slot 0 is left alone.
-        let idx = args.len() - 1;
-        let preserve_grouping = self.is_js_like_lang() || self.possibly_float(args[idx]);
-        args[idx] = self.commute_add_in_numeric_context(args[idx], preserve_grouping);
+        let [seed, contribution] = *args else { return };
+        let js = self.is_js_like_lang();
+        if self.proven_numeric(seed) && (!js || self.adds_numbers(contribution)) {
+            let preserve_grouping = js || self.possibly_float(contribution);
+            args[1] = self.commute_add_in_numeric_context(contribution, preserve_grouping);
+        }
+    }
+    /// Whether every operand of the sum `v` is a number, counting elements of a `number[]`.
+    pub(in crate::value_graph) fn adds_numbers(&mut self, v: ValueId) -> bool {
+        let node = &self.nodes[v as usize];
+        let args = node.args.clone();
+        match node.op {
+            ValOp::Elem(_) => args.iter().all(|array| self.number_arrays.contains(array)),
+            ValOp::Bin(op) if op == Op::Add as u32 => args.iter().all(|&v| self.adds_numbers(v)),
+            ValOp::Phi => args.iter().skip(1).all(|&v| self.adds_numbers(v)),
+            _ => self.proven_non_concat(v),
+        }
     }
     /// Sort the operands of a top-level `+` known numeric by its enclosing `Reduce(Add)`,
     /// recursing through the `Phi(cond, contrib, identity)` a FILTERED reduction builds
@@ -241,6 +254,7 @@ impl<'a> Builder<'a> {
         for &operand in operands {
             h = combine(h, self.vhash[operand as usize]);
         }
+        self.inherit_unproven(h, operands);
         self.mk(ValOp::Formula(h), vec![])
     }
     pub(in crate::value_graph) fn compact_add_sub_formula(
@@ -261,13 +275,16 @@ impl<'a> Builder<'a> {
         }
         self.compact_formula(Op::Add as u32, &values)
     }
-    /// Flatten an associative-commutative chain of value nodes into `out`.
+    /// Flatten an associative-commutative chain of value nodes into `out`. A long one, such as
+    /// what `n++` makes of `n` in a long function, stays whole: each step would copy it.
     pub(in crate::value_graph) fn flatten_into(
         &mut self,
         vid: ValueId,
         opc: u32,
         out: &mut Vec<ValueId>,
     ) {
+        const LONGEST_CHAIN: usize = 200;
+        let before = out.len();
         let mut stack = vec![vid];
         while let Some(value) = stack.pop() {
             if let ValOp::Bin(o) = self.nodes[value as usize].op {
@@ -279,6 +296,11 @@ impl<'a> Builder<'a> {
                 }
             }
             out.push(value);
+            if out.len() - before > LONGEST_CHAIN {
+                out.truncate(before);
+                out.push(vid);
+                return;
+            }
         }
     }
     pub(in crate::value_graph) fn collect_add_sub_expr_operands(

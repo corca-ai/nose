@@ -1,5 +1,6 @@
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::OnceLock;
 
 mod incremental;
 pub(crate) use incremental::apply_cached_family_lines;
@@ -148,29 +149,32 @@ pub(crate) fn shared_lines_of(
 ) -> Option<SharedLines> {
     const MEMBER_CAP: usize = 8;
     // Read the anchor (largest copy) and up to MEMBER_CAP-1 others once.
-    let anchor = cache.slice(&locs[0].file, locs[0].start_line, locs[0].end_line)?;
-    let ar: Vec<&str> = anchor.iter().map(String::as_str).collect();
+    let members = &locs[..locs.len().min(MEMBER_CAP)];
+    for member in members {
+        cache.whole(&member.file);
+    }
+    let cache = &*cache;
+    let ar = cache.lines_of(&locs[0])?;
     let mut display_survive = vec![true; ar.len()];
     // The pairwise pass against the anchor feeds the majority-vote `rank_lines`
     // (→ `shared_weight`) and `params` (the representative-pair hole count, which stays
     // tied to `varying_spots` and drives `param_penalty`/`shallow-extraction`). These are
     // the ranking inputs. The same diff also votes the all-copies display count, avoiding a
     // second anti-unification pass over the same member slices.
-    let mut counts: FxHashMap<String, usize> = FxHashMap::default();
+    let mut counts: FxHashMap<&str, usize> = FxHashMap::default();
     let mut n_others = 0usize;
     let mut params = 0u32;
-    for b in locs.iter().skip(1).take(MEMBER_CAP - 1) {
-        let Some(lb) = cache.slice(&b.file, b.start_line, b.end_line) else {
+    for b in &members[1..] {
+        let Some(br) = cache.lines_of(b) else {
             continue;
         };
-        let br: Vec<&str> = lb.iter().map(String::as_str).collect();
         let mut shared = Vec::new();
         let mut display_matched = vec![false; ar.len()];
         let mut ai = 0usize;
         let mut p = 0u32;
         let mut in_hole = false;
-        for (tag, line) in &line_diff(&ar, &br) {
-            if *tag == ' ' {
+        for (tag, line) in line_diff(&ar, &br) {
+            if tag == ' ' {
                 if ai < display_matched.len() {
                     display_matched[ai] = true;
                 }
@@ -178,10 +182,10 @@ pub(crate) fn shared_lines_of(
                 in_hole = false;
                 let t = line.trim();
                 if !t.is_empty() {
-                    shared.push(t.to_string());
+                    shared.push(t);
                 }
             } else {
-                if *tag == '-' {
+                if tag == '-' {
                     ai += 1;
                 }
                 if !in_hole {
@@ -229,7 +233,7 @@ pub(crate) fn shared_lines_of(
     let mut rank_lines: Vec<String> = counts
         .into_iter()
         .filter(|(_, c)| *c >= need)
-        .map(|(l, _)| l)
+        .map(|(l, _)| l.to_string())
         .collect();
     // Sort to a deterministic order: the caller sums `idf.weight()` over these lines,
     // and float addition isn't associative, so a `HashMap`-iteration order would make
@@ -256,10 +260,9 @@ pub(crate) fn varying_spots_of(
 ) -> Option<Vec<nose_detect::VaryingSpot>> {
     const SPOT_CAP: usize = 16;
     const TEXT_CAP: usize = 160;
-    let la = cache.slice(&a.file, a.start_line, a.end_line)?;
-    let lb = cache.slice(&b.file, b.start_line, b.end_line)?;
-    let ar: Vec<&str> = la.iter().map(String::as_str).collect();
-    let br: Vec<&str> = lb.iter().map(String::as_str).collect();
+    cache.whole(&a.file);
+    cache.whole(&b.file);
+    let (ar, br) = (cache.lines_of(a)?, cache.lines_of(b)?);
     let cap_text = |t: &str| {
         let t = t.trim();
         if t.len() > TEXT_CAP {
@@ -307,7 +310,7 @@ pub(crate) fn varying_spots_of(
                         spot.a_text.push(' ');
                     }
                     if spot.a_text.len() <= TEXT_CAP {
-                        spot.a_text.push_str(&cap_text(&line));
+                        spot.a_text.push_str(&cap_text(line));
                     }
                     ai += 1;
                 } else {
@@ -320,7 +323,7 @@ pub(crate) fn varying_spots_of(
                         spot.b_text.push(' ');
                     }
                     if spot.b_text.len() <= TEXT_CAP {
-                        spot.b_text.push_str(&cap_text(&line));
+                        spot.b_text.push_str(&cap_text(line));
                     }
                     bi += 1;
                 }
@@ -376,60 +379,41 @@ impl LineIdf {
     }
 }
 
-/// Build the [`LineIdf`] by reading every analyzed file once (through `cache`, which the
-/// per-family diffs then reuse) and counting, per trimmed non-trivial line, how many
-/// distinct files contain it.
+/// Count for each of `wanted`, trimmed lines, how many of the `files` contain it. Only the lines
+/// that families share are ever weighed, so no other line has to be kept.
 pub(crate) fn corpus_line_idf(
-    refs: &[&std::path::Path],
-    exclude: &[String],
-    cache: &mut FileLineCache,
+    files: &[String],
+    wanted: FxHashSet<&str>,
+    cache: &FileLineCache,
 ) -> LineIdf {
-    let paths = nose_frontend::discover_unique_paths(refs, exclude)
-        .into_iter()
-        .map(|(path, _lang)| path)
-        .collect::<Vec<_>>();
-    let loaded = paths
-        .into_par_iter()
-        .map(|path| {
-            let data = std::fs::read_to_string(&path).ok().map(|text| {
-                let lines = text.lines().map(str::to_string).collect::<Vec<_>>();
-                let mut seen = FxHashSet::default();
-                for line in &lines {
-                    let t = line.trim();
-                    if !is_trivial_line(t) {
-                        seen.insert(t.to_string());
-                    }
-                }
-                (lines, seen)
-            });
-            (path, data)
+    let wanted = wanted.into_iter().collect::<Vec<_>>();
+    let ids = wanted.iter().enumerate();
+    let ids: FxHashMap<&str, usize> = ids.map(|(id, &line)| (line, id)).collect();
+    let found = files
+        .par_iter()
+        .filter_map(|file| cache.0.get(file)?.as_ref())
+        .map(|source| {
+            let lines = source.text.lines();
+            let mut found = lines
+                .filter_map(|line| ids.get(line.trim()).copied())
+                .collect::<Vec<_>>();
+            found.sort_unstable();
+            found.dedup();
+            found
         })
         .collect::<Vec<_>>();
-    let mut df: FxHashMap<String, u32> = FxHashMap::default();
-    let mut n_files = 0u32;
-    for (path, data) in loaded {
-        match data {
-            Some((lines, seen)) => {
-                n_files += 1;
-                for line in seen {
-                    *df.entry(line).or_insert(0) += 1;
-                }
-                cache.0.insert(path, Some(lines));
-            }
-            None => {
-                cache.0.insert(path, None);
-            }
-        }
+    let mut df = vec![0u32; wanted.len()];
+    for &id in found.iter().flatten() {
+        df[id] += 1;
     }
     LineIdf {
-        df,
-        n_files: n_files.max(1) as f64,
+        df: wanted.iter().map(|line| line.to_string()).zip(df).collect(),
+        n_files: found.len().max(1) as f64,
     }
 }
 
 pub(crate) fn cached_line_idf(
     context: &crate::cache::CachedLineContext,
-    cache: &mut FileLineCache,
     force_full: bool,
 ) -> (
     LineIdf,
@@ -440,22 +424,6 @@ pub(crate) fn cached_line_idf(
 ) {
     let (index, stats) =
         crate::cache::build_line_index(&context.run, &context.source_files, force_full);
-    let mut files = index.files;
-    let aliases = files
-        .iter()
-        .flat_map(|(path, lines)| {
-            let mut aliases = Vec::new();
-            if let Ok(canonical) = std::fs::canonicalize(path) {
-                aliases.push((canonical.to_string_lossy().into_owned(), lines.clone()));
-            }
-            if let Ok(cwd) = std::env::current_dir() {
-                aliases.push((crate::path_utils::relativize(path, &cwd), lines.clone()));
-            }
-            aliases
-        })
-        .collect::<Vec<_>>();
-    files.extend(aliases);
-    cache.0 = files;
     let file_count = index.file_count;
     let complete = index.complete;
     let changed_lines = index.changed_lines;
@@ -474,10 +442,48 @@ pub(crate) fn family_anchor(f: &nose_detect::RefactorFamily) -> (&str, u32) {
         .unwrap_or(("", 0))
 }
 
-/// Memoizes file contents (split into lines) so ranking many families that touch the
-/// same files reads each file at most once. `None` for files that fail to read.
+/// The text of a file, split into lines when they are first asked for.
+pub(crate) struct SourceText {
+    text: String,
+    /// Where each line starts, and the end of the text.
+    starts: OnceLock<Vec<usize>>,
+}
+
+impl SourceText {
+    fn read(path: &str) -> Option<Self> {
+        let text = std::fs::read_to_string(path).ok()?;
+        Some(Self {
+            text,
+            starts: OnceLock::new(),
+        })
+    }
+
+    /// Lines `start..=end` (1-based), split like [`str::lines`], as far as the file has them.
+    pub(crate) fn lines(&self, start: u32, end: u32) -> impl Iterator<Item = &str> + Clone {
+        let starts = self.starts.get_or_init(|| {
+            let lines = self.text.split_inclusive('\n');
+            let ends = lines.scan(0, |end, line| {
+                *end += line.len();
+                Some(*end)
+            });
+            std::iter::once(0).chain(ends).collect()
+        });
+        let count = starts.len() - 1;
+        let end = (end as usize).min(count);
+        let start = (start.saturating_sub(1) as usize).min(end);
+        let lines = starts[start..=end].windows(2);
+        lines.map(|line| {
+            let line = &self.text[line[0]..line[1]];
+            let line = line.strip_suffix('\n').unwrap_or(line);
+            line.strip_suffix('\r').unwrap_or(line)
+        })
+    }
+}
+
+/// Memoizes file contents so ranking many families that touch the same files reads each file at
+/// most once. `None` for files that fail to read.
 #[derive(Default)]
-pub(crate) struct FileLineCache(pub(crate) FxHashMap<String, Option<Vec<String>>>);
+pub(crate) struct FileLineCache(FxHashMap<String, Option<SourceText>>);
 
 impl FileLineCache {
     /// Read a set of files concurrently before a batch of family analyses.
@@ -494,54 +500,42 @@ impl FileLineCache {
         let loaded = paths
             .into_par_iter()
             .map(|path| {
-                let lines = std::fs::read_to_string(&path)
-                    .ok()
-                    .map(|text| text.lines().map(str::to_string).collect());
-                (path, lines)
+                let source = SourceText::read(&path);
+                (path, source)
             })
             .collect::<Vec<_>>();
         self.0.extend(loaded);
     }
 
-    /// All lines of `file`, reading and caching on first touch. `None` if unreadable.
-    pub(crate) fn whole(&mut self, file: &str) -> Option<&[String]> {
-        self.0
-            .entry(file.to_string())
-            .or_insert_with(|| {
-                std::fs::read_to_string(file)
-                    .ok()
-                    .map(|t| t.lines().map(str::to_string).collect())
-            })
-            .as_deref()
+    /// The text of `file`, reading and caching on first touch. `None` if unreadable.
+    pub(crate) fn whole(&mut self, file: &str) -> Option<&SourceText> {
+        if !self.0.contains_key(file) {
+            self.0.insert(file.to_string(), SourceText::read(file));
+        }
+        self.0[file].as_ref()
+    }
+
+    /// The lines of `location`, if its file is in the cache and has them.
+    fn lines_of(&self, location: &nose_detect::Loc) -> Option<Vec<&str>> {
+        let text = self.0.get(&location.file)?.as_ref()?;
+        let lines = text.lines(location.start_line, location.end_line);
+        let lines = lines.collect::<Vec<_>>();
+        (!lines.is_empty()).then_some(lines)
     }
 
     /// Lines `start..=end` (1-based) of `file`.
     pub(crate) fn slice(&mut self, file: &str, start: u32, end: u32) -> Option<Vec<String>> {
-        let all = self.whole(file)?;
-        let (s, e) = (
-            start.saturating_sub(1) as usize,
-            (end as usize).min(all.len()),
-        );
-        (s < e).then(|| all[s..e].to_vec())
+        let lines = self.whole(file)?.lines(start, end);
+        let lines = lines.map(str::to_string).collect::<Vec<_>>();
+        (!lines.is_empty()).then_some(lines)
     }
-}
-
-/// Read lines `start..=end` (1-based) of `file` as raw strings.
-pub(crate) fn read_lines(file: &str, start: u32, end: u32) -> Option<Vec<String>> {
-    let text = std::fs::read_to_string(file).ok()?;
-    let lines: Vec<&str> = text.lines().collect();
-    let (s, e) = (
-        start.saturating_sub(1) as usize,
-        (end as usize).min(lines.len()),
-    );
-    (s < e).then(|| lines[s..e].iter().map(|l| l.to_string()).collect())
 }
 
 pub(crate) const LINE_DIFF_LIMIT: usize = 120;
 
 /// Minimal LCS line diff → `(' '|'-'|'+', line)`. Caps each side so the O(n·m)
 /// table stays small on large members (the differing lines are what matter).
-pub(crate) fn line_diff(a: &[&str], b: &[&str]) -> Vec<(char, String)> {
+pub(crate) fn line_diff<'t>(a: &[&'t str], b: &[&'t str]) -> Vec<(char, &'t str)> {
     let a = &a[..a.len().min(LINE_DIFF_LIMIT)];
     let b = &b[..b.len().min(LINE_DIFF_LIMIT)];
     let (n, m) = (a.len(), b.len());
@@ -561,18 +555,18 @@ pub(crate) fn line_diff(a: &[&str], b: &[&str]) -> Vec<(char, String)> {
     let (mut i, mut j) = (0, 0);
     while i < n && j < m {
         if a[i] == b[j] {
-            out.push((' ', a[i].to_string()));
+            out.push((' ', a[i]));
             i += 1;
             j += 1;
         } else if dp[(i + 1) * width + j] >= dp[i * width + j + 1] {
-            out.push(('-', a[i].to_string()));
+            out.push(('-', a[i]));
             i += 1;
         } else {
-            out.push(('+', b[j].to_string()));
+            out.push(('+', b[j]));
             j += 1;
         }
     }
-    out.extend(a[i..].iter().map(|l| ('-', l.to_string())));
-    out.extend(b[j..].iter().map(|l| ('+', l.to_string())));
+    out.extend(a[i..].iter().map(|&line| ('-', line)));
+    out.extend(b[j..].iter().map(|&line| ('+', line)));
     out
 }

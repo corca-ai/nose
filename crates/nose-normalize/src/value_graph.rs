@@ -28,39 +28,54 @@
 mod api;
 mod builders;
 mod call_boundaries;
+mod call_order;
 mod canonicalize;
+mod closure_reads;
+mod collection_operators;
 mod collections;
 mod context;
 mod control;
+mod early_reads;
 mod eval;
 mod field_state;
+mod held_reads;
+mod imported_names;
 mod index_state;
 mod init;
 mod inline;
 mod inline_direct_method;
+mod inside;
 mod model;
+mod objects;
 mod ops;
 mod output;
+mod outside;
+mod protocol;
+mod pure_callable;
 mod review;
 mod rules;
 mod sinks;
 mod state;
+pub use pure_callable::is_pure_callable;
 mod stdlib;
+mod subtree_hash;
 mod timing;
 mod value_dag;
 mod witness_spans;
 
 pub use api::{
-    anchor_min_weight, containment_anchor_min_weight, value_anchors, value_fingerprint,
-    value_fingerprint_and_contracts, value_fingerprint_and_contracts_with_context,
-    value_fingerprint_contracts, value_fingerprint_lits, value_fingerprint_lits_anchors,
-    value_fingerprint_lits_anchors_laws, value_fingerprint_lits_anchors_laws_with_context,
-    value_fingerprint_lits_anchors_with_context, value_fingerprint_lits_with_context,
-    value_graph_opaque_census, Anchor, Anchors, FingerprintBundle, FingerprintLawBundle,
-    ANCHOR_MIN_WEIGHT, CONTAINMENT_ANCHOR_MIN_WEIGHT,
+    anchor_min_weight, containment_anchor_min_weight, region_fingerprint_and_contracts,
+    value_anchors, value_fingerprint, value_fingerprint_and_contracts,
+    value_fingerprint_and_contracts_with_context, value_fingerprint_contracts,
+    value_fingerprint_lits, value_fingerprint_lits_anchors, value_fingerprint_lits_anchors_laws,
+    value_fingerprint_lits_anchors_laws_with_context, value_fingerprint_lits_anchors_with_context,
+    value_fingerprint_lits_with_context, value_graph_opaque_census, Anchor, Anchors,
+    FingerprintBundle, FingerprintLawBundle, ANCHOR_MIN_WEIGHT, CONTAINMENT_ANCHOR_MIN_WEIGHT,
 };
 pub use context::ValueFingerprintContext;
-pub use review::{value_fingerprint_with_review, ReviewValueFingerprint};
+use outside::Outside;
+pub use protocol::ProtocolWords;
+pub use review::{value_fingerprint_with_review, ReviewValueFingerprint, UnitFingerprints};
 pub use value_dag::{
     bin_is_commutative, value_dag, FileReferents, ValueDag, VgNode, VgOp, VgReferent, VgSink,
     VgSinkKind, VG_PROTOCOL_AWAIT,
@@ -68,18 +83,22 @@ pub use value_dag::{
 
 use crate::combine;
 use crate::module_facts::{
-    assignment_name_counts, assignment_name_in_scope, collect_all_node_symbols_in_scope,
+    assignment_name_counts, assignment_name_in_scope,
     collect_module_mutations_in_scope_with_direct_definitions, local_scope_nodes,
     node_symbol_in_scope, top_level_node_bitmap, top_level_statements_for,
     unique_non_unit_assignment_names,
 };
-use field_state::FieldStateKey;
+use call_order::{BranchCalls, CallHistory, CallPoint};
+use canonicalize::FailurePoint;
+use control::IterationExit;
+use field_state::{FieldStateKey, StoredField};
+use held_reads::HeldReads;
 use index_state::IndexStateKey;
 use model::sentinel;
 use model::{
-    Builder, BuilderCandidate, BuilderKind, ConstKind, FilterMapResult, HofAdmission,
-    InlineCaptureFrame, InlineFunction, LoopRecurrenceScope, ReductionCache, SignedExprOperand,
-    Sink, SinkKind, ValNode, ValOp, ValueId,
+    Builder, BuilderCandidate, BuilderKind, ConstKind, EvalMemoFrame, FilterMapResult,
+    HofAdmission, InlineCaptureFrame, InlineFunction, LoopRecurrenceScope, ReductionCache,
+    SignedExprOperand, Sink, SinkKind, ValNode, ValOp, ValueId,
 };
 use nose_il::{
     stable_symbol_hash, BoundOrderGuardActivation, Builtin, EffectEvidenceKind, EvidenceAnchor,
@@ -136,11 +155,12 @@ use nose_semantics::{
     MethodReceiverContract, MethodSemanticContract, ReductionBuiltinContract, ScalarIntegerMethod,
     SeqSurfaceContract, StaticIndexMembershipKind, SwiftCollectionFactoryKind, ValueDomain,
     ValueLaw, SEQ_VALUE_COLLECTION, SEQ_VALUE_MAP, SEQ_VALUE_OWN_PROPERTY_GUARD, SEQ_VALUE_PAIR,
-    SEQ_VALUE_RECORD_GUARD, SEQ_VALUE_TUPLE, SEQ_VALUE_UNTAGGED,
+    SEQ_VALUE_RECORD_GUARD, SEQ_VALUE_SET, SEQ_VALUE_TUPLE, SEQ_VALUE_UNTAGGED,
 };
 use ops::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
+use std::rc::Rc;
 use std::sync::OnceLock;
 use timing::ValueGraphBuildTimer;
 

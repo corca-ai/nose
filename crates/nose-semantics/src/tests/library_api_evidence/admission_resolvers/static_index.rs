@@ -58,84 +58,30 @@ fn push_static_index_receiver_dependency(il: &mut Il, receiver: NodeId) {
 
 #[test]
 fn admitted_static_index_membership_resolver_requires_static_index_builtin_pack_provenance() {
-    let (il, interner, call, _callee, _receiver) =
-        js_static_index_membership_call_il("indexOf", false);
-    assert!(
-        admitted_static_index_membership_at_call(&il, &interner, call).is_none(),
-        "raw indexOf(...) shape alone must not admit static membership semantics"
-    );
-
     let contract = library_static_index_membership_contract(Lang::JavaScript, "indexOf", 1)
         .expect("indexOf contract");
 
-    let (mut missing_dependency, interner, call, _callee, _receiver) =
+    let (mut il, interner, call, callee, receiver) =
         js_static_index_membership_call_il("indexOf", false);
-    missing_dependency.push_evidence(js_like_builtin_static_index_membership_record(
-        0,
-        missing_dependency.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[],
-    ));
-    assert!(
-        admitted_static_index_membership_at_call(&missing_dependency, &interner, call).is_none(),
-        "same-span static index evidence without collection receiver proof is rejected"
-    );
-
-    let (mut wrong_pack, interner, call, _callee, receiver) =
-        js_static_index_membership_call_il("indexOf", false);
-    push_static_index_receiver_dependency(&mut wrong_pack, receiver);
-    wrong_pack.push_evidence(library_api_record_with_provenance(
+    push_static_index_receiver_dependency(&mut il, receiver);
+    let record = js_like_builtin_static_index_membership_record(
         1,
-        wrong_pack.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[0],
-        BUILTIN_COMPAT_PACK_ID,
-        JS_LIKE_BUILTIN_STATIC_INDEX_MEMBERSHIP_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_static_index_membership_at_call(&wrong_pack, &interner, call).is_none(),
-        "static index evidence under the compatibility pack is rejected"
-    );
-
-    let (mut wrong_producer, interner, call, _callee, receiver) =
-        js_static_index_membership_call_il("indexOf", false);
-    push_static_index_receiver_dependency(&mut wrong_producer, receiver);
-    wrong_producer.push_evidence(library_api_record_with_provenance(
-        1,
-        wrong_producer.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[0],
-        JS_LIKE_BUILTIN_STATIC_INDEX_MEMBERSHIP_PACK_ID,
-        "wrong.javascript.builtins.static-index-membership-api",
-    ));
-    assert!(
-        admitted_static_index_membership_at_call(&wrong_producer, &interner, call).is_none(),
-        "static index evidence with the wrong producer is rejected"
-    );
-
-    let (mut wrong_emitter, interner, call, _callee, receiver) =
-        js_static_index_membership_call_il("indexOf", false);
-    push_static_index_receiver_dependency(&mut wrong_emitter, receiver);
-    let mut external_record = js_like_builtin_static_index_membership_record(
-        1,
-        wrong_emitter.node(call).span,
+        il.node(call).span,
         contract.id,
         contract.callee,
         EvidenceStatus::Asserted,
         &[0],
     );
-    external_record.provenance.emitter = EvidenceEmitter::External;
-    wrong_emitter.push_evidence(external_record);
-    assert!(
-        admitted_static_index_membership_at_call(&wrong_emitter, &interner, call).is_none(),
-        "static index evidence from an external emitter is rejected"
+    let occurrence = admitted_with_provenance(&mut il, record, |il| {
+        admitted_static_index_membership_at_call(il, &interner, call)
+    });
+    assert_eq!(
+        occurrence.contract.id,
+        LibraryApiContractId::JsLikeStaticIndexMembership(StaticIndexMembershipKind::IndexOf)
     );
+    assert_eq!(occurrence.callee, callee);
+    assert_eq!(occurrence.receiver, Some(receiver));
+    assert_eq!(occurrence.arg_count, 1);
 
     let (mut broad_receiver_dependency, interner, call, _callee, receiver) =
         js_static_index_membership_call_il("indexOf", false);
@@ -159,26 +105,6 @@ fn admitted_static_index_membership_resolver_requires_static_index_builtin_pack_
             .is_none(),
         "static index evidence cannot depend on broad sequence-surface proof"
     );
-
-    let (mut admitted, interner, call, callee, receiver) =
-        js_static_index_membership_call_il("indexOf", false);
-    push_static_index_receiver_dependency(&mut admitted, receiver);
-    admitted.push_evidence(js_like_builtin_static_index_membership_record(
-        1,
-        admitted.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[0],
-    ));
-    let occurrence = admitted_static_index_membership_at_call(&admitted, &interner, call).unwrap();
-    assert_eq!(
-        occurrence.contract.id,
-        LibraryApiContractId::JsLikeStaticIndexMembership(StaticIndexMembershipKind::IndexOf)
-    );
-    assert_eq!(occurrence.callee, callee);
-    assert_eq!(occurrence.receiver, Some(receiver));
-    assert_eq!(occurrence.arg_count, 1);
 }
 
 #[test]

@@ -48,15 +48,6 @@ impl ImportedBindingIndex {
     }
 }
 
-pub(super) fn collect_call_nodes(il: &Il, node: NodeId, out: &mut Vec<NodeId>) {
-    if il.kind(node) == NodeKind::Call {
-        out.push(node);
-    }
-    for &child in il.children(node) {
-        collect_call_nodes(il, child, out);
-    }
-}
-
 pub(super) fn record_imported_call_target(
     il: &mut Il,
     interner: &Interner,

@@ -16,28 +16,37 @@
 //! alpha-renaming) and keyed by *node id* (globally unique), so results from
 //! different scopes merge safely. The rewrite is a deterministic rebuild.
 
-use nose_il::{Il, IlBuilder, NodeId, NodeKind, Payload};
+use crate::variable_writes::{closure_writes, reference_argument, stored_references, Writes};
+use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Op, Payload};
+use nose_semantics::js_like_lang;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub(crate) fn run(old: &Il) -> Il {
+use crate::state_reads::{
+    call_may_change_read, effect_may_change_read, in_evaluation_order, may_fail,
+};
+
+pub(crate) fn run(old: Il, interner: &Interner) -> Il {
     let mut analysis = Analysis::default();
-    analyze_scope(old, old.root, true, &mut analysis);
-    if analysis.inline_at.is_empty() && analysis.drop_defs.is_empty() {
-        return old.clone();
+    analyze_scope(&old, interner, old.root, &mut analysis);
+    if analysis.inline_at.is_empty() && analysis.drop_defs.is_empty() && analysis.unread.is_empty()
+    {
+        return old;
     }
 
     let unit_root_set: FxHashSet<u32> = old.units.iter().map(|u| u.root.0).collect();
     let mut rb = Rebuilder {
-        old,
+        old: &old,
         b: IlBuilder::with_capacity(old.file, old.nodes.len(), old.edges.len()),
         inline_at: analysis.inline_at,
         drop_defs: analysis.drop_defs,
+        unread: analysis.unread,
         remap: FxHashMap::default(),
         unit_root_set,
     };
     let new_root = rb.go(old.root);
 
-    crate::finalize_rebuild(old, &rb.remap, rb.b, new_root, old.cid_names.clone())
+    let (remap, builder) = (rb.remap, rb.b);
+    crate::finalize_rebuild(old, &remap, builder, new_root)
 }
 
 #[derive(Default)]
@@ -46,12 +55,15 @@ struct Analysis {
     inline_at: FxHashMap<u32, NodeId>,
     /// Assign statement node ids to drop.
     drop_defs: FxHashSet<u32>,
+    /// Assignments to a variable nobody reads, kept as a statement because `t = a / b` can
+    /// still fail.
+    unread: FxHashSet<u32>,
 }
 
 /// Analyze one cid scope (`root` is a `Func` body or the module root). Does not
 /// descend into nested `Func`s; those are queued and analyzed as their own
 /// scopes.
-fn analyze_scope(il: &Il, root: NodeId, is_root: bool, a: &mut Analysis) {
+fn analyze_scope(il: &Il, interner: &Interner, root: NodeId, a: &mut Analysis) {
     let mut def_var_nodes: FxHashSet<u32> = FxHashSet::default();
     let mut def_count: FxHashMap<u32, u32> = FxHashMap::default();
     let mut use_count: FxHashMap<u32, u32> = FxHashMap::default();
@@ -63,83 +75,82 @@ fn analyze_scope(il: &Il, root: NodeId, is_root: bool, a: &mut Analysis) {
     crate::collect_scope(
         il,
         root,
-        is_root,
         &mut def_var_nodes,
         &mut param_cids,
         &mut nested_funcs,
     );
     // Pass B: count defs/uses.
-    count(
-        il,
-        root,
-        is_root,
-        &def_var_nodes,
-        &mut def_count,
-        &mut use_count,
-        &mut use_node,
-    );
-
-    find_inlines(
-        il,
-        root,
-        is_root,
-        &def_count,
-        &use_count,
-        &use_node,
-        &param_cids,
-        a,
-    );
-
-    for f in nested_funcs {
-        analyze_scope(il, f, true, a);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn count(
-    il: &Il,
-    node: NodeId,
-    is_root: bool,
-    def_vars: &FxHashSet<u32>,
-    def_count: &mut FxHashMap<u32, u32>,
-    use_count: &mut FxHashMap<u32, u32>,
-    use_node: &mut FxHashMap<u32, NodeId>,
-) {
-    let kind = il.kind(node);
-    if kind == NodeKind::Func && !is_root {
-        return;
-    }
-    if kind == NodeKind::Var {
-        if let Payload::Cid(c) = il.node(node).payload {
-            if def_vars.contains(&node.0) {
-                *def_count.entry(c).or_default() += 1;
+    for node in il.below_in_scope(root) {
+        if let Some(cid) = il.var_cid(node) {
+            if def_var_nodes.contains(&node.0) {
+                *def_count.entry(cid).or_default() += 1;
             } else {
-                *use_count.entry(c).or_default() += 1;
-                use_node.insert(c, node);
+                *use_count.entry(cid).or_default() += 1;
+                use_node.insert(cid, node);
             }
         }
     }
-    for &c in il.children(node) {
-        count(il, c, false, def_vars, def_count, use_count, use_node);
+
+    // An inner function reads the variable whenever it is called.
+    for &inner in &nested_funcs {
+        for capture in il.captures_of(inner) {
+            *use_count.entry(capture.cid).or_default() += 2;
+        }
+    }
+
+    let mut captured = FxHashSet::default();
+    for node in il.below_in_scope(root) {
+        match il.kind(node) {
+            NodeKind::Lambda => closure_writes(il, interner, node, &mut captured),
+            _ => captured.extend(stored_references(il, interner, node)),
+        }
+    }
+    let scope = Scope {
+        interner,
+        def_count,
+        use_count,
+        use_node,
+        params: param_cids,
+        captured,
+    };
+    find_inlines(il, root, true, &scope, a);
+
+    // A nested function may read the variable, and so may another file when it is global.
+    let unread = |cid: &u32| !scope.use_count.contains_key(cid) && !scope.params.contains(cid);
+    if il.kind(root) == NodeKind::Func
+        && nested_funcs.is_empty()
+        && scope.def_count.keys().any(unread)
+    {
+        a.unread.extend(il.below(root).filter_map(|node| {
+            let (cid, value) = il.assigned_variable(node)?;
+            let drops = unread(&cid) && crate::is_pure(il, value) && may_fail(il, value);
+            drops.then_some(node.0)
+        }));
+    }
+
+    for f in nested_funcs {
+        analyze_scope(il, interner, f, a);
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn find_inlines(
-    il: &Il,
-    node: NodeId,
-    is_root: bool,
-    def_count: &FxHashMap<u32, u32>,
-    use_count: &FxHashMap<u32, u32>,
-    use_node: &FxHashMap<u32, NodeId>,
-    params: &FxHashSet<u32>,
-    a: &mut Analysis,
-) {
+/// What [`find_inlines`] knows about the variables of one scope.
+struct Scope<'a> {
+    interner: &'a Interner,
+    def_count: FxHashMap<u32, u32>,
+    use_count: FxHashMap<u32, u32>,
+    use_node: FxHashMap<u32, NodeId>,
+    params: FxHashSet<u32>,
+    /// Variables that a closure of the scope assigns.
+    captured: FxHashSet<u32>,
+}
+
+fn find_inlines(il: &Il, node: NodeId, is_root: bool, scope: &Scope, a: &mut Analysis) {
     let kind = il.kind(node);
     if kind == NodeKind::Func && !is_root {
         return;
     }
-    if kind == NodeKind::Block {
+    let single_use = |&stmt: &NodeId| assigns_single_use(il, stmt, scope);
+    if kind == NodeKind::Block && il.children(node).iter().any(single_use) {
         let stmts = il.children(node).to_vec();
         // Precompute, in one pass over the block, which statement each node belongs
         // to and the cids each statement writes. This turns the per-candidate
@@ -148,11 +159,11 @@ fn find_inlines(
         // huge block is O(stmts² · subtree) (e.g. comfy/sd.py: 84ms → ~3ms).
         let mut owner: FxHashMap<u32, usize> = FxHashMap::default();
         let mut lazy: FxHashSet<u32> = FxHashSet::default();
-        let mut writes: Vec<FxHashSet<u32>> = Vec::with_capacity(stmts.len());
+        let mut writes: Vec<Writes> = Vec::with_capacity(stmts.len());
         for (idx, &s) in stmts.iter().enumerate() {
-            mark_owner(il, s, idx, false, &mut owner, &mut lazy);
-            let mut w = FxHashSet::default();
-            collect_writes(il, s, &mut w);
+            mark_owner(il, scope.interner, s, idx, false, &mut owner, &mut lazy);
+            let mut w = Writes::default();
+            w.add(il, scope.interner, s, &scope.captured);
             writes.push(w);
         }
         for (idx, &s) in stmts.iter().enumerate() {
@@ -168,14 +179,14 @@ fn find_inlines(
                 Payload::Cid(c) => c,
                 _ => continue,
             };
-            if params.contains(&cid)
-                || def_count.get(&cid) != Some(&1)
-                || use_count.get(&cid) != Some(&1)
+            if scope.params.contains(&cid)
+                || scope.def_count.get(&cid) != Some(&1)
+                || scope.use_count.get(&cid) != Some(&1)
                 || !crate::is_pure(il, rhs)
             {
                 continue;
             }
-            let u = match use_node.get(&cid) {
+            let u = match scope.use_node.get(&cid) {
                 Some(&u) => u,
                 None => continue,
             };
@@ -189,11 +200,30 @@ fn find_inlines(
                 Some(&j) if j > idx => j,
                 _ => continue, // use is nested elsewhere / before — skip conservatively
             };
-            // Hazard: no intervening statement may write a variable the RHS reads.
-            let mut reads = FxHashSet::default();
-            read_cids(il, rhs, &mut reads);
-            let hazard = (idx + 1..use_idx).any(|j| reads.iter().any(|c| writes[j].contains(c)));
-            if hazard {
+            // `n = p.len; if (!p) return 0; return n` reads `p` before its test.
+            if can_fail(il, rhs) && (idx + 1..use_idx).any(|j| il.kind(stmts[j]) == NodeKind::If) {
+                continue;
+            }
+            // Hazard: no intervening statement may write a variable the RHS reads, and neither
+            // may another part of the expression that holds the use.
+            if (idx + 1..use_idx).any(|j| writes[j].change(il, rhs))
+                || effect_may_change_read(il, &stmts[idx + 1..use_idx], rhs)
+            {
+                continue;
+            }
+            let mut beside = Writes::default();
+            let parts = strict_part(il, stmts[use_idx]);
+            for &part in &parts {
+                beside.add(il, scope.interner, part, &scope.captured);
+            }
+            if beside.change(il, rhs) || call_may_change_read(il, &parts, u, rhs) {
+                continue;
+            }
+            // `const g = a.k; g(x)` calls `a.k` without `this`, unlike `a.k(x)`.
+            if js_like_lang(il.meta.lang)
+                && matches!(il.kind(rhs), NodeKind::Field | NodeKind::Index)
+                && calls(il, stmts[use_idx], u)
+            {
                 continue;
             }
             a.inline_at.insert(u.0, rhs);
@@ -201,19 +231,22 @@ fn find_inlines(
         }
     }
     for &c in il.children(node) {
-        find_inlines(il, c, false, def_count, use_count, use_node, params, a);
+        find_inlines(il, c, false, scope, a);
     }
 }
 
-fn read_cids(il: &Il, node: NodeId, out: &mut FxHashSet<u32>) {
-    if il.kind(node) == NodeKind::Var {
-        if let Payload::Cid(c) = il.node(node).payload {
-            out.insert(c);
-        }
-    }
-    for &c in il.children(node) {
-        read_cids(il, c, out);
-    }
+/// Whether `stmt` could be inlined as far as the counts go. Few blocks hold such a statement,
+/// and [`mark_owner`] walks everything below a block.
+fn assigns_single_use(il: &Il, stmt: NodeId, scope: &Scope) -> bool {
+    let (NodeKind::Assign, &[target, value]) = (il.kind(stmt), il.children(stmt)) else {
+        return false;
+    };
+    let Payload::Cid(cid) = il.node(target).payload else {
+        return false;
+    };
+    scope.def_count.get(&cid) == Some(&1)
+        && scope.use_count.get(&cid) == Some(&1)
+        && crate::is_pure(il, value)
 }
 
 /// Record `idx` as the owning statement for every node in `node`'s subtree, and collect into
@@ -224,8 +257,10 @@ fn read_cids(il: &Il, node: NodeId, out: &mut FxHashSet<u32>) {
 /// `Err`: e.g. inlining `t = nodes[node_ind]` into a comprehension filter elides its `Err`
 /// when the iterable is empty, while inlining a pre-`try` temp into the `try` body moves its
 /// `Err` into the catch region. Such uses are skipped by the inliner.
+#[allow(clippy::too_many_arguments)]
 fn mark_owner(
     il: &Il,
+    interner: &Interner,
     node: NodeId,
     idx: usize,
     in_lazy: bool,
@@ -242,47 +277,37 @@ fn mark_owner(
             || kind == NodeKind::Lambda
             || kind == NodeKind::Loop
             || kind == NodeKind::Try
-            || (kind == NodeKind::If && ci > 0);
-        mark_owner(il, c, idx, child_lazy, owner, lazy);
+            || (kind == NodeKind::If && ci > 0)
+            || (ci > 0 && matches!(il.node(node).payload, Payload::Op(Op::And | Op::Or)))
+            // The callee writes through `&t`; it must not write through the temp's source.
+            || reference_argument(il, interner, node).is_some();
+        mark_owner(il, interner, c, idx, child_lazy, owner, lazy);
     }
 }
 
-/// Collect the cids written by any `Assign` in `node`'s subtree (lhs `Var` cid).
-fn collect_writes(il: &Il, node: NodeId, out: &mut FxHashSet<u32>) {
-    if il.kind(node) == NodeKind::Assign {
-        if let Some(&lhs) = il.children(node).first() {
-            match il.kind(lhs) {
-                NodeKind::Var => {
-                    if let Payload::Cid(c) = il.node(lhs).payload {
-                        out.insert(c);
-                    }
-                }
-                // An indexed/field store `a[i] = v` / `a.f = v` MUTATES the base object, so
-                // a later read of `a` (e.g. `a[k]`) observes it. Record the base's root var
-                // as written so the inliner's hazard check does not move a temp that reads
-                // `a` past the mutation — without this, `t = a[i]; a[i] = a[j]; a[j] = t`
-                // inlined `t` to `a[j] = a[i]`, reading the already-clobbered `a[i]` and
-                // silently turning a swap into "set both to a[j]".
-                NodeKind::Index | NodeKind::Field => {
-                    let mut base = lhs;
-                    while matches!(il.kind(base), NodeKind::Index | NodeKind::Field) {
-                        match il.children(base).first() {
-                            Some(&c) => base = c,
-                            None => break,
-                        }
-                    }
-                    if il.kind(base) == NodeKind::Var {
-                        if let Payload::Cid(c) = il.node(base).payload {
-                            out.insert(c);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    for &c in il.children(node) {
-        collect_writes(il, c, out);
+/// Whether evaluating `node` may fail for some operands.
+fn can_fail(il: &Il, node: NodeId) -> bool {
+    matches!(il.kind(node), NodeKind::Field | NodeKind::Index)
+        || may_fail(il, node)
+        || il.children(node).iter().any(|&kid| can_fail(il, kid))
+}
+
+/// Whether something in `node` calls the function that `variable` holds.
+fn calls(il: &Il, node: NodeId, variable: NodeId) -> bool {
+    let kids = il.children(node);
+    il.kind(node) == NodeKind::Call && kids.first() == Some(&variable)
+        || kids.iter().any(|&kid| calls(il, kid, variable))
+}
+
+/// The parts of `stmt` that run before its own target is written and before any nested block, in
+/// the order in which they run.
+fn strict_part(il: &Il, stmt: NodeId) -> Vec<NodeId> {
+    match (il.kind(stmt), il.children(stmt)) {
+        (NodeKind::Assign, &[target, value]) if il.kind(target) == NodeKind::Var => vec![value],
+        (NodeKind::If | NodeKind::Loop | NodeKind::Try, &[first, ..]) => vec![first],
+        _ => in_evaluation_order(il, stmt)
+            .map(|(_, part)| part)
+            .collect(),
     }
 }
 
@@ -291,6 +316,7 @@ struct Rebuilder<'a> {
     b: IlBuilder,
     inline_at: FxHashMap<u32, NodeId>,
     drop_defs: FxHashSet<u32>,
+    unread: FxHashSet<u32>,
     remap: FxHashMap<u32, NodeId>,
     unit_root_set: FxHashSet<u32>,
 }
@@ -318,6 +344,15 @@ impl Rebuilder<'_> {
         for idx in 0..child_count {
             let s = self.old.children(old_id)[idx];
             if self.drop_defs.contains(&s.0) {
+                continue;
+            }
+            if self.unread.contains(&s.0) {
+                let value = self.go(self.old.children(s)[1]);
+                let span = self.old.node(s).span;
+                kids.push(
+                    self.b
+                        .add(NodeKind::ExprStmt, Payload::None, span, &[value]),
+                );
                 continue;
             }
             kids.push(self.go(s));
@@ -361,7 +396,7 @@ mod tests {
         let func = b.add(NodeKind::Func, Payload::None, sp, &[param, block]);
         let il = b.finish(func, test_file_meta(), Vec::new(), Vec::new());
 
-        let out = run(&il);
+        let out = run(il, &Interner::new());
         let func_children = out.children(out.root);
         let outer_block = *func_children.last().expect("function body");
         let outer_stmts = out.children(outer_block);
@@ -391,7 +426,7 @@ mod tests {
         let func = b.add(NodeKind::Func, Payload::None, sp, &[param, block]);
         let il = b.finish(func, test_file_meta(), Vec::new(), Vec::new());
 
-        let out = run(&il);
+        let out = run(il, &Interner::new());
         let outer_block = *out.children(out.root).last().expect("function body");
         let try_node = out.children(outer_block)[0];
         let try_body = out.children(try_node)[0];

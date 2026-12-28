@@ -9,6 +9,9 @@
 //!   grouping/ordering of `a + b + c` converges.
 //! - **comparison direction**: `a > b` → `b < a`, `a >= b` → `b <= a`, so only
 //!   `<`/`<=`/`==`/`!=` remain.
+//!
+//!   Neither rewrite reorders operands whose effects would run in another order
+//!   (see [`operand_order`]).
 //! - **negation / De Morgan**: `!(a && b)` → `!a || !b`, `!(a == b)` → `a != b`.
 //!   Order-comparison duals such as `!(a < b)` → `a >= b`, plus value-DEPENDENT
 //!   cancellations `!!x → x` (bool coercion) and `-(-x) → x` (numeric only), are
@@ -25,16 +28,18 @@
 
 use crate::combine;
 use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Op, Payload, Span};
-use nose_semantics::{js_like_lang, semantics, ComparisonLaw};
+use nose_semantics::{js_like_lang, semantics, source_operator_at_node, ComparisonLaw};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
+mod operand_order;
+
+pub(crate) fn run(old: Il, interner: &Interner) -> Il {
     if !old
         .nodes
         .iter()
         .any(|node| matches!(node.kind, NodeKind::BinOp | NodeKind::UnOp))
     {
-        return old.clone();
+        return old;
     }
     let unit_root_set: FxHashSet<u32> = old.units.iter().map(|u| u.root.0).collect();
     // Values that could be FLOAT: a `+`/`*` chain over them is non-associative (#283 C-float),
@@ -53,7 +58,7 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
         .filter(|(_, node)| node.kind == NodeKind::Param)
         .filter_map(|(i, node)| match node.payload {
             Payload::Cid(c) => {
-                let ev = nose_semantics::domain_evidence_for_param(old, NodeId(i as u32));
+                let ev = nose_semantics::domain_evidence_for_param(&old, NodeId(i as u32));
                 ((dynamic && ev.is_none())
                     || ev.is_some_and(|d| d.is_float() || d == nose_il::DomainEvidence::Number))
                 .then_some(c)
@@ -79,7 +84,7 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
                 continue;
             };
             if old.kind(lhs) == NodeKind::Var
-                && il_node_may_be_float(old, rhs, &possibly_float_cids)
+                && il_node_may_be_float(&old, rhs, &possibly_float_cids)
                 && possibly_float_cids.insert(cid)
             {
                 changed = true;
@@ -90,7 +95,7 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
         }
     }
     let mut rw = Rewriter {
-        old,
+        old: &old,
         b: IlBuilder::with_capacity(old.file, old.nodes.len(), old.edges.len()),
         hashes: Vec::with_capacity(old.nodes.len()),
         remap: FxHashMap::default(),
@@ -99,7 +104,8 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
         interner,
     };
     let (new_root, _) = rw.rewrite(old.root);
-    crate::finalize_rebuild(old, &rw.remap, rw.b, new_root, old.cid_names.clone())
+    let (remap, builder) = (rw.remap, rw.b);
+    crate::finalize_rebuild(old, &remap, builder, new_root)
 }
 
 fn is_assoc_comm(op: Op) -> bool {
@@ -177,7 +183,8 @@ impl Rewriter<'_> {
         khashes: &[u64],
     ) -> (NodeId, u64) {
         let id = self.b.add(kind, payload, span, kids);
-        let mut h = crate::node_tag(kind, payload, self.interner);
+        // The order of operands must not tell a hiding variable from the one it hides.
+        let mut h = crate::shape_tag(kind, payload, self.interner);
         for &kh in khashes {
             h = combine(h, kh);
         }
@@ -276,14 +283,18 @@ impl Rewriter<'_> {
                 return self.fold_arith(op, span, &leaves);
             }
             let operands: Vec<(NodeId, u64)> = leaves.iter().map(|&c| self.rewrite(c)).collect();
-            return self.build_assoc(op, span, operands);
+            let any_order = operand_order::any_order(self.old, self.interner, &leaves);
+            return self.build_assoc(op, span, operands, any_order);
         }
         let kids = self.old.children(old_id).to_vec();
         if kids.len() != 2 {
             return self.generic(old_id, span);
         }
         let operators = semantics(self.old.meta.lang).operators();
-        if let Some(contract) = operators.comparison_direction(op) {
+        let mirrored = operators
+            .comparison_direction(op)
+            .filter(|_| operand_order::any_side_first(self.old, self.interner, &kids));
+        if let Some(contract) = mirrored {
             // Canonicalize comparison direction by reflecting the order: `a > b` → `b < a`
             // (`normalize.value_graph.compare`), `a >= b` → `b <= a`.
             // Both arms swap the operands and emit the mirror operator; only the target
@@ -305,7 +316,7 @@ impl Rewriter<'_> {
                     .comparison_law(ComparisonLaw::EqualityCommutativity)
                     .is_some() =>
             {
-                self.emit_commutative_cmp(op, span, kids[0], kids[1])
+                self.emit_commutative_cmp(old_id, op)
             }
             _ => {
                 let (l, lh) = self.rewrite(kids[0]);
@@ -319,16 +330,18 @@ impl Rewriter<'_> {
     /// then order them by structural hash (ties keep source order) so `a == b` and `b == a`
     /// converge. Shared by the direct `Eq`/`Ne` arm and the De-Morgan'd `!(a == b)` →
     /// `a != b` arm, which differ only in the target opcode.
-    fn emit_commutative_cmp(
-        &mut self,
-        op: Op,
-        span: Span,
-        k0: NodeId,
-        k1: NodeId,
-    ) -> (NodeId, u64) {
+    fn emit_commutative_cmp(&mut self, old: NodeId, op: Op) -> (NodeId, u64) {
+        let span = self.old.node(old).span;
+        let (k0, k1) = (self.old.children(old)[0], self.old.children(old)[1]);
+        // JavaScript's `a instanceof B` has the same operator.
+        let is_type_test = source_operator_at_node(self.old, old)
+            == Some(nose_il::SourceOperatorKind::TypeMembership);
         let (l, lh) = self.rewrite(k0);
         let (r, rh) = self.rewrite(k1);
-        let (a, ah, bb, bh) = if lh <= rh {
+        let (a, ah, bb, bh) = if lh <= rh
+            || is_type_test
+            || !operand_order::any_side_first(self.old, self.interner, &[k0, k1])
+        {
             (l, lh, r, rh)
         } else {
             (r, rh, l, lh)
@@ -348,11 +361,16 @@ impl Rewriter<'_> {
         let mut rest: Vec<(NodeId, u64)> = Vec::new();
         for &c in leaves {
             if let Payload::LitInt(v) = self.old.node(c).payload {
-                konst = Some(match konst {
-                    None => v,
-                    Some(a) if op == Op::Add => a.wrapping_add(v),
-                    Some(a) => a.wrapping_mul(v),
-                });
+                let folded = match konst {
+                    None => Some(v),
+                    Some(a) if op == Op::Add => a.checked_add(v),
+                    Some(a) => a.checked_mul(v),
+                };
+                match folded {
+                    Some(k) => konst = Some(k),
+                    // Wrapped, seven factors of 1024 would be the constant 0.
+                    None => rest.push(self.emit_lit_int(v, span)),
+                }
             } else {
                 rest.push(self.rewrite(c));
             }
@@ -370,7 +388,10 @@ impl Rewriter<'_> {
         match rest.len() {
             0 => self.emit_lit_int(konst.unwrap_or(identity), span),
             1 => rest.into_iter().next().expect("len 1"),
-            _ => self.build_assoc(op, span, rest),
+            _ => {
+                let any_order = operand_order::any_order(self.old, self.interner, leaves);
+                self.build_assoc(op, span, rest, any_order)
+            }
         }
     }
 
@@ -392,18 +413,22 @@ impl Rewriter<'_> {
     ///     "ababab" but `3 * "ab"` raises); kept ordered, commuted type-gated by the value
     ///     graph (series 9). Python `*` repetition IS commutative and JS/Java/Go/C `*` is
     ///     numeric, so only Ruby is held.
-    /// Bitwise `&`/`|`/`^` and non-Ruby `*` stay sorted (associativity is always applied).
+    ///   • Python `|` and Ruby `|`/`&` — they also combine dicts and arrays, where the order
+    ///     counts; the value graph sorts them when an operand is proven not to be one.
+    /// Other bitwise `&`/`|`/`^` and non-Ruby `*` stay sorted (associativity is always applied) when
+    /// `any_order` holds, that is, when no effect of an operand would move past another one.
     fn build_assoc(
         &mut self,
         op: Op,
         span: Span,
         mut operands: Vec<(NodeId, u64)>,
+        any_order: bool,
     ) -> (NodeId, u64) {
-        let ruby_mul = op == Op::Mul
-            && semantics(self.old.meta.lang)
-                .operators()
-                .mul_is_sequence_repetition();
-        if !matches!(op, Op::And | Op::Or | Op::Add) && !ruby_mul {
+        let operators = semantics(self.old.meta.lang).operators();
+        let ordered = matches!(op, Op::And | Op::Or | Op::Add)
+            || (op == Op::Mul && operators.mul_is_sequence_repetition())
+            || operators.combines_collections_in_order(op);
+        if any_order && !ordered {
             operands.sort_by_key(|&(_, h)| h);
         }
         let mut iter = operands.into_iter();
@@ -447,7 +472,7 @@ impl Rewriter<'_> {
                         self.collect_assoc_old(old, op, &mut olds);
                         let negated: Vec<(NodeId, u64)> =
                             olds.into_iter().map(|o| self.rewrite_negated(o)).collect();
-                        self.build_assoc(flip, span, negated)
+                        self.build_assoc(flip, span, negated, false)
                     }
                     Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
                         // Equality negation is value-independent. Order-comparison duals
@@ -464,12 +489,7 @@ impl Rewriter<'_> {
                                 .comparison_law(ComparisonLaw::EqualityCommutativity)
                                 .is_some()
                         {
-                            return self.emit_commutative_cmp(
-                                contract.output,
-                                span,
-                                kids[0],
-                                kids[1],
-                            );
+                            return self.emit_commutative_cmp(old, contract.output);
                         }
                         let (first, second) = if contract.swap_operands {
                             (kids[1], kids[0])

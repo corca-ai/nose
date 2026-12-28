@@ -1,4 +1,4 @@
-use super::super::tree::{collect_cids, parent_of};
+use super::super::tree::parent_of;
 use crate::il_utils::node_mentions_any_cid;
 use nose_il::{Il, Interner, NodeId, NodeKind, Payload};
 use nose_semantics::{
@@ -27,7 +27,7 @@ pub(crate) fn top_level_statement_fragment_context_safe(
     }
 
     let mut used = FxHashSet::default();
-    collect_cids(il, node, &mut used);
+    used.extend(il.variables_in(node));
     if used.is_empty() {
         return true;
     }
@@ -82,7 +82,7 @@ fn assignment_aliases_or_mutates_blocked_cid(
     if !node_mentions_any_cid(il, kids[1], blocked) {
         return false;
     }
-    if let (NodeKind::Var, Payload::Cid(cid)) = (il.kind(kids[0]), il.node(kids[0]).payload) {
+    if let Some(cid) = il.var_cid(kids[0]) {
         blocked.insert(cid);
     }
     false

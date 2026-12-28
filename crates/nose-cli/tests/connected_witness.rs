@@ -187,7 +187,9 @@ int bridge(State *s) {
   }
   audit_bridge(s);
   if(s->beta) {
-    beta_open(s, 3); beta_scan(s); beta_record(s); beta_close(s); beta_commit(s);
+    int fd = beta_open(s, 3);
+    while(beta_scan(s, fd) > 0) s->total += beta_record(s, fd);
+    if(!beta_close(fd)) return beta_error(s, fd);
   }
   finish_bridge(s);
   return s->status;
@@ -197,7 +199,9 @@ int bridge(State *s) {
 int right(State *s) {
   prepare_right(s);
   if(s->beta) {
-    beta_open(s, 4); beta_scan(s); beta_record(s); beta_close(s); beta_commit(s);
+    int fd = beta_open(s, 4);
+    while(beta_scan(s, fd) > 0) s->total += beta_record(s, fd);
+    if(!beta_close(fd)) return beta_error(s, fd);
   }
   finish_right(s);
   return s->status;

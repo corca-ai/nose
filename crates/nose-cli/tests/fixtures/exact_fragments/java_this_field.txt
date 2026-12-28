@@ -1,0 +1,426 @@
+=== java this field assignment fragments | at most 6 lines
+same FieldSelfSquareA.java FieldSelfSquareB.java without FieldSelfSquareWrongValue.java
+same FieldSelfConditionalA.java FieldSelfConditionalB.java without FieldSelfConditionalWrongField.java
+same FieldSelfNestedA.java FieldSelfNestedB.java without FieldSelfNestedWrongReceiver.java
+apart FieldSelfNestedA.java FieldSelfNestedWrongReceiver.java
+apart js_this_field_a.js js_this_field_b.js
+apart py_self_field_a.py py_self_field_b.py
+--- FieldSelfSquareA.java
+class FieldSelfSquareA {
+  int value;
+  void f(int v) {
+    this.value = (v + 1) * (v + 1);
+    audit(this);
+  }
+}
+--- FieldSelfSquareB.java
+class FieldSelfSquareB {
+  int value;
+  void f(int w) {
+    this.value = (1 + w) * (1 + w);
+    trace(this);
+  }
+}
+--- FieldSelfSquareWrongValue.java
+class FieldSelfSquareWrongValue {
+  int value;
+  void f(int x) {
+    this.value = (x + 2) * (x + 2);
+    audit(this);
+  }
+}
+--- FieldSelfConditionalA.java
+class FieldSelfConditionalA {
+  int total;
+  int other;
+  void f(boolean enabled, int a, int b) {
+    if (enabled) {
+      this.total = a + b;
+    }
+    audit(this);
+  }
+}
+--- FieldSelfConditionalB.java
+class FieldSelfConditionalB {
+  int total;
+  int other;
+  void f(boolean ready, int c, int d) {
+    if (ready) {
+      this.total = d + c;
+    }
+    trace(this);
+  }
+}
+--- FieldSelfConditionalWrongField.java
+class FieldSelfConditionalWrongField {
+  int total;
+  int other;
+  void f(boolean ready, int c, int d) {
+    if (ready) {
+      this.other = d + c;
+    }
+    audit(this);
+  }
+}
+--- FieldSelfNestedA.java
+class FieldSelfNestedA {
+  int score;
+  void f(boolean enabled, int a, int b) {
+    if (enabled) {
+      if (a > 0) {
+        this.score = (a + b) * 2;
+      }
+    }
+    audit(this);
+  }
+}
+--- FieldSelfNestedB.java
+class FieldSelfNestedB {
+  int score;
+  void f(boolean ready, int c, int d) {
+    if (ready) {
+      if (0 < c) {
+        this.score = 2 * (d + c);
+      }
+    }
+    trace(this);
+  }
+}
+--- FieldSelfNestedWrongReceiver.java
+class FieldSelfNestedWrongReceiverBox { int score; }
+class FieldSelfNestedWrongReceiver {
+  int score;
+  void f(FieldSelfNestedWrongReceiverBox other, boolean ready, int c, int d) {
+    if (ready) {
+      if (0 < c) {
+        other.score = 2 * (d + c);
+      }
+    }
+    audit(this);
+  }
+}
+--- js_this_field_a.js
+function jsThisFieldLeft(v) {
+  this.value = (v + 1) * (v + 1);
+  audit(this);
+}
+--- js_this_field_b.js
+function jsThisFieldRight(w) {
+  this.value = (1 + w) * (1 + w);
+  trace(this);
+}
+--- py_self_field_a.py
+class PyFieldLeft:
+    def f(self, v):
+        self.value = (v + 1) * (v + 1)
+        audit(self)
+--- py_self_field_b.py
+class PyFieldRight:
+    def f(self, w):
+        self.value = (1 + w) * (1 + w)
+        trace(self)
+=== ordered java this field branch fragments | at most 6 lines | guards
+same FieldBranchOrderedA.java FieldBranchOrderedB.java without FieldBranchOrderedWrongReceiver.java
+same FieldBranchTripleA.java FieldBranchTripleB.java without FieldBranchTripleWrongReceiver.java
+unguarded FieldBranchOrderedWrongReceiver.java
+unguarded FieldBranchTripleWrongReceiver.java
+--- FieldBranchOrderedA.java
+class FieldBranchOrderedA {
+  int value;
+  int limit;
+  void f(boolean enabled, int a, int b) {
+    if (enabled) {
+      this.value = (a + 1) * (a + 1);
+      this.limit = b - a;
+    }
+    audit(this);
+  }
+}
+--- FieldBranchOrderedB.java
+class FieldBranchOrderedB {
+  int value;
+  int limit;
+  void f(boolean ready, int c, int d) {
+    if (ready) {
+      this.value = (1 + c) * (1 + c);
+      this.limit = d - c;
+    }
+    trace(this);
+  }
+}
+--- FieldBranchOrderedWrongReceiver.java
+class FieldBranchOrderedWrongReceiverBox { int value; }
+class FieldBranchOrderedWrongReceiver {
+  int value;
+  int limit;
+  void f(FieldBranchOrderedWrongReceiverBox other, boolean ready, int c, int d) {
+    if (ready) {
+      other.value = (1 + c) * (1 + c);
+      this.limit = d - c;
+    }
+    audit(this);
+  }
+}
+--- FieldBranchTripleA.java
+class FieldBranchTripleA {
+  int value;
+  int limit;
+  int score;
+  void f(boolean enabled, int a, int b) {
+    if (enabled) {
+      this.value = a + b;
+      this.limit = (a + b) * 2;
+      this.score = b - a;
+    }
+    audit(this);
+  }
+}
+--- FieldBranchTripleB.java
+class FieldBranchTripleB {
+  int value;
+  int limit;
+  int score;
+  void f(boolean ready, int c, int d) {
+    if (ready) {
+      this.value = d + c;
+      this.limit = 2 * (d + c);
+      this.score = d - c;
+    }
+    trace(this);
+  }
+}
+--- FieldBranchTripleWrongReceiver.java
+class FieldBranchTripleWrongReceiverBox { int limit; }
+class FieldBranchTripleWrongReceiver {
+  int value;
+  int limit;
+  int score;
+  void f(FieldBranchTripleWrongReceiverBox other, boolean ready, int c, int d) {
+    if (ready) {
+      this.value = d + c;
+      other.limit = 2 * (d + c);
+      this.score = d - c;
+    }
+    audit(this);
+  }
+}
+=== java this field assignment body fragments | at most 8 lines
+same FieldBodyDirectA.java FieldBodyDirectB.java long without FieldBodyDirectWrongValue.java
+same FieldBodyConditionalA.java FieldBodyConditionalB.java long without FieldBodyConditionalWrongField.java
+same FieldBodyNestedA.java FieldBodyNestedB.java long without FieldBodyNestedWrongReceiver.java
+apart FieldBodyNestedA.java FieldBodyNestedWrongReceiver.java
+--- FieldBodyDirectA.java
+class FieldBodyDirectA {
+  int value;
+  int limit;
+  void f(int v, int n) {
+    this.value = (v + 1) * (v + 1);
+    this.limit = n + 3;
+  }
+}
+--- FieldBodyDirectB.java
+class FieldBodyDirectB {
+  int value;
+  int limit;
+  void f(int w, int m) {
+    this.value = (1 + w) * (1 + w);
+    this.limit = 3 + m;
+  }
+}
+--- FieldBodyDirectWrongValue.java
+class FieldBodyDirectWrongValue {
+  int value;
+  int limit;
+  void f(int x, int m) {
+    this.value = (x + 1) * (x + 1);
+    this.limit = 4 + m;
+  }
+}
+--- FieldBodyConditionalA.java
+class FieldBodyConditionalA {
+  int total;
+  int score;
+  void f(boolean enabled, int a, int b) {
+    this.total = a + b;
+    if (enabled) {
+      this.score = (a + b) * 2;
+    }
+  }
+}
+--- FieldBodyConditionalB.java
+class FieldBodyConditionalB {
+  int total;
+  int score;
+  void f(boolean ready, int c, int d) {
+    this.total = d + c;
+    if (ready) {
+      this.score = 2 * (d + c);
+    }
+  }
+}
+--- FieldBodyConditionalWrongField.java
+class FieldBodyConditionalWrongField {
+  int total;
+  int score;
+  int other;
+  void f(boolean ready, int c, int d) {
+    this.total = d + c;
+    if (ready) {
+      this.other = 2 * (d + c);
+    }
+  }
+}
+--- FieldBodyNestedA.java
+class FieldBodyNestedA {
+  int base;
+  int score;
+  void f(boolean enabled, int a, int b) {
+    this.base = a + b;
+    if (enabled) {
+      if (a > 0) {
+        this.score = (a + b) * (a + b);
+      }
+    }
+  }
+}
+--- FieldBodyNestedB.java
+class FieldBodyNestedB {
+  int base;
+  int score;
+  void f(boolean ready, int c, int d) {
+    this.base = d + c;
+    if (ready) {
+      if (0 < c) {
+        this.score = (d + c) * (d + c);
+      }
+    }
+  }
+}
+--- FieldBodyNestedWrongReceiver.java
+class FieldBodyNestedWrongReceiverBox { int score; }
+class FieldBodyNestedWrongReceiver {
+  int base;
+  int score;
+  void f(FieldBodyNestedWrongReceiverBox other, boolean ready, int c, int d) {
+    this.base = d + c;
+    if (ready) {
+      if (0 < c) {
+        other.score = (d + c) * (d + c);
+      }
+    }
+  }
+}
+=== java this field return this body fragments | at most 10 lines
+same FluentBodyDirectA.java FluentBodyDirectB.java long without FluentBodyDirectWrongReturn.java
+same FluentBodyConditionalA.java FluentBodyConditionalB.java long without FluentBodyConditionalWrongField.java
+same FluentBodyNestedA.java FluentBodyNestedB.java long without FluentBodyNestedWrongValue.java
+apart FluentBodyDirectA.java FluentBodyDirectWrongReturn.java
+--- FluentBodyDirectA.java
+class FluentBodyDirectA {
+  int value;
+  int limit;
+  FluentBodyDirectA f(int v, int n) {
+    this.value = (v + 1) * (v + 1);
+    this.limit = n + 3;
+    return this;
+  }
+}
+--- FluentBodyDirectB.java
+class FluentBodyDirectB {
+  int value;
+  int limit;
+  FluentBodyDirectB f(int w, int m) {
+    this.value = (1 + w) * (1 + w);
+    this.limit = 3 + m;
+    return this;
+  }
+}
+--- FluentBodyDirectWrongReturn.java
+class FluentBodyDirectWrongReturn {
+  int value;
+  int limit;
+  FluentBodyDirectWrongReturn f(FluentBodyDirectWrongReturn other, int w, int m) {
+    this.value = (1 + w) * (1 + w);
+    this.limit = 3 + m;
+    return other;
+  }
+}
+--- FluentBodyConditionalA.java
+class FluentBodyConditionalA {
+  int total;
+  int score;
+  FluentBodyConditionalA f(boolean enabled, int a, int b) {
+    this.total = a + b;
+    if (enabled) {
+      this.score = (a + b) * 2;
+    }
+    return this;
+  }
+}
+--- FluentBodyConditionalB.java
+class FluentBodyConditionalB {
+  int total;
+  int score;
+  FluentBodyConditionalB f(boolean ready, int c, int d) {
+    this.total = d + c;
+    if (ready) {
+      this.score = 2 * (d + c);
+    }
+    return this;
+  }
+}
+--- FluentBodyConditionalWrongField.java
+class FluentBodyConditionalWrongField {
+  int total;
+  int score;
+  int other;
+  FluentBodyConditionalWrongField f(boolean ready, int c, int d) {
+    this.total = d + c;
+    if (ready) {
+      this.other = 2 * (d + c);
+    }
+    return this;
+  }
+}
+--- FluentBodyNestedA.java
+class FluentBodyNestedA {
+  int base;
+  int score;
+  FluentBodyNestedA f(boolean enabled, int a, int b) {
+    this.base = a + b;
+    if (enabled) {
+      if (a > 0) {
+        this.score = (a + b) * (a + b);
+      }
+    }
+    return this;
+  }
+}
+--- FluentBodyNestedB.java
+class FluentBodyNestedB {
+  int base;
+  int score;
+  FluentBodyNestedB f(boolean ready, int c, int d) {
+    this.base = d + c;
+    if (ready) {
+      if (0 < c) {
+        this.score = (d + c) * (d + c);
+      }
+    }
+    return this;
+  }
+}
+--- FluentBodyNestedWrongValue.java
+class FluentBodyNestedWrongValue {
+  int base;
+  int score;
+  FluentBodyNestedWrongValue f(boolean ready, int c, int d) {
+    this.base = d + c;
+    if (ready) {
+      if (0 < c) {
+        this.score = (d + c) + (d + c);
+      }
+    }
+    return this;
+  }
+}

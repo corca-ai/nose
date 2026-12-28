@@ -20,7 +20,8 @@ nose query /path/to/project --config-root
 nose query /path/to/project --config-root --show-config
 ```
 
-`--show-config` prints `nose.query-config/v1` JSON and exits before analysis.
+`--show-config` prints `nose.query-config/v1` JSON and exits before analysis. It reflects a
+`sort=` term and the default modes of the `base=` view.
 It includes the selected config file, roots, cache location and effective query
 settings after CLI overrides, with config-relative resource paths resolved.
 
@@ -158,8 +159,8 @@ option. Pack-author details are in the [loading and trust policy](semantic-pack-
 `exclude` is **additive**: the config's globs and any `--exclude` flags on the
 command line are combined. Globs use gitignore syntax (`tests/**`,
 `**/*.test.ts`, `vendor/**`) and are applied *during the directory walk*, so an
-excluded directory is pruned, not just filtered out afterward. Invalid exclude
-globs are hard errors; silently analyzing a path the user meant to exclude is
+excluded directory is pruned, not just filtered out afterward. Invalid and blank
+exclude globs are hard errors; silently analyzing a path the user meant to exclude is
 worse than failing early.
 
 `.gitignore` files inside each analyzed tree are respected automatically, even when that
@@ -202,7 +203,8 @@ The file format, selector semantics, and expiry behavior are documented in [stru
 
 To mark one site as intentionally kept, put a `nose-ignore` marker in a comment on the
 unit's first line or immediately above it (`# nose-ignore`, `// nose-ignore`, and similar
-comment syntax all work). nose drops that unit from detection, so that site cannot form a
+comment syntax all work). Decorators, annotations, and attributes belong to the unit, so the
+marker can go above them. A comment after code marks only its own line. nose drops that unit from detection, so that site cannot form a
 family. Use this for a duplicate you've consciously decided to live with, rather than
 excluding the whole file.
 

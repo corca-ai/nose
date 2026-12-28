@@ -32,16 +32,17 @@
 //! the interpreter now executes as a real call (see [`crate::interp`]) — and the rewritten
 //! loop, and flags any behavioral difference.
 
-use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Op, Payload, UnitKind};
+use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Op, Payload, Span, UnitKind};
 use nose_semantics::{
-    direct_function_call_target_at_call, domain_evidence_for_param, semantics, ValueDomain,
+    direct_function_call_target_at_call, direct_function_call_target_span_at_call,
+    domain_evidence_for_param, semantics, ValueDomain,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod structural_fold;
 mod tail;
 
-pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
+pub(crate) fn run(old: Il, interner: &Interner) -> Il {
     // Direct self-recursion is recognized only through call-target evidence. The spelling used
     // by the callee node is a producer-side selector, not proof that a call reaches this unit.
     // Methods remain additionally gated to receiver/field-free bodies. First-party producers do
@@ -53,18 +54,18 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
         .filter_map(|u| {
             let admit = match u.kind {
                 UnitKind::Function => true,
-                UnitKind::Method => method_recursion_safe(old, u.root),
+                UnitKind::Method => method_recursion_safe(&old, u.root),
                 _ => false,
             };
             admit.then_some(u.root.0)
         })
         .collect();
-    if recursion_targets.is_empty() || !has_possible_self_call(old, interner, &recursion_targets) {
-        return old.clone();
+    if recursion_targets.is_empty() || !has_possible_self_call(&old, interner, &recursion_targets) {
+        return old;
     }
     let unit_root_set: FxHashSet<u32> = old.units.iter().map(|u| u.root.0).collect();
     let mut rb = Rebuilder {
-        old,
+        old: &old,
         b: IlBuilder::with_capacity(old.file, old.nodes.len(), old.edges.len()),
         recursion_targets,
         interner,
@@ -73,7 +74,8 @@ pub(crate) fn run(old: &Il, interner: &Interner) -> Il {
     };
     let new_root = rb.go(old.root);
 
-    crate::finalize_rebuild(old, &rb.remap, rb.b, new_root, old.cid_names.clone())
+    let (remap, builder) = (rb.remap, rb.b);
+    crate::finalize_rebuild(old, &remap, builder, new_root)
 }
 
 fn has_possible_self_call(
@@ -81,12 +83,16 @@ fn has_possible_self_call(
     interner: &Interner,
     recursion_targets: &FxHashSet<u32>,
 ) -> bool {
+    // Resolve each call's proven target once; asking per target is calls × functions.
+    let target_spans: FxHashSet<Span> = recursion_targets
+        .iter()
+        .filter(|&&root| old.kind(NodeId(root)) == NodeKind::Func)
+        .map(|&root| old.node(NodeId(root)).span)
+        .collect();
     old.nodes.iter().enumerate().any(|(idx, node)| {
-        let id = NodeId(idx as u32);
         node.kind == NodeKind::Call
-            && recursion_targets
-                .iter()
-                .any(|&root| direct_function_call_target_at_call(old, interner, id, NodeId(root)))
+            && direct_function_call_target_span_at_call(old, interner, NodeId(idx as u32))
+                .is_some_and(|span| target_spans.contains(&span))
     })
 }
 
@@ -318,15 +324,15 @@ impl Rebuilder<'_> {
         self.go(old_id)
     }
 
-    fn var(&mut self, cid: u32, span: nose_il::Span) -> NodeId {
+    fn var(&mut self, cid: u32, span: Span) -> NodeId {
         self.b.add(NodeKind::Var, Payload::Cid(cid), span, &[])
     }
 
-    fn ret(&mut self, val: NodeId, span: nose_il::Span) -> NodeId {
+    fn ret(&mut self, val: NodeId, span: Span) -> NodeId {
         self.b.add(NodeKind::Return, Payload::None, span, &[val])
     }
 
-    fn while_loop(&mut self, cond: NodeId, body: NodeId, span: nose_il::Span) -> NodeId {
+    fn while_loop(&mut self, cond: NodeId, body: NodeId, span: Span) -> NodeId {
         self.b.add(
             NodeKind::Loop,
             Payload::Loop(nose_il::LoopKind::While),
@@ -382,8 +388,8 @@ impl Rebuilder<'_> {
             if self.is_var_cid(arg, p) {
                 continue; // pᵢ := pᵢ is a no-op
             }
-            let mut reads = FxHashSet::default();
-            collect_reads(self.old, arg, &param_set, &mut reads);
+            let reads = self.old.variables_in(arg);
+            let mut reads: FxHashSet<u32> = reads.filter(|it| param_set.contains(it)).collect();
             reads.remove(&p); // a self-read keeps the param's own old value — not a hazard
             updates.push((p, arg, reads));
         }
@@ -406,20 +412,6 @@ impl Rebuilder<'_> {
     fn is_var_cid(&self, node: NodeId, cid: u32) -> bool {
         self.old.kind(node) == NodeKind::Var
             && matches!(self.old.node(node).payload, Payload::Cid(c) if c == cid)
-    }
-}
-
-/// Collect the parameter cids referenced anywhere in `node`.
-fn collect_reads(il: &Il, node: NodeId, params: &FxHashSet<u32>, out: &mut FxHashSet<u32>) {
-    if il.kind(node) == NodeKind::Var {
-        if let Payload::Cid(c) = il.node(node).payload {
-            if params.contains(&c) {
-                out.insert(c);
-            }
-        }
-    }
-    for &c in il.children(node) {
-        collect_reads(il, c, params, out);
     }
 }
 
@@ -549,14 +541,14 @@ mod tests {
     #[test]
     fn tail_recursion_requires_call_target_evidence() {
         let interner = Interner::new();
-        let rewritten = run(&tail_recursive_function(&interner, false), &interner);
+        let rewritten = run(tail_recursive_function(&interner, false), &interner);
         assert!(!contains_kind(&rewritten, NodeKind::Loop));
     }
 
     #[test]
     fn tail_recursion_uses_call_target_evidence() {
         let interner = Interner::new();
-        let rewritten = run(&tail_recursive_function(&interner, true), &interner);
+        let rewritten = run(tail_recursive_function(&interner, true), &interner);
         assert!(contains_kind(&rewritten, NodeKind::Loop));
     }
 }

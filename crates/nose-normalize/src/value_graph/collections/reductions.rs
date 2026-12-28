@@ -83,7 +83,9 @@ impl<'a> Builder<'a> {
         params.push(acc);
         params.extend(elems.iter().copied());
         let body = self.eval_lambda_body(kids[0], &params, env)?;
-        let (op, contrib) = self.as_reduction(body, acc)?;
+        let init = kids.get(2).map(|&init| self.eval(init, env));
+        let starts_numeric = init.is_some_and(|init| self.proven_numeric(init));
+        let (op, contrib) = self.as_reduction(body, acc, starts_numeric)?;
         let consumes_every_element =
             (0..elems.len()).all(|index| self.lambda_param_referenced(kids[0], index + 1));
         if !consumes_every_element || !self.refs_elem(contrib) {
@@ -103,13 +105,17 @@ impl<'a> Builder<'a> {
         // the seed clamps the result, so dropping it merged
         // `reduce(max-λ, 0)` with true `max(…)`. A seedless `reduce(λ)`
         // folds from the first element: for a selection that IS the true
-        // min/max — the same 1-arg shape the builtin builds.
-        let init = kids.get(2).map(|&i| self.eval(i, env));
-        let args = match (init, is_selection_code(op)) {
-            (Some(init), _) => vec![init, contrib],
-            (None, true) => vec![contrib],
-            (None, false) => vec![self.int_const(0), contrib],
-        };
+        // min/max — the same 1-arg shape the builtin builds. For any other
+        // step it is not a fold from 0 or 1: the first element enters without
+        // the step (`a + x * x` over `[3, 1]` is 4, not 10) and an empty
+        // source raises, so the 1-arg shape keeps it apart from seeded folds.
+        let mut args = vec![contrib];
+        if let Some(init) = init {
+            args.insert(0, init);
+        } else if is_selection_code(op) && !elems.contains(&contrib) {
+            // `max(f(x))` applies `f` to the first element too; this fold does not.
+            return None;
+        }
         Some(self.mk(ValOp::Reduce(op), args))
     }
 

@@ -5,11 +5,12 @@
 //! orchestration in `units.rs`; proof policy lives here.
 
 use nose_il::{
-    stable_symbol_hash, Builtin, CallTargetEvidenceKind, EffectEvidenceKind, EvidenceAnchor,
-    EvidenceKind, HoFKind, Il, Interner, Lang, LitClass, NodeId, NodeKind, Op, Payload,
-    SourceBindingKind, SourceComprehensionKind, SourceFactKind, Span, Symbol,
+    is_builtin_decoration, is_scoped_decoration, stable_symbol_hash, Builtin,
+    CallTargetEvidenceKind, EffectEvidenceKind, EvidenceAnchor, EvidenceKind, HoFKind, Il,
+    Interner, Lang, LitClass, NodeId, NodeKind, Op, Payload, SourceBindingKind,
+    SourceComprehensionKind, SourceFactKind, Span, Symbol,
 };
-use nose_normalize::module_facts::collect_module_mutations;
+use nose_normalize::{module_facts::collect_module_mutations, ProtocolWords};
 use nose_semantics::{
     admitted_builtin_semantics_at_call_with_interner, admitted_external_collection_factory_at_call,
     admitted_free_name_collection_factory_at_call, admitted_free_name_map_factory_at_call,
@@ -36,13 +37,13 @@ use nose_semantics::{
     nodes_contain_duplicate_static_literal_keys, nodes_contain_static_null_literal,
     nullish_global_contract, own_property_guard_for_node, record_shape_guard_for_node, semantics,
     seq_surface_contract_for_node, source_comprehension_at_node, source_fact_at_node,
-    source_operator_at_node, swift_dictionary_default_subscript_contract_for_node,
-    typeof_operator_contract, CallTargetEvidenceStatus, DomainRequirement,
-    IndexMembershipThreshold, JavaMapFactoryKind, LibraryApiContractId, LibraryApiSpanCall,
-    LibraryCollectionFactoryResult, LibraryMapFactoryResult, LibraryMethodCallContract,
-    MapKeyViewKind, MethodBuiltinArgs, MethodReceiverContract, MethodSemanticContract,
-    ReceiverDomainEvidenceIndex, StaticIndexMembershipKind, SwiftCollectionFactoryKind,
-    SEQ_VALUE_TUPLE,
+    source_operator_at_node, source_range_at_node,
+    swift_dictionary_default_subscript_contract_for_node, typeof_operator_contract,
+    CallTargetEvidenceStatus, DomainRequirement, IndexMembershipThreshold, JavaMapFactoryKind,
+    LibraryApiContractId, LibraryApiSpanCall, LibraryCollectionFactoryResult,
+    LibraryMapFactoryResult, LibraryMethodCallContract, MapKeyViewKind, MethodBuiltinArgs,
+    MethodReceiverContract, MethodSemanticContract, ReceiverDomainEvidenceIndex,
+    StaticIndexMembershipKind, SwiftCollectionFactoryKind, SEQ_VALUE_TUPLE,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -53,6 +54,7 @@ mod factories;
 mod facts;
 mod hof;
 mod identity;
+mod outer;
 mod primitives;
 mod static_index;
 mod tree;
@@ -92,9 +94,13 @@ use hof::{
     strict_exact_terminal_reduction_arg_safe,
 };
 use identity::{strict_exact_call_args_safe, strict_exact_callee_identity};
+pub(crate) use outer::OuterNames;
+use outer::OuterRecorder;
+pub(crate) use outer::{chooses_by_type, outer_names};
 use primitives::{
-    exact_literal_safe, strict_exact_nullish_global_safe, strict_exact_rust_option_none_safe,
-    strict_exact_safe_seq, strict_exact_safe_var,
+    caught_names, exact_literal_safe, strict_exact_class_variable, strict_exact_known_raw,
+    strict_exact_nullish_global_safe, strict_exact_own_static, strict_exact_rust_option_none_safe,
+    strict_exact_safe_seq, strict_exact_safe_var, strict_exact_slices, strict_exact_unpacks,
 };
 use static_index::{
     strict_exact_static_index_membership_safe, strict_exact_static_non_float_collection,

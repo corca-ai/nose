@@ -387,7 +387,7 @@ fn cross_function_call_result() -> Value {
         il.node(g_func).span,
         interner.symbol_hash(g_name),
     ));
-    assert!(direct_function_call_target_at_call(
+    assert!(nose_semantics::direct_function_call_target_at_call(
         &il, &interner, call, g_func
     ));
     run_admitted_unit_with_interner(il, &interner, f_func, &[Value::Int(3)])

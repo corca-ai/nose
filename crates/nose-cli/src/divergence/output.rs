@@ -169,7 +169,7 @@ fn sarif_location(s: &Site) -> serde_json::Value {
     json!({
         "message": { "text": message },
         "physicalLocation": {
-            "artifactLocation": { "uri": s.file },
+            "artifactLocation": { "uri": crate::path_utils::file_uri(&s.file) },
             "region": { "startLine": s.start_line, "endLine": s.end_line }
         }
     })

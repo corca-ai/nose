@@ -2,7 +2,7 @@ use crate::{
     contiguous::{self, Stream},
     minhash,
     options::DetectOptions,
-    units::{self, UnitFeat},
+    units::{self, DeferredExact, SharedValues, UnitFeat},
 };
 use nose_il::{Corpus, Il, Interner};
 use nose_normalize::NormalizeOptions;
@@ -26,7 +26,7 @@ pub fn units_of_file(il: &Il, interner: &Interner, opts: &DetectOptions) -> Vec<
         ..Default::default()
     };
     let seeds = minhash::seeds(opts.minhash_k);
-    extract_units_of_file(il, interner, opts, &norm_opts, Some(&seeds))
+    extract_units_of_file(il, interner, opts, &norm_opts, Some(&seeds)).0
 }
 
 /// Corpus features ready for detection. The caller may attach query-local evidence to
@@ -44,6 +44,23 @@ type RetainedFileFeatures = (
     Option<nose_normalize::ValueFingerprintContext>,
 );
 
+type FileFeatures = (Vec<UnitFeat>, Option<Stream>, Option<DeferredExact>);
+
+/// Complete the units whose value another unit has.
+fn finish_exact(files: &mut [FileFeatures], corpus: &Corpus) {
+    let mut shared = SharedValues::default();
+    let deferred = files
+        .iter()
+        .filter_map(|(_, _, deferred)| deferred.as_ref());
+    deferred.for_each(|file| file.count(&mut shared));
+    let files = files.par_iter_mut().zip(&corpus.files);
+    files.for_each(|((units, _, deferred), raw)| {
+        if let Some(deferred) = deferred.take() {
+            deferred.finish(units, raw, &corpus.interner, &shared);
+        }
+    });
+}
+
 pub fn corpus_features(corpus: &Corpus, opts: &DetectOptions) -> CorpusFeatures {
     let norm_opts = NormalizeOptions {
         cfg_norm: opts.cfg_norm,
@@ -51,31 +68,32 @@ pub fn corpus_features(corpus: &Corpus, opts: &DetectOptions) -> CorpusFeatures 
         ..Default::default()
     };
     let seeds = minhash::seeds(opts.minhash_k);
-    let per_file: Vec<(Vec<UnitFeat>, Option<Stream>)> = corpus
+    let mut per_file: Vec<FileFeatures> = corpus
         .files
         .par_iter()
         .map(|il| {
-            let units = if opts.structural {
+            let (units, deferred) = if opts.structural {
                 extract_units_of_file(il, &corpus.interner, opts, &norm_opts, None)
             } else {
-                Vec::new()
+                (Vec::new(), None)
             };
             // Build contiguous copy-paste streams from raw IL. Alpha-renaming is
             // function-scoped, so normalized identifiers would vary by enclosing unit;
             // renamed Type-2/3/4 matches remain the structural channel's job.
             let stream = (opts.structural || opts.contiguous)
                 .then(|| contiguous::stream(il, &corpus.interner));
-            (units, stream)
+            (units, stream, deferred)
         })
         .collect();
-    let unit_count = per_file.iter().map(|(units, _)| units.len()).sum();
+    finish_exact(&mut per_file, corpus);
+    let unit_count = per_file.iter().map(|(units, ..)| units.len()).sum();
     let stream_count = per_file
         .iter()
-        .filter(|(_, stream)| stream.is_some())
+        .filter(|(_, stream, _)| stream.is_some())
         .count();
     let mut units = Vec::with_capacity(unit_count);
     let mut streams = Vec::with_capacity(stream_count);
-    for (file_units, stream) in per_file {
+    for (file_units, stream, _) in per_file {
         units.extend(file_units);
         if let Some(stream) = stream {
             streams.push(stream);
@@ -170,13 +188,13 @@ fn extract_units_of_file(
     opts: &DetectOptions,
     norm_opts: &NormalizeOptions,
     seeds: Option<&[u64]>,
-) -> Vec<UnitFeat> {
+) -> (Vec<UnitFeat>, Option<DeferredExact>) {
     if units::raw_il_is_empty_module(il) || units::large_test_file(il) {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let n = nose_normalize::normalize(il, interner, norm_opts);
     let block_units = units::block_units_for_file(&n, opts);
-    units::extract(
+    let mut extracted = units::extract(
         &n,
         interner,
         seeds,
@@ -187,8 +205,12 @@ fn extract_units_of_file(
             shape_features: opts.shape_features,
             abstraction_witnesses: opts.abstraction_witnesses,
             connected_witnesses: opts.connected_witnesses,
+            // The signatures come later for the same reason: all files are at hand.
+            defers_exact: seeds.is_none(),
         },
-    )
+    );
+    let deferred = extracted.defer(n, il);
+    (extracted.units, deferred)
 }
 
 #[inline(never)]
@@ -208,7 +230,7 @@ fn extract_units_of_file_with_normalized(
     }
     let normalized = nose_normalize::normalize(il, interner, norm_opts);
     let block_units = units::block_units_for_file(&normalized, opts);
-    let (extracted, context) = units::extract_with_context(
+    let extracted = units::extract(
         &normalized,
         interner,
         seeds,
@@ -219,7 +241,8 @@ fn extract_units_of_file_with_normalized(
             shape_features: opts.shape_features,
             abstraction_witnesses: opts.abstraction_witnesses,
             connected_witnesses: opts.connected_witnesses,
+            defers_exact: false,
         },
     );
-    (extracted, Some(normalized), context)
+    (extracted.units, Some(normalized), extracted.value_context)
 }

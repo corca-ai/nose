@@ -1,5 +1,8 @@
 //! Reuse whole-group exact evidence; retain full witness inputs for mixed groups.
-use crate::{exact_policy::exact_claim_eligible, Group, UnitFeat, WitnessEvidence};
+use crate::{
+    exact_policy::{exact_claim_eligible, Unread},
+    Group, UnitFeat, WitnessEvidence,
+};
 use nose_normalize::Anchor;
 use rustc_hash::FxHashMap;
 
@@ -50,15 +53,17 @@ impl WitnessInputs {
                 exact[index] = Some(class);
                 continue;
             }
+            let outer = Unread::of(unit).outer;
             if exact_claim_eligible(unit) {
                 let next = exact_prefix + values.len();
-                exact[index] = Some(*values.entry(&unit.value).or_insert(next));
+                exact[index] = Some(*values.entry((&unit.value, outer)).or_insert(next));
             }
             let next = anchors.len();
             let class = *witnesses
                 .entry((
                     &unit.value,
                     unit.exact_safe,
+                    outer,
                     unit.anchors
                         .iter()
                         .map(|anchor| (anchor.hash, anchor.weight))

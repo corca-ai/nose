@@ -1,9 +1,9 @@
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{
     NodeId, NodeKind, Payload, RegionKind, SourceGranularity, UnitBodyKind, UnitDomain,
     UnitDomains, UnitEvidenceFlag, UnitKind, UnitOrigin, UnitSubkind,
 };
-use tree_sitter::Node as TsNode;
 
 pub(super) fn lower_type_decl(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);

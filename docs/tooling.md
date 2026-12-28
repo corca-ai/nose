@@ -62,7 +62,9 @@ toolchain, `--locked`, and an exact package version. The default destination is
 
 Bootstrap never edits shell startup files, Cargo configuration, Git
 configuration, or unrelated files in the destination. If the destination is
-not already on `PATH`, it prints the required follow-up instead. On macOS or
+not already on `PATH`, it prints the required follow-up instead. It also says
+when `PATH` runs another copy with the wrong version first, for example an older
+`~/.elan/bin/elan`; `doctor` names the copy that it ran. On macOS or
 apt-based Linux, the shell wrapper can first obtain a supported Python when
 Python 3.10.0 or newer is absent; other hosts receive a prerequisite diagnostic.
 Node.js, `cargo`, `rustup`, and the host package manager remain explicit

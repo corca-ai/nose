@@ -66,7 +66,11 @@ qualification history are in the [policy and qualification record](divergent-edi
 
 The `base=` view shares the main detection options such as `--mode`,
 `--min-size`, `--exclude`, and `--config`. It deliberately rejects ordinary
-family-list filters and baselines because this is a diff view.
+family-list filters and baselines because this is a diff view. `min-members` and
+`min-value` from `nose.toml` do not apply either; a note on stderr says so.
+
+User and repository diff settings (`diff.noprefix`, external diff drivers, a `-diff`
+attribute on source files) do not affect the comparison.
 
 | Option | Effect |
 |---|---|

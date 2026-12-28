@@ -62,6 +62,7 @@ fn compiled_css_pipeline_demotes_source_plus_outputs_but_not_cross_source() {
         caller_generated_surface_sources: rustc_hash::FxHashSet::default(),
         declaration_run_families: rustc_hash::FxHashSet::default(),
         declaration_only_type_contract_families: rustc_hash::FxHashSet::default(),
+        ranked_surfaces: Default::default(),
     };
     assert_eq!(effective_surface(&pipe, &ov), "generated");
     assert!(
@@ -109,6 +110,7 @@ fn partial_jazzy_provenance_keeps_the_family_on_its_ranked_surface() {
         caller_generated_surface_sources: rustc_hash::FxHashSet::default(),
         declaration_run_families: rustc_hash::FxHashSet::default(),
         declaration_only_type_contract_families: rustc_hash::FxHashSet::default(),
+        ranked_surfaces: Default::default(),
     };
     assert_eq!(effective_surface(&family, &overrides), "default");
     assert!(is_default_report_family(&family, &overrides));
@@ -132,6 +134,7 @@ fn jazzy_surface_classification_preserves_the_opportunity_fold_input() {
         caller_generated_surface_sources: rustc_hash::FxHashSet::default(),
         declaration_run_families: rustc_hash::FxHashSet::default(),
         declaration_only_type_contract_families: rustc_hash::FxHashSet::default(),
+        ranked_surfaces: Default::default(),
     };
     assert_eq!(effective_surface(&family, &overrides), "generated");
     assert!(
@@ -153,6 +156,7 @@ fn query_family_json_carries_fold_navigation() {
         caller_generated_surface_sources: rustc_hash::FxHashSet::default(),
         declaration_run_families: rustc_hash::FxHashSet::default(),
         declaration_only_type_contract_families: rustc_hash::FxHashSet::default(),
+        ranked_surfaces: Default::default(),
     };
     // The primary lists the slice ids it subsumes (navigable id= handles).
     let ja = query_family_json(&a, &ov, &opp, false, None, None);
@@ -186,12 +190,7 @@ fn classify_param_hints_value_class() {
 fn line_diff_preserves_lcs_output_order() {
     assert_eq!(
         line_diff(&["a", "b", "c"], &["a", "x", "c"]),
-        vec![
-            (' ', "a".to_string()),
-            ('-', "b".to_string()),
-            ('+', "x".to_string()),
-            (' ', "c".to_string()),
-        ]
+        vec![(' ', "a"), ('-', "b"), ('+', "x"), (' ', "c"),]
     );
 }
 
@@ -203,6 +202,7 @@ fn query_family_json_carries_proof_depth() {
         caller_generated_surface_sources: rustc_hash::FxHashSet::default(),
         declaration_run_families: rustc_hash::FxHashSet::default(),
         declaration_only_type_contract_families: rustc_hash::FxHashSet::default(),
+        ranked_surfaces: Default::default(),
     };
     let empty = OpportunityGroups::default();
     // Exact channel: how much is proven identical (the shared value-multiset size).
@@ -236,6 +236,7 @@ fn query_family_json_carries_raw_detector_metrics() {
         caller_generated_surface_sources: rustc_hash::FxHashSet::default(),
         declaration_run_families: rustc_hash::FxHashSet::default(),
         declaration_only_type_contract_families: rustc_hash::FxHashSet::default(),
+        ranked_surfaces: Default::default(),
     };
     let empty = OpportunityGroups::default();
     let mut f = fam(2, 3, &[Some("a"), Some("b"), Some("c")]);

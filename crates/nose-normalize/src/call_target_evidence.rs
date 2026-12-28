@@ -66,8 +66,7 @@ struct CallTargetEvidenceProvenance {
 pub(crate) fn run(il: &mut Il, interner: &Interner) {
     let provenance = call_target_evidence_provenance(il);
     let targets = unique_direct_function_targets(il, interner);
-    let mut calls = Vec::new();
-    collect_call_nodes(il, il.root, &mut calls);
+    let calls = call_nodes(il);
 
     let function_names = function_unit_names(il);
     let scope_bound = scope_bound_symbols(il, &function_names);
@@ -214,13 +213,19 @@ struct ExistingDirectMethodCallTarget {
     evidence: EvidenceId,
 }
 
+fn call_nodes(il: &Il) -> Vec<NodeId> {
+    let nodes = il.below(il.root);
+    nodes
+        .filter(|&node| il.kind(node) == NodeKind::Call)
+        .collect()
+}
+
 fn existing_direct_method_call_targets(
     il: &Il,
     interner: &Interner,
     provenance: EvidenceProvenance,
 ) -> Vec<ExistingDirectMethodCallTarget> {
-    let mut calls = Vec::new();
-    collect_call_nodes(il, il.root, &mut calls);
+    let calls = call_nodes(il);
     let mut out = Vec::new();
     for call in calls {
         let nose_semantics::CallTargetEvidenceStatus::Admitted(

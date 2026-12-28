@@ -60,6 +60,9 @@ impl<'a> Builder<'a> {
         };
         if let Some((null_kid, value_side)) = null_kid {
             if !strict {
+                // `x == undefined` is `x == null`.
+                let null = self.null_const();
+                let [a, b] = [a, b].map(|v| if self.is_null_value(v) { null } else { v });
                 return Some(self.mk(ValOp::Bin(op), vec![a, b]));
             }
             // Strict `=== null` / `=== undefined` is NOT the loose nullish check — keep it a
@@ -72,7 +75,7 @@ impl<'a> Builder<'a> {
             // (#410, experiments §CT). Keeping it opaque splits the two; `=== undefined` no longer
             // claims equivalence with either `?? ` or the membership-guarded `GetOrDefault`.
             let salt = combine(JS_STRICT_NULL_CMP_TAG, self.valued_subtree_hash(null_kid));
-            let eq = self.mk(ValOp::Opaque(salt), vec![value_side]);
+            let eq = self.opaque_comparison(salt, vec![value_side]);
             return Some(if op == Op::Ne as u32 {
                 self.mk(ValOp::Un(Op::Not as u32), vec![eq])
             } else {
@@ -86,13 +89,12 @@ impl<'a> Builder<'a> {
                 JS_LOOSE_EQ_CMP_TAG
             };
             let mut args = vec![a, b];
-            if self.reorder_safe(args[0])
-                && self.reorder_safe(args[1])
+            if self.sides_may_swap(args[0], args[1])
                 && self.vhash[args[0] as usize] > self.vhash[args[1] as usize]
             {
                 args.swap(0, 1);
             }
-            return Some(self.mk(ValOp::Opaque(tag), args));
+            return Some(self.opaque_comparison(tag, args));
         }
         // Strict comparison the model expresses faithfully: the model's Eq IS
         // strict. Operands are already evaluated — don't evaluate them twice.
@@ -169,10 +171,7 @@ impl<'a> Builder<'a> {
             if args.iter().all(|&v| self.proven_numeric(v)) {
                 return self.mk(ValOp::Bin(op), args);
             }
-            return self.mk(
-                ValOp::Opaque(combine(JS_RELATIONAL_CMP_TAG, op as u64)),
-                args,
-            );
+            return self.opaque_comparison(combine(JS_RELATIONAL_CMP_TAG, op as u64), args);
         }
         if (op == Op::Add as u32 || op == Op::Sub as u32) && !self.plus_has_mixed_string_coercion()
         {
@@ -265,10 +264,19 @@ impl<'a> Builder<'a> {
             self.source_salted_hash(expr, SWIFT_UNPROVEN_NIL_COMPARISON_TAG),
             op as u64,
         );
+        self.unproven_keys.insert(salt);
         Some(self.mk(ValOp::Opaque(salt), vec![value, nil]))
     }
 
-    fn source_node_is_null(&self, node: NodeId) -> bool {
+    /// A comparison the model keeps apart from `==`/`<` by its tag, but which evaluates like
+    /// one: it cannot fail beyond its operands.
+    fn opaque_comparison(&mut self, tag: u64, args: Vec<ValueId>) -> ValueId {
+        let value = self.mk(ValOp::Opaque(tag), args);
+        self.opaque_comparisons.insert(value);
+        value
+    }
+
+    pub(in crate::value_graph) fn source_node_is_null(&self, node: NodeId) -> bool {
         matches!(self.il.node(node).payload, Payload::Lit(LitClass::Null))
     }
 

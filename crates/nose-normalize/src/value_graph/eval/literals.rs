@@ -8,16 +8,29 @@ impl<'a> Builder<'a> {
         env: &FxHashMap<u32, ValueId>,
     ) -> ValueId {
         match payload {
-            Payload::Cid(c) => env
-                .get(&c)
-                .copied()
-                .unwrap_or_else(|| self.mk(ValOp::Input(c), vec![])),
+            Payload::Cid(c) => match env.get(&c) {
+                Some(&value) => {
+                    let number = self.object_number(c, value);
+                    let held = self.held_value(c, value);
+                    self.numbered_object(held, number)
+                }
+                None => {
+                    if self.is_fragment || self.unit_root.is_none() {
+                        return self.mk(ValOp::Input(c), vec![]);
+                    }
+                    let number = self.unset_number(c);
+                    let unset = self.mk(ValOp::Input(number), vec![]);
+                    // Not the parameter with the same number.
+                    self.mk(ValOp::Opaque(UNSET_TAG), vec![unset])
+                }
+            },
             // A free variable (global / un-canonicalized callee) kept its name in
             // alpha — give it a STABLE identity keyed by that name (high-bit range,
             // clear of positional cids), so `foo(x)` ≠ `bar(x)` while two uses of
             // `foo` agree. Without this, distinct globals collapsed to one cid.
             Payload::Name(s) => {
                 if let Some(&v) = self.global_env.get(&s) {
+                    self.use_outside_name(s);
                     return v;
                 }
                 let name = self.interner.resolve(s);
@@ -28,15 +41,19 @@ impl<'a> Builder<'a> {
                     if !contract.requires_unshadowed
                         || asserted_unshadowed_global_symbol(self.il, expr, contract.name)
                     {
-                        return self.null_const();
+                        return self.undefined_const();
                     }
                 }
-                self.mk(ValOp::Input(self.free_name_key(s)), vec![])
+                let key = self.free_name_key(s);
+                if crate::shows_when_read(self.il, name) {
+                    self.outer_variables.insert(key);
+                }
+                self.mk(ValOp::Input(key), vec![])
             }
             _ => self.fresh_opaque(),
         }
     }
-    pub(super) fn eval_lit_expr(&mut self, payload: Payload) -> ValueId {
+    pub(in crate::value_graph) fn eval_lit_expr(&mut self, payload: Payload) -> ValueId {
         // Behavior-defining constants are distinct values: `0` ≠ `1`, `"p"` ≠ `"q"`,
         // `true` ≠ `false`, `3.14` ≠ `2.71`. The kind is carried EXPLICITLY and `bits`
         // holds the FULL value/hash, so nothing wraps a class boundary or truncates

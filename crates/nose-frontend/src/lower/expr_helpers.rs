@@ -1,5 +1,4 @@
 use super::*;
-use crate::tree_sitter_ext::child_at;
 
 /// Lower each named child of `node` with `lower_one`, keeping the `Some` results,
 /// and wrap them in a `kind` node (`Module` for a file root, `Block` for a body).
@@ -22,8 +21,7 @@ pub(crate) fn collect_into(
 }
 
 pub(crate) fn node_has_child_kind(node: TsNode, kind: &str) -> bool {
-    (0..node.child_count())
-        .any(|index| child_at(node, index).is_some_and(|child| child.kind() == kind))
+    node.children().any(|child| child.kind() == kind)
 }
 
 /// Lower the named children of a grammar's `arguments` field.
@@ -134,16 +132,18 @@ pub(crate) fn binary(
     mut lower_operand: impl FnMut(&mut Lowering, TsNode) -> NodeId,
 ) -> NodeId {
     let span = lo.span(node);
-    let l = node
-        .child_by_field_name("left")
-        .map(|x| lower_operand(lo, x));
-    let r = node
-        .child_by_field_name("right")
-        .map(|x| lower_operand(lo, x));
+    let left = node.child_by_field_name("left");
+    let right = node.child_by_field_name("right");
     let op_text = node.child_by_field_name("operator").map(|o| lo.text(o));
     let op = op_text.and_then(op_of);
-    match (l, r, op) {
-        (Some(l), Some(r), Some(op)) => lo.add(NodeKind::BinOp, Payload::Op(op), span, &[l, r]),
+    // Choose the shape before lowering: lowering the operands first and again for the raw
+    // fallback doubled the work per level of an unmapped chain (`a @ b @ c`).
+    match (left, right, op) {
+        (Some(left), Some(right), Some(op)) => {
+            let l = lower_operand(lo, left);
+            let r = lower_operand(lo, right);
+            lo.add(NodeKind::BinOp, Payload::Op(op), span, &[l, r])
+        }
         _ => {
             let kids: Vec<NodeId> = Lowering::named_children(node)
                 .into_iter()
@@ -160,35 +160,96 @@ pub(crate) fn binary(
     }
 }
 
-/// `a OP= b`  →  `a = a OP b` for grammars with `left`/`operator`/`right` fields
-/// (Python/JS/Rust). The lhs is lowered twice (two faithful subtrees). The
-/// operator is looked up by its compound spelling minus the trailing `=`; an
-/// unmapped operator keeps its own raw shape keyed by the spelling — defaulting
-/// it to `Add` (or dropping it) would merge `a @= b` / `a >>>= b` with
-/// `a += b` / `a = b`.
+/// Total copies of one operand allowed before a desugaring keeps its source shape.
+const MAX_OPERAND_COPIES: u32 = 64;
+
+/// Lower an operand that the surrounding desugaring lowers `copies` times.
+pub(crate) fn copied_operand<T>(
+    lo: &mut Lowering,
+    copies: u32,
+    lower: impl FnOnce(&mut Lowering) -> T,
+) -> T {
+    let outer = lo.operand_copies;
+    lo.operand_copies = outer.saturating_mul(copies);
+    let lowered = lower(lo);
+    lo.operand_copies = outer;
+    lowered
+}
+
+/// Desugarings such as `x++` → `x = x + 1` and `a ?? b` → `a == null ? b : a` repeat an
+/// operand's whole subtree, so nesting them multiplies the IL per level: a stray `-----` rule
+/// or a long `??` chain never finished. Past the limit, keep one copy of each child under a
+/// raw node keyed by the operator, which stays closed to exact matching.
+pub(crate) fn operand_copy_boundary(
+    lo: &mut Lowering,
+    node: TsNode,
+    mut lower_operand: impl FnMut(&mut Lowering, TsNode) -> NodeId,
+) -> Option<NodeId> {
+    if lo.operand_copies < MAX_OPERAND_COPIES {
+        return None;
+    }
+    let operator = match node.child_by_field_name("operator") {
+        Some(operator) => lo.text(operator).to_string(),
+        None => node
+            .children()
+            .filter(|child| !child.is_named())
+            .map(|child| child.kind())
+            .collect(),
+    };
+    let kids: Vec<NodeId> = Lowering::named_children(node)
+        .into_iter()
+        .map(|child| lower_operand(lo, child))
+        .collect();
+    Some(lo.raw(&format!("{} {operator}", node.kind()), lo.span(node), &kids))
+}
+
+/// `a OP= b`  →  `a = a OP b` for grammars with `left`/`operator`/`right` fields, so for all
+/// languages but Go and Swift. `op_of` gets the spelling without the trailing `=`.
 pub(crate) fn compound_assignment(
     lo: &mut Lowering,
     node: TsNode,
     op_of: impl FnOnce(&str) -> Option<Op>,
+    lower_target: impl FnMut(&mut Lowering, TsNode) -> NodeId,
+    lower_operand: impl FnMut(&mut Lowering, TsNode) -> NodeId,
+) -> NodeId {
+    let combine = |lo: &mut Lowering, operator: &str, operands: [NodeId; 2]| {
+        let op = Payload::Op(op_of(operator)?);
+        Some(lo.add(NodeKind::BinOp, op, lo.span(node), &operands))
+    };
+    compound_assignment_with(lo, node, combine, lower_target, lower_operand)
+}
+
+/// [`compound_assignment`] for a language where `a OP b` can be more than one operation;
+/// `combine` makes it. The lhs is lowered twice (two faithful subtrees). An operator that
+/// `combine` does not know keeps its own raw shape keyed by the spelling: to take it for `Add`,
+/// or to drop it, would merge `a @= b` / `a >>>= b` with `a += b` / `a = b`.
+pub(crate) fn compound_assignment_with(
+    lo: &mut Lowering,
+    node: TsNode,
+    combine: impl FnOnce(&mut Lowering, &str, [NodeId; 2]) -> Option<NodeId>,
     mut lower_target: impl FnMut(&mut Lowering, TsNode) -> NodeId,
     mut lower_operand: impl FnMut(&mut Lowering, TsNode) -> NodeId,
 ) -> NodeId {
+    if let Some(raw) = operand_copy_boundary(lo, node, &mut lower_operand) {
+        return raw;
+    }
     let span = lo.span(node);
     let left = node.child_by_field_name("left");
     let right = node.child_by_field_name("right");
     let op_text = node.child_by_field_name("operator").map(|o| lo.text(o));
-    let op = op_text.and_then(|t| op_of(t.trim_end_matches('=')));
     let lhs1 = left
-        .map(|l| lower_target(lo, l))
+        .map(|l| copied_operand(lo, 2, |lo| lower_target(lo, l)))
         .unwrap_or_else(|| lo.empty_block(span));
     let lhs2 = left
-        .map(|l| lower_operand(lo, l))
+        .map(|l| copied_operand(lo, 2, |lo| lower_operand(lo, l)))
         .unwrap_or_else(|| lo.empty_block(span));
     let rhs = right
         .map(|r| lower_operand(lo, r))
         .unwrap_or_else(|| lo.empty_block(span));
-    let value = match op {
-        Some(op) => lo.add(NodeKind::BinOp, Payload::Op(op), span, &[lhs2, rhs]),
+    let operator = op_text.map(|text| text.trim_end_matches('='));
+    let known = operator.and_then(|operator| combine(lo, operator, [lhs2, rhs]));
+    let value = match known {
+        Some(value) => value,
         None => {
             let kind = match op_text {
                 Some(text) => format!("{} {text}", node.kind()),
@@ -200,9 +261,12 @@ pub(crate) fn compound_assignment(
     lo.add(NodeKind::Assign, Payload::None, span, &[lhs1, value])
 }
 
-/// Lower a `left`/`right` assignment-expression node into an `Assign`.
-/// JS/TS and Rust grammars use the same field names for simple assignment; compound
-/// assignment remains frontend-specific because operator spelling and rewrites differ.
+/// Whether the assignment `node` is one like `a += b`.
+pub(crate) fn is_compound(lo: &Lowering, node: TsNode) -> bool {
+    let operator = node.child_by_field_name("operator");
+    operator.is_some_and(|operator| lo.text(operator).len() > 1)
+}
+
 /// Lower an ASSIGNMENT TARGET, keeping a pointer/reference dereference a computed
 /// PLACE: `*p = v` stores through `p` — exactly `p[0] = v` — so the target lowers
 /// to `Index(p, 0)` and the store stays an ordered effect in the value graph.
@@ -234,6 +298,23 @@ pub(crate) fn deref_store_target<'a>(
     }
 }
 
+/// The `p` of `(*p).x` and `(*p)()`, which mean the same as `p->x`, `p.x` and `p()`, or else `node`.
+pub(crate) fn without_deref<'a>(
+    lo: &Lowering,
+    node: TsNode<'a>,
+    deref_operand: impl Fn(&Lowering, TsNode<'a>) -> Option<TsNode<'a>>,
+) -> TsNode<'a> {
+    let mut inner = node;
+    while inner.kind() == "parenthesized_expression" {
+        let Some(next) = inner.named_child(0) else {
+            return node;
+        };
+        inner = next;
+    }
+    deref_operand(lo, inner).unwrap_or(node)
+}
+
+/// `a = b` for grammars with `left` and `right` fields.
 pub(crate) fn assignment(
     lo: &mut Lowering,
     node: TsNode,
@@ -250,4 +331,13 @@ pub(crate) fn assignment(
         .map(|r| lower_expr(lo, r))
         .unwrap_or_else(|| lo.empty_block(span));
     lo.add(NodeKind::Assign, Payload::None, span, &[lhs, rhs])
+}
+
+/// Span of the `if` for `arm` in the chain that a `match` or `case` over `arms` lowers to. The
+/// first one is the `whole` statement; a later one holds only its own arm and those after it.
+pub(crate) fn arm_chain_span(lo: &Lowering, whole: Span, arms: &[TsNode], arm: TsNode) -> Span {
+    match (arms.first(), arms.last()) {
+        (Some(first), Some(last)) if first.id() != arm.id() => lo.span(arm).merge(lo.span(*last)),
+        _ => whole,
+    }
 }

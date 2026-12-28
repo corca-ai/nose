@@ -7,7 +7,7 @@
   "hard_gate": {
     "canon_preservation_violations": 0,
     "false_merges": 0,
-    "fingerprint_groups": 54,
+    "fingerprint_groups": 46,
     "gate_passed": true
   },
   "oracle_exclusions": {
@@ -17,15 +17,15 @@
     "path-bail": 0,
     "uninterpretable": 160
   },
-  "product_crates_tree": "97f1be6c10efa46d691576cc6ac134472035a2a8",
+  "product_crates_tree": "59afca7889cfedcdbacf280d0f31ff02a2c8de85",
   "product_dependencies": {
-    "Cargo.lock": "2ba753c4298512785977588a9dac5001fdc00da7",
-    "Cargo.toml": "bfcd38c179dd5e4ba10f6755aee284536735bc5c",
-    "vendor": "9f050edaf4a4076b3447ecd80d8def2891ef0d5f"
+    "Cargo.lock": "3606468f81acaa4a09191e0f14c628084266a421",
+    "Cargo.toml": "45b1abc0fc08725f08c7c3c5396accd4f8f4a272",
+    "vendor": "81d35f2d3ec20da36259d909f9184a078cc3633c"
   },
   "schema_version": 1,
   "summary": {
-    "admission_rejections": 28,
+    "admission_rejections": 15,
     "canon_checked": 267,
     "excluded_units": 162,
     "interpretable_units": 321,

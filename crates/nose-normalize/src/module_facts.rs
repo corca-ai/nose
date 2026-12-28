@@ -1,4 +1,4 @@
-use nose_il::{Il, Interner, NodeId, NodeKind, Payload, Symbol};
+use nose_il::{Il, Interner, Lang, NodeId, NodeKind, Payload, Symbol, UnitKind};
 use nose_semantics::semantics;
 use nose_semantics::{
     binding_write_target, opaque_argument_escape_args, receiver_mutation_call_receiver,
@@ -6,6 +6,7 @@ use nose_semantics::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod immutable_string;
+mod read_only;
 pub use immutable_string::{immutable_module_string_bindings, ImmutableModuleStringBinding};
 
 pub(crate) fn top_level_node_bitmap(il: &Il, top_level: &[NodeId]) -> Vec<bool> {
@@ -63,6 +64,30 @@ pub fn module_binding_mutated_in_file(
     fn contains(il: &Il, node: NodeId, refers: &dyn Fn(NodeId) -> bool) -> bool {
         refers(node) || il.children(node).iter().any(|&c| contains(il, c, refers))
     }
+    // `global x; x = …` in some function.
+    if nose_semantics::module_rebound_symbols(il, interner).contains(&name) {
+        return true;
+    }
+    let definitions: Vec<(Symbol, NodeId)> = top_level
+        .iter()
+        .filter(|&&node| assignment_name_in_scope(il, node, local_scope_nodes) == Some(name))
+        .map(|&node| (name, node))
+        .collect();
+    let shadowed_names = shadowed
+        .iter()
+        .map(|&node| (node, FxHashSet::from_iter([name])))
+        .collect();
+    if !read_only::names_not_settled_by_initial_value(
+        il,
+        interner,
+        &definitions,
+        &shadowed_names,
+        local_scope_nodes,
+    )
+    .is_empty()
+    {
+        return true;
+    }
     il.nodes.iter().enumerate().any(|(idx, node)| {
         let node_id = NodeId(idx as u32);
         if shadowed.contains(&node_id) {
@@ -89,10 +114,24 @@ pub fn module_binding_mutated_in_file(
     })
 }
 
+/// The statements that define names for the functions of the file. In Python and JavaScript the
+/// body of a class does not: a method finds `limit` of its class only as `self.limit`.
 pub fn top_level_statements_for(il: &Il) -> Vec<NodeId> {
+    let hides_members = matches!(
+        il.meta.lang,
+        Lang::Python | Lang::JavaScript | Lang::TypeScript
+    );
+    let units = il.units.iter().filter(|_| hides_members);
+    let classes: FxHashSet<NodeId> = units
+        .filter(|unit| unit.kind == UnitKind::Class)
+        .map(|unit| unit.root)
+        .collect();
     let mut out = Vec::new();
     for &stmt in il.children(il.root) {
         if il.kind(stmt) == NodeKind::Block {
+            if classes.contains(&stmt) {
+                continue;
+            }
             out.extend(il.children(stmt).iter().copied());
         } else {
             out.push(stmt);
@@ -121,21 +160,8 @@ pub(crate) fn assignment_name_in_scope(
 
 pub fn collect_all_node_symbols(il: &Il, node: NodeId, out: &mut FxHashSet<Symbol>) {
     let local_scope = local_scope_nodes(il);
-    collect_all_node_symbols_in_scope(il, node, &local_scope, out);
-}
-
-pub(crate) fn collect_all_node_symbols_in_scope(
-    il: &Il,
-    node: NodeId,
-    local_scope: &[bool],
-    out: &mut FxHashSet<Symbol>,
-) {
-    if let Some(symbol) = node_symbol_in_scope(il, node, local_scope) {
-        out.insert(symbol);
-    }
-    for &child in il.children(node) {
-        collect_all_node_symbols_in_scope(il, child, local_scope, out);
-    }
+    let nodes = il.below(node);
+    out.extend(nodes.filter_map(|node| node_symbol_in_scope(il, node, &local_scope)));
 }
 
 pub fn collect_module_mutations(
@@ -226,6 +252,21 @@ pub(crate) fn collect_module_mutations_in_scope_with_direct_definitions(
             _ => {}
         }
     }
+    let definitions: Vec<(Symbol, NodeId)> = direct_definitions
+        .iter()
+        .filter_map(|&node| Some((assignment_name_in_scope(il, node, local_scope)?, node)))
+        .filter(|(name, _)| candidates.contains(name))
+        .collect();
+    mutated.extend(read_only::names_not_settled_by_initial_value(
+        il,
+        interner,
+        &definitions,
+        &shadowed,
+        local_scope,
+    ));
+    // `global x; x = …` in some function.
+    let rebound = nose_semantics::module_rebound_symbols(il, interner);
+    mutated.extend(candidates.intersection(&rebound));
     mutated
 }
 
@@ -294,9 +335,8 @@ fn collect_unshadowed_node_symbols(
     local_scope: &[bool],
     out: &mut FxHashSet<Symbol>,
 ) {
-    mark_direct_symbol(il, node, candidates, shadowed, local_scope, out);
-    for &child in il.children(node) {
-        collect_unshadowed_node_symbols(il, child, candidates, shadowed, local_scope, out);
+    for node in il.below(node) {
+        mark_direct_symbol(il, node, candidates, shadowed, local_scope, out);
     }
 }
 

@@ -1,4 +1,3 @@
-use super::super::tree::collect_cids;
 use crate::il_utils::{if_branch_blocks, local_nontrivial_assignment, node_mentions_any_cid};
 use nose_il::{Il, Interner, LoopKind, NodeId, NodeKind, Payload};
 use nose_semantics::{builder_append_call_args, exact_non_overloadable_index_assignment_parts};
@@ -13,7 +12,7 @@ pub(super) fn exact_loop_effect_fragment_root(il: &Il, interner: &Interner, node
         return false;
     }
     let mut iter_cids = FxHashSet::default();
-    collect_cids(il, kids[0], &mut iter_cids);
+    iter_cids.extend(il.variables_in(kids[0]));
     if iter_cids.is_empty() {
         return false;
     }

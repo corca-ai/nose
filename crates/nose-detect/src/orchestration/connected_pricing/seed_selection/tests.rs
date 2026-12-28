@@ -81,12 +81,14 @@ fn streaming_selection_matches_every_global_and_file_reservation_in_any_arrival_
             .flat_map(|offset| (offset..candidates.len()).step_by(13))
             .collect(),
     ] {
-        let mut selected = SeedSelection::new(&paths, &weights, 0.8);
+        let floors = SharedFloors::new(&paths);
+        let mut selected = SeedSelection::new(&paths, &weights, 0.8, &floors);
         for i in order {
             selected.push(candidates[i], (i, 0), i);
         }
         assert_eq!(selected.finish(), expected);
-        let mut bounded = SeedSelection::new(&paths, &weights, 0.8);
+        let floors = SharedFloors::new(&paths);
+        let mut bounded = SeedSelection::new(&paths, &weights, 0.8, &floors);
         for (i, &candidate) in candidates.iter().enumerate() {
             if candidate.ordinary_score.is_none()
                 || bounded.may_select(

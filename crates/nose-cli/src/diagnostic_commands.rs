@@ -367,10 +367,7 @@ fn collect_gap_impact_accs(
                 let unit_key = (path.clone(), unit.0);
                 if acc.units.insert(unit_key) {
                     let (nodes, lines) = *unit_size_cache.entry(unit.0).or_insert_with(|| {
-                        (
-                            subtree_node_count(il, unit),
-                            il.node(unit).span.line_count(),
-                        )
+                        (il.below(unit).count(), il.node(unit).span.line_count())
                     });
                     acc.unit_nodes += nodes as u64;
                     acc.unit_lines += lines as u64;
@@ -490,16 +487,6 @@ fn nearest_unit(
         .filter(|(_, span)| span.contains(raw_span))
         .min_by_key(|(root, span)| (span.end_byte.saturating_sub(span.start_byte), root.0))
         .map(|(root, _)| *root)
-}
-
-fn subtree_node_count(il: &nose_il::Il, root: nose_il::NodeId) -> usize {
-    let mut count = 0usize;
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        count += 1;
-        stack.extend_from_slice(il.children(node));
-    }
-    count
 }
 
 fn actionability_score(files: usize, units: usize, unit_lines: u64, raw_count: usize) -> f64 {

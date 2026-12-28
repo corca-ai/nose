@@ -182,6 +182,7 @@ pub(super) fn fam_kind(
         locations,
         direct_edges: Default::default(),
         accepted_coverage: Vec::new(),
+        cover: Default::default(),
         display_params: None,
         mean_sem: 50.0,
         scope: "prod",

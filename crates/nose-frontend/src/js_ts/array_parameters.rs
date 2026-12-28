@@ -1,6 +1,6 @@
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{EvidenceAnchor, EvidenceKind, NodeKind};
-use tree_sitter::Node as TsNode;
 
 pub(super) fn record(lo: &mut Lowering, param: TsNode) {
     let span = lo.span(param);

@@ -24,7 +24,7 @@ impl<'a> Builder<'a> {
         }
         if let Payload::Builtin(builtin) = payload {
             if !self.admitted_builtin_call(expr, builtin) {
-                return self.source_salted_opaque(expr, 0x4255_494C);
+                return self.source_salted_opaque(expr, 0x4255_494C, env);
             }
         }
         if let Some(v) = self.eval_builtin_predicate_call(expr, payload, &kids, env) {
@@ -67,11 +67,48 @@ impl<'a> Builder<'a> {
             keyword.sort_unstable_by_key(|&v| self.vhash[v as usize]);
         }
         positional.extend(keyword);
-        let tag = match payload {
-            Payload::Builtin(b) => builtin_tag(b),
-            _ => 0,
-        };
-        self.mk(ValOp::Call(tag), positional)
+        if let Payload::Builtin(b) = payload {
+            let call = self.mk(ValOp::Call(builtin_tag(b)), positional);
+            return match b {
+                Builtin::Print => self.call_made(expr, call),
+                _ => call,
+            };
+        }
+        if let (Some(&callee), Some(function)) = (kids.first(), positional.first_mut()) {
+            *function = self.with_receiver(callee, *function, env);
+        }
+        let call = self.mk(ValOp::Call(0), positional);
+        self.call_made(expr, call)
+    }
+
+    /// What a call of `function` runs. In JavaScript `a.k(x)` runs `a.k` with `a` as `this`, which
+    /// neither `const g = a.k; g(x)` nor, after `a.k = h`, `h(x)` does.
+    fn with_receiver(
+        &mut self,
+        callee: NodeId,
+        function: ValueId,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> ValueId {
+        const DETACHED: u64 = 0xDE7A_C4ED;
+        const METHOD: u64 = 0x3E74_0D0F;
+        if !js_like_lang(self.il.meta.lang) {
+            return function;
+        }
+        let op = &self.nodes[function as usize].op;
+        let is_member = matches!(op, ValOp::Field(_) | ValOp::Index);
+        let is_place = matches!(self.il.kind(callee), NodeKind::Field | NodeKind::Index);
+        let is_import = matches!(
+            op,
+            ValOp::ImportBinding { .. } | ValOp::ImportNamespace { .. }
+        );
+        match self.il.children(callee).first() {
+            _ if is_member == is_place || is_import => function,
+            Some(&receiver) if is_place => {
+                let receiver = self.eval(receiver, env);
+                self.mk(ValOp::Opaque(METHOD), vec![function, receiver])
+            }
+            _ => self.mk(ValOp::Opaque(DETACHED), vec![function]),
+        }
     }
     fn eval_builtin_predicate_call(
         &mut self,
@@ -160,7 +197,7 @@ impl<'a> Builder<'a> {
                 SourceFactKind::Cast(SourceCastKind::CUnsigned32),
             )
         {
-            return Some(self.source_salted_opaque(expr, 0x5543_3332));
+            return Some(self.source_salted_opaque(expr, 0x5543_3332, env));
         }
         None
     }
@@ -233,12 +270,10 @@ impl<'a> Builder<'a> {
             return Some(r);
         }
         if self.is_unproven_membership_like_call(expr, kids) {
-            let salt = self.source_salted_hash(expr, 0x4D45_4D42_4552);
-            return Some(self.mk(ValOp::Opaque(salt), vec![]));
+            return Some(self.source_salted_opaque(expr, 0x4D45_4D42_4552, env));
         }
         if self.is_unproven_sequence_hof_like_call(expr, kids) {
-            let salt = self.source_salted_hash(expr, 0x5345_5148_4F46);
-            return Some(self.mk(ValOp::Opaque(salt), vec![]));
+            return Some(self.source_salted_opaque(expr, 0x5345_5148_4F46, env));
         }
         None
     }

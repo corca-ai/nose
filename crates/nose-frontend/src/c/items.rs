@@ -59,14 +59,18 @@ pub(super) fn lower_item(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
 /// Find the binding identifier inside a (possibly pointer/array) C declarator.
 pub(super) fn declarator_name(lo: &Lowering, node: TsNode) -> Option<nose_il::Symbol> {
     match node.kind() {
-        "identifier" | "field_identifier" | "type_identifier" => Some(lo.sym(lo.text(node))),
+        "identifier" => Some(lo.sym(&lo.scoped_name(node))),
+        "field_identifier" | "type_identifier" => Some(lo.sym(lo.text(node))),
         _ => node
             .child_by_field_name("declarator")
-            .or_else(|| node.named_child(0))
+            .or_else(|| first_named_non_comment(node))
             .and_then(|c| declarator_name(lo, c)),
     }
 }
 pub(super) fn lower_func(lo: &mut Lowering, node: TsNode) -> NodeId {
+    with_outer_names(lo, node, |lo| lower_function(lo, node))
+}
+fn lower_function(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let decl = node.child_by_field_name("declarator");
     let name = decl.and_then(|d| declarator_name(lo, d));
@@ -237,24 +241,84 @@ pub(super) fn find_param_list(decl: TsNode) -> Option<TsNode> {
         }
     })
 }
+/// `int f(int)` or `int *f(int)`, not the variable `int (*f)(int)`.
+fn is_prototype(mut declarator: TsNode) -> bool {
+    while declarator.kind() == "pointer_declarator" {
+        let Some(inner) = declarator.child_by_field_name("declarator") else {
+            return false;
+        };
+        declarator = inner;
+    }
+    let name = declarator.child_by_field_name("declarator");
+    declarator.kind() == "function_declarator" && name.is_some_and(|it| it.kind() == "identifier")
+}
+/// Whether code outside this file, or anyone with the address, can store to the file-level variable
+/// `name`. If so, it is no constant. The value of an `extern` one is not here at all.
+fn is_shared(
+    lo: &Lowering,
+    declaration: TsNode,
+    declarator: TsNode,
+    name: nose_il::Symbol,
+) -> bool {
+    has_specifier(lo.src, declaration, "extern")
+        || is_after_ampersand(lo, name)
+        || !(has_specifier(lo.src, declaration, "static")
+            || is_constant(lo.src, declaration, declarator))
+}
+/// Whether the variable itself is `const`. In `const char *s` only the target is, in
+/// `char *const s` the variable.
+fn is_constant(source: &[u8], declaration: TsNode, declarator: TsNode) -> bool {
+    let mut is_constant = has_specifier(source, declaration, "const");
+    let mut inner = Some(declarator);
+    while let Some(declarator) = inner {
+        if declarator.kind() == "pointer_declarator" {
+            is_constant = Lowering::named_children(declarator)
+                .into_iter()
+                .any(|it| it.kind() == "type_qualifier" && it.utf8_text(source) == Ok("const"));
+        }
+        inner = declarator.child_by_field_name("declarator");
+    }
+    is_constant
+}
 pub(super) fn lower_decl(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let mut assigns = Vec::new();
-    for d in Lowering::named_children(node) {
+    let in_function = !lo.global_decls.is_empty();
+    if in_function && has_specifier(lo.src, node, "extern") {
+        return lo.empty_block(span); // It neither makes nor sets a variable.
+    }
+    let is_static = in_function && has_specifier(lo.src, node, "static");
+    // Not the type, which can be a plain name as well.
+    let declarators: Vec<TsNode> = node.children_by_field_name("declarator").collect();
+    for d in declarators {
         let (name, value) = match d.kind() {
             "init_declarator" => (
                 d.child_by_field_name("declarator")
                     .and_then(|x| declarator_name(lo, x)),
                 d.child_by_field_name("value"),
             ),
-            "identifier" => (Some(lo.sym(lo.text(d))), None),
+            "identifier" => (Some(lo.sym(&lo.scoped_name(d))), None),
             _ => (declarator_name(lo, d), None),
         };
         if let Some(sym) = name {
-            let lhs = lo.add(NodeKind::Var, Payload::Name(sym), span, &[]);
-            let rhs = value
+            let name = lo.interner.resolve(sym);
+            let lhs = if is_static {
+                crate::lower::name_place(lo, name, span)
+            } else if !in_function && !is_prototype(d) && is_shared(lo, node, d, sym) {
+                crate::lower::outer_place(lo, sym, span)
+            } else {
+                lo.var(name, span)
+            };
+            let mut rhs = value
                 .map(|v| lower_expr(lo, v))
                 .unwrap_or_else(|| lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]));
+            if is_prototype(d) {
+                rhs = lo.tagged_operand(&format!("c_function {name}"), span, rhs);
+            }
+            if is_static && !is_constant(lo.src, node, d) {
+                // The variable has this value in the first call only.
+                rhs = lo.tagged_operand("c_static", span, rhs);
+            }
             assigns.push(lo.add(NodeKind::Assign, Payload::None, span, &[lhs, rhs]));
         }
     }

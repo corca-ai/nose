@@ -85,7 +85,8 @@ experiments that validated these passes are in [experiments](experiments.md).
 > min/max and any/all reductions (cross-language), simple **flag+break existence/universal
 > loops** (`found=false; if p { found=true; break }` / the dual `all` form),
 > **reduce-lambda selection** (`reduce(λ. a if a>b else b)≡max`), **count-of-filter**
-> (`len([…if p])≡Σ(p?1:0)`, including proof-backed JS/TS `filter(...).length`),
+> (`len([…if p])≡Σ(p?1:0)`, including proof-backed JS/TS `filter(...).length`; the count keeps
+> its source and any effect of computing the counted values),
 > method-form iterator/stream reductions (Rust `.sum()/.min()/.max()/.count()`
 > and Java `Stream.count()` when receiver/protocol proof exists),
 > **dict-builder ≡ dict comprehension**
@@ -121,6 +122,9 @@ experiments that validated these passes are in [experiments](experiments.md).
 > `return`/`throw` are expressions (Rust, …) present the same bare-`Return` shape the
 > recognizer matches — recursion→iteration now fires uniformly for standalone functions in
 > those languages too (it previously fired only where returns were already bare, e.g. Python).
+> A C-style `for` becomes a `while` with its update after the body, and `continue` still runs
+> that update: `if c { A; continue } B` becomes `if c { A } else { B }` before the update, and a
+> `continue` that cannot be rewritten this way gets its own copy of the update.
 > Soundness enforced by the independent interpreter oracle + canon-preservation check
 > (`nose verify`) and Lean proof obligations (`formal/obligations`, incl.
 > `NoseAlgebra.distrib_sound`, `NoseFunctor.filter_fusion`,
@@ -154,7 +158,10 @@ Guiding constraints for every pass:
   further class of *treating-a-non-commutative-op-as-commutative* bugs (value `and`/`or`,
   `!!x`, `not(Err)`, `x+0`/`x*1`, string-`+` operand sort). The core canons are also
   **Lean-proven** (`formal/`). Operations whose commutativity, associativity, or
-  identity depends on value domain are **domain-gated**, never assumed: `+`
+  identity depends on value domain are **domain-gated**, never assumed. No operand moves past
+  another one that can observe its effect, so `a() * b()` and `b() * a()` stay apart; Python
+  `|` and Ruby `|`/`&` also combine collections in order, so they commute only when some
+  operand is proven to be no collection. `+`
   commutes and associates only on non-concat operands. String/list `+` is ordered
   concatenation, and JS/TS/Vue/Svelte/HTML/Java mixed string coercion also makes
   grouping observable (`"a"+2+3` vs. `"a"+(2+3)`). In those languages the value
@@ -173,7 +180,10 @@ Guiding constraints for every pass:
   the modeled Abs node only with integer-domain proof; untyped or element-derived
   operands stay closed because signed zero and non-integer domains are observable.
   `and`/`or` commute only on Bool (else they are the value-returning
-  short-circuit `Phi`). Identity elimination `x+0`/`x*1`→`x` is dropped
+  short-circuit `Phi`), and only between operands that fail on the same inputs:
+  `i < len(xs) and xs[i] == k` keeps its order because the first operand guards the
+  read, while pure comparisons still commute. Reads of one collection at constant
+  positions (`xs[0] > 0 and xs[1] > 0`) are taken as one record shape and commute. Identity elimination `x+0`/`x*1`→`x` is dropped
   entirely — it is unsound for non-number domains (`"a"+0` Errs), and value-domain
   inference is optimistic (it would infer `Number` from the `*1` itself), so even a
   number-domain gate can't make it safe.
@@ -191,6 +201,14 @@ Guiding constraints for every pass:
   Module-binding facts respect alpha's per-function cid spaces: top-level assignment cids may
   resolve back to module symbols, but cids inside functions and lambdas are local and never
   prove or shadow a module binding by table index alone.
+  Operands trade places only when neither can notice: in `n++ < n` the second operand reads what
+  the first one wrote, so it is not mirrored to `n > n++`. An operator that reads memory after
+  an earlier operand stored to memory keeps its written form.
+  The initial value of such a binding replaces its name only when it also tells what the name
+  holds later. A collection qualifies if it starts with elements and every use in the file
+  only reads it; storing it elsewhere, returning it or calling an unknown method on it rules it
+  out. A Swift `var` never qualifies, because another file can assign it. Otherwise the name
+  stands for itself, so two lists that both start as `[]` stay two lists.
   The oracle also propagates `Err` through append receivers (including computed and
   field receivers) and arguments, so list-building effects do not silently absorb failed
   target or item computations; binary left operands and index bases fail before later
@@ -335,8 +353,22 @@ downstream value-graph.
   Inline a variable that is assigned once, used once, with a side-effect-free RHS,
   when no statement between def and use writes a variable the RHS reads.
   `t = a + b; return t * 2` ≡ `return (a + b) * 2`. Chains fold transitively.
+  A field, an element or a membership test (`k in d`) also stays where it is when a statement in
+  between has an effect. A variable that nobody reads keeps its value as a statement if computing
+  it can fail (`t = xs[i]`, `t = a / b`).
   Hard parts: scoping cids per function, purity approximation, the
   no-intervening-write hazard check, determinism.
+  An assignment statement is only one kind of write (`variable_writes.rs`). Loop variables,
+  destructuring targets, names bound by a handler, `with` or `case`, `p := q` and `p++` inside an
+  expression, and variables passed by reference (`&p` in C, Go and Swift, `&mut p` in Rust) count
+  too, and so does any call once a closure or block of the function assigns the variable. The
+  value graph applies the same writes in evaluation order (`control/rebinding.rs`), so in
+  `while ((c = next()) && c != end)` the second `c` is the new one. `&p.f` passes a part of `p` and
+  does not count as a write of `p`. After `q = &p`, any later call may change `p`. A function whose
+  *named* inner function assigns its variables equals only one with the same code. Not seen yet: the
+  end of a block scope, where an inner `let p` counts as a write of the outer `p`.
+  A store to a variable that an earlier closure reads (`t.on(() => b); b = 2`) is an effect, also if
+  nothing reads the variable afterwards (`closure_reads.rs`).
 - **Stage 2 — statement-order canonicalization**
   Within a block, reorder data-independent statements into a canonical order
   (topological sort keyed by a deterministic structural hash). Converges code that
@@ -387,6 +419,13 @@ downstream value-graph.
   node, not the bare inner expression, so `f(*args)` does not fingerprint as `f(args)`
   (a spread changes the calling convention). A call carrying a spread has dynamic arity:
   the inline binding plan and the oracle fail closed on it (coevo series 7, S1).
+  The graph evaluates the operand under the marker, so `ys = a * 2; g(*ys)` and
+  `ys = a * 3; g(*ys)` stay apart too.
+
+  **Constructs without a graph form keep what they read.** A lambda, or a statement in value
+  position (a Rust `loop` that breaks with a value, a JS `f(y = x)`), is one node keyed by its
+  subtree with literals. Its arguments are the current values of the outer variables that it
+  mentions, because the subtree names those variables but not what they hold.
 
   **Keyword arguments bind by name, not position.** A Python `f(name=value)` lowers to
   a `KwArg` node carrying the keyword (the Ruby frontend already keeps the key in its
@@ -434,16 +473,21 @@ downstream value-graph.
   content-keyed identity, so two same-named helpers with different bodies keep
   distinct fingerprints at their call sites. This substrate also powers the [reinvented-helper containment channel](reinvented-helpers.md).
 
+  Callback bodies are read as a whole. Local assignments, returns and guarded returns become
+  one value; a body with any other statement becomes an opaque value that keeps its content and
+  the captured variables it reads.
+
 ## Track 2 — Algebraic expression canonicalization (E-graph)
 
 Generalize the current commutative-operand sort into a principled canonicalizer
 via bounded equality saturation over a fixed rule set:
 - associativity flattening (`a+(b+c)` → canonical n-ary sum); all-literal constant
-  folding (`2+3`→`5`). Identity elimination (`x+0`/`x*1`→`x`) is intentionally NOT done —
+  folding (`2+3`→`5`), except where the result does not fit in 64 bits. Identity elimination (`x+0`/`x*1`→`x`) is intentionally NOT done —
   unsound for non-number domains and untypeable here (the optimistic inference would
   self-justify it).
   negation normalization (De Morgan,
-  double-negation `!!x` cancelled only on Bool, equality negation, and order-comparison
+  double-negation `!!x` cancelled only on Bool or where the value is only tested, as in
+  `if`, equality negation, and order-comparison
   negation only after integer-domain proof);
   comparison-direction canonicalization; short-circuit `and`/`or` to the value-`Phi`.
   Distribution/factoring (e.g. `a*c+b*c -> (a+b)*c`) is applied only through the
@@ -527,6 +571,11 @@ index bases/subscripts, or a map/filter/reduce lambda over a statically non-empt
 plus field/index assignment target receivers/bases/subscripts, ternary conditions, and
 statically selected branches) with
 its handler. Richer exception control flow remains outside the oracle.
+Every other `try` keeps its structure in the value graph: handler effects and assignments sit
+behind an exception guard, a handler that falls through merges its variables with the normal
+path, and one marker value records what the body protects, so `try { a() } catch { b() }`,
+`a(); b()` and an error-swallowing empty handler stay apart. `finally` gets its own marker where
+the frontend tells it from a handler (Python and JS today).
 Field writes and reads evaluate their receiver before consulting or updating same-unit
 field state, so receiver errors propagate instead of falling through to a cached field
 value. Same-unit field state is keyed by proven receiver identity plus field name; today
@@ -536,6 +585,27 @@ when the same unit has written that receiver+field place; an unwritten field acc
 unsupported rather than invented. The value graph follows the same boundary:
 `this.x = v; return this.x` resolves the read to `v`, while an unproven field read stays
 field-shaped.
+A store under a branch condition keeps the earlier value on the other path, so
+`this.x = 0; if (c) this.x = v` equals `this.x = c ? v : 0` and differs from the conditional
+store alone. A store in a loop counts only if the loop ran.
+
+A value says what is computed, not when. Two rules add the "when" where it matters
+(`call_order.rs`, `held_reads.rs`):
+
+- **Calls without a contract.** A result held in a variable may move to its use only if the call
+  would run there exactly as often and before the same effects: `t = f(x); return t + 1` equals
+  `return f(x) + 1`, but `d = f(k); return c ? 1 : d` calls `f` more often than
+  `return c ? 1 : f(k)`. Otherwise the unit's fingerprint records the call's position. The second
+  run of an equal call is recorded too, and it is a different value when a variable holds the
+  first result (`a = q.pop(); b = q.pop()`).
+- **Reads of fields, elements, lengths and membership.** A variable that is read after an effect
+  shows that it was bound before it: `n = len(xs); xs.append(v); return n` differs from
+  `xs.append(v); return len(xs)`.
+
+Not covered: the order of two independent calls whose results are both held (`a = f(x);
+b = g(y)`), a read held across a call whose result is used (`n = self.x; t = f(self)`), and a
+read moved out of a loop whose body has effects. Functions that use unresolved names from outside
+are compared for these as well before they are `exact`; see [Clone types](clone-types.md).
 
 Out of scope (sound but not yet convergent, or genuinely hard): tree & mutual recursion
 (multiple / non-tail self-calls); list-tail catamorphisms `head ⊕ f(xs[1:])`, whose slice is
@@ -557,6 +627,34 @@ at 0 on empty or all-negative input; true `max(…)` does not). `nose verify` fl
 merge the moment 2-argument `min`/`max` became interpretable. Selection reductions now
 carry their seed; the seedless builtin forms (`max(xs)`, first-element-seeded `reduce`)
 stay 1-arg so they only converge with each other.
+
+More loop rules follow from the same principle, that whatever defines the result must
+reach the fingerprint:
+
+- A carried variable that the loop itself reads (its guard, an effect, or another variable's
+  update) gets a sink for its update, so `node = node.next` and `node = node.prev` differ. A
+  plain accumulator needs none.
+- A loop, `if` or `try` fingerprinted as a fragment also sinks the values it assigns when
+  nothing else in the fragment observes them. An assignment on one path keeps its condition,
+  because the variable may have a value from before the fragment. A value that the fragment
+  uses itself stays silent even if the function reads the variable again later: `t = load(x);
+  log(t)` equals `log(load(x))` as a fragment.
+- `ys[i]` is "each element of `ys`" only when `i` covers `ys`: it counts to `len(ys)`, to a bound
+  that the loop guard records, or to the length of an earlier array read together with `ys`
+  (`xs[i] * ys[i]`, which is what lets the loop converge with `zip`). The pointer-and-length
+  contract `(xs, n)` applies to C only.
+- Nested iterations over one source bind different elements: `a < b` in `for a in xs: for b in xs`
+  is not `a < a`.
+- `break` and `continue` skip the rest of the iteration for assignments too: a variable keeps the
+  value it had at the exit, so `if x == t: break; s += x` is not `s += x; if x == t: break`, and
+  a guard clause equals the `if`/`else` it stands for.
+- A result that does not use the element still depends on how often the loop runs, so it names what
+  is iterated: `for x in xs: n += 1` differs from the same loop over `ys` and equals
+  `len([x for x in xs])`. The same holds for a constant that is appended, returned or raised.
+- A variable that the loop only overwrites keeps its value from before the loop as an operand,
+  because the loop may not run: `last = None` and `last = 0` before `for x in xs: last = x` differ.
+  The loop variable itself follows this rule after the loop, except in C, Java, Rust and Swift,
+  where a `for … in` variable ends with its loop.
 
 ---
 
@@ -591,13 +689,20 @@ declaration block, as a sorted, domain-namespaced hash multiset:
   significant (`margin: 1px 2px` ≢ `2px 1px`);
 - the multiset is order-INdependent **across** declarations and excludes the selector,
   so a duplicated declaration block under different selectors is one exact family;
-- **cascade soundness:** a repeated property keeps the last, and when a shorthand and
-  one of its longhands co-occur (`margin` + `margin-top`) the rule is detected as
-  cascade-ambiguous (purely structurally — one property is a `prefix-` of another) and
-  an order-sensitive sequence hash is added, so a reorder that changes the computed
-  style cannot merge;
-- **at-rule context** (`@media (...)`) is folded in, so a conditional rule never merges
-  with an unconditional one;
+- **cascade soundness:** a repeated property keeps the last declaration, or the last
+  `!important` one. For two properties that set a common longhand the hash of their order
+  is added, so a reorder that changes the computed style cannot merge. Such pairs are
+  found by name (one property is a `prefix-` of the other) and by a small table of
+  shorthands, sides, and vendor prefixes (`border-top` + `border-color`, `font` +
+  `line-height`, `inset` + `top`); the order of all other declarations stays free;
+- **at-rule context** (`@media (...)`, `@page :first`) is folded in, so a conditional rule
+  never merges with an unconditional one;
+- **nested rules** each add a hash of their own, so declarations cannot move between the
+  rules of one `@media` block or the steps of one `@keyframes`. Where several rules share a
+  block, their selectors count up to a consistent renaming of classes and ids;
+- **value tokens** keep commas, string and URL text, and the case of names the author
+  chose (`--Foo`, `animation-name: Tan`). A preprocessor statement such as `@apply` counts
+  by its text;
 - every hash is mixed with a CSS domain tag, so a CSS fingerprint can never equal an
   imperative one (the cross-domain false-merge guard for the language-blind exact
   channel).
@@ -617,13 +722,18 @@ this scoped remainder instead of calling the whole computed-style surface proven
 of *computed style*: each `HtmlElement`'s fingerprint is a collision-resistant recursive
 DOM hash combining the lowercased tag, the attribute SET (order-independent — DOM
 attribute order is insignificant; a boolean attribute ≡ its empty-valued form, `class` is
-a token set), and the ORDERED child sequence (child order IS significant). Tag/structure,
+a token set), and the ORDERED child sequence (child order IS significant). A repeat or
+conditional block hashes its iterable or condition in sequence with its content.
+Tag/structure,
 child order, text, and attribute values stay distinct, so a content difference never
 merges; the multiset carries every descendant subtree hash so the structural `near`
 channel can score partial markup similarity. Markup LEAF VALUES (an `HtmlText` run, a
 CSS value token) abstract to a generic class in the *shape* tag (`node_tag`) so the near
 channel scores by structure — "the same component shell with different content" — while
-the exact value lives only in the declarative fingerprint. HTML and CSS hashes carry
+the exact value lives only in the declarative fingerprint. Conditions, iterables, component
+case, and the space between inline elements enter only the hash of the whole unit, and do not
+count towards its size; the subtree hashes that `near` compares leave them out. HTML and CSS
+hashes carry
 distinct domain tags, so the language-blind exact channel can never merge HTML with CSS or
 with imperative code.
 

@@ -1,3 +1,4 @@
+mod ambient_paths;
 mod baseline;
 mod baseline_comparison;
 mod cache;

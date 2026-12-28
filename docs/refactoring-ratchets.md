@@ -299,29 +299,22 @@ and behavior easier to reason about:
   semantic relationships that do not form a table. Collection membership,
   option defaulting, and cross-language map-default coordinates use this shared
   test vocabulary;
-- keep exact-fragment CLI fixture scanning and family-selection helpers outside
-  the oversized test body; shared exact-fragment test support now lives in
-  `nose-cli/tests/cli/exact_fragments/support.rs`;
+- keep exact-fragment scenarios as source text, not as Rust code: each file of
+  `nose-cli/tests/fixtures/exact_fragments/` groups the cases of one effect
+  shape, and `nose-cli/tests/cli/exact_fragments.rs` runs them all and describes
+  the format;
 - keep CLI integration-test temp-project setup shared; unique temp directories,
   fixture file writing, CLI failure diagnostics, and RAII cleanup live in
   `nose-cli/tests/cli/support.rs`,
   while domain-specific query helpers stay under their suite module;
-- keep Java `this` field exact-fragment scenarios together in their own CLI
-  test module; assignment, guarded branch, body, and fluent `return this`
-  fixtures now live in `nose-cli/tests/cli/exact_fragments/java_this_field.rs`;
-- keep ordered branch exact-fragment matrices grouped by effect shape; ordered
-  foreach-effect and mixed-effect branch fixtures now live in
-  `nose-cli/tests/cli/exact_fragments/ordered_effect_branches.rs`;
-- keep ordered conditional branch exact-fragment matrices grouped by control
-  shape; conditional-only fixtures now live in
-  `nose-cli/tests/cli/exact_fragments/ordered_conditional_branches.rs`, and
-  loop-plus-conditional fixtures live in
-  `nose-cli/tests/cli/exact_fragments/ordered_loop_conditional_branches.rs`;
 - turn oversized integration-test files into small suite roots plus domain-named
   modules, keeping each new module under the 600-line target;
 - keep CLI integration suites as thin roots that declare domain modules;
-  command-surface, exact-fragment, and semantic-idiom scenarios now live under
-  `nose-cli/tests/cli/{commands,exact_fragments,semantic_idioms}/`;
+  command-surface and semantic-idiom scenarios now live under
+  `nose-cli/tests/cli/{commands,semantic_idioms}/`;
+- keep two integration-test binaries: each one links the whole engine again, so
+  a new test file becomes a module of `cli`, which runs the built `nose`, or of
+  `equivalence`, which calls the library;
 - lower a file budget only in the same change that makes the corresponding
   design boundary clearer.
 

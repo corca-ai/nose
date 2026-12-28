@@ -1,13 +1,13 @@
 use super::*;
 
 pub(super) fn lower_func(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
-    // Collect this function's `global` declarations BEFORE lowering its body, so an
-    // assignment to a global-declared name can be recorded as a module rebind (#302).
+    // Collect this function's `global` and `nonlocal` declarations BEFORE lowering its body,
+    // so an assignment to such a name can be recorded as a rebind (#302).
     // The frame is scoped to this function — nested functions get their own.
     let is_async = crate::lower::node_has_child_kind(node, "async");
     let span = lo.span(node);
     let globals = collect_global_declarations(lo, node);
-    lo.global_decls.push(globals);
+    lo.global_decls.push(globals.into_iter().collect());
     let func = crate::lower::function_unit(lo, node, method, lower_params, |lo, b| {
         let body = lower_docstring_block(lo, b, false);
         if is_async {
@@ -70,12 +70,13 @@ pub(super) fn record_global_rebinds(lo: &mut Lowering, func: NodeId) {
 pub(super) fn assign_target_rebinds_global(
     lo: &Lowering,
     target: NodeId,
-    frame: &rustc_hash::FxHashSet<Symbol>,
+    frame: &crate::lower::OuterNames,
 ) -> bool {
     match lo.b.kind(target) {
         NodeKind::Var => {
-            matches!(lo.b.node(target).payload, Payload::Name(s) if frame.contains(&s))
+            matches!(lo.b.node(target).payload, Payload::Name(s) if frame.contains(s))
         }
+        NodeKind::Field => crate::lower::is_outer_place(lo, target),
         NodeKind::Seq => {
             lo.b.children(target)
                 .to_vec()
@@ -85,9 +86,8 @@ pub(super) fn assign_target_rebinds_global(
         _ => false,
     }
 }
-/// The names declared `global` anywhere in a function body, excluding nested function /
-/// lambda scopes (Python `global` is function-scoped). `nonlocal` rebinds an enclosing
-/// *local*, never a module function, so it is not collected.
+/// The names declared `global` or `nonlocal` anywhere in a function body, excluding nested
+/// function / lambda scopes (both are function-scoped).
 pub(super) fn collect_global_declarations(
     lo: &Lowering,
     func: TsNode,
@@ -102,7 +102,7 @@ pub(super) fn collect_global_declarations(
             // Do not descend into nested function/lambda scopes — they have their own
             // `global` frame.
             "function_definition" | "lambda" => continue,
-            "global_statement" => {
+            "global_statement" | "nonlocal_statement" => {
                 for child in semantic_named_children(n) {
                     if child.kind() == "identifier" {
                         out.insert(lo.sym(lo.text(child)));
@@ -150,7 +150,7 @@ fn plain_parameter(param: TsNode) -> bool {
         || param.kind() == "typed_parameter"
             && param
                 .child_by_field_name("name")
-                .or_else(|| param.named_child(0))
+                .or_else(|| first_semantic_named_child(param))
                 .is_some_and(|name| name.kind() == "identifier")
 }
 /// Dig the identifier name out of the various Python parameter node shapes.
@@ -159,9 +159,15 @@ pub(super) fn param_name<'a>(lo: &Lowering<'a>, p: TsNode<'a>) -> Option<&'a str
         "identifier" => Some(lo.text(p)),
         "typed_parameter" | "default_parameter" | "typed_default_parameter" => p
             .child_by_field_name("name")
-            .or_else(|| p.named_child(0))
-            .map(|n| lo.text(n)),
-        "list_splat_pattern" | "dictionary_splat_pattern" => p.named_child(0).map(|n| lo.text(n)),
-        _ => p.named_child(0).map(|n| lo.text(n)),
+            .or_else(|| first_semantic_named_child(p))
+            .and_then(|name| match name.kind() {
+                // `**options: Any`
+                "list_splat_pattern" | "dictionary_splat_pattern" => param_name(lo, name),
+                _ => Some(lo.text(name)),
+            }),
+        "list_splat_pattern" | "dictionary_splat_pattern" => {
+            first_semantic_named_child(p).map(|n| lo.text(n))
+        }
+        _ => first_semantic_named_child(p).map(|n| lo.text(n)),
     }
 }

@@ -98,6 +98,15 @@ pub(super) fn post_value_fingerprint_rejection(
         .then_some(ProductUnitAdmission::BelowSizeFloor)
 }
 
+/// The parts of a path that decide which units a file contributes. Cached units can be
+/// restored at another path only when these agree.
+pub fn unit_path_class(path: &str) -> [u8; 2] {
+    [
+        crate::generated_paths::is_bulk_dependency_path(path).into(),
+        is_test_path(path).into(),
+    ]
+}
+
 pub(crate) fn large_test_file(il: &Il) -> bool {
     // Check the integer first: almost every source file is below the cutoff, so ordinary query
     // traffic should not scan its path merely to reject this rare pathological-file gate.

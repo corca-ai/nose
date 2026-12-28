@@ -1,16 +1,14 @@
-use crate::lower::Lowering;
+use crate::lower::{first_named_non_comment, Lowering, TsNode};
 use nose_il::{DomainEvidence, EvidenceAnchor, EvidenceKind, Lang, NodeKind, TypeEvidenceKind};
-use tree_sitter::Node;
 
-pub(super) fn record(lo: &mut Lowering, param: Node) {
+pub(super) fn record(lo: &mut Lowering, param: TsNode) {
     if lo.lang != Lang::TypeScript {
         return;
     }
     let Some(annotation) = param.child_by_field_name("type") else {
         return;
     };
-    if annotation
-        .named_child(0)
+    if first_named_non_comment(annotation)
         .is_none_or(|ty| ty.kind() != "generic_type" || ty.has_error())
     {
         return;
@@ -53,29 +51,12 @@ fn key_annotation(text: &str) -> Option<(&str, DomainEvidence)> {
 
 // Type declarations, imports and generic parameters can shadow standard names,
 // including declarations after the function. Check the whole source tree.
-fn shadowed(lo: &Lowering, mut node: Node, name: &str) -> bool {
-    while let Some(parent) = node.parent() {
-        node = parent;
-    }
-    let mut cursor = node.walk();
-    loop {
-        let node = cursor.node();
-        if matches!(node.kind(), "identifier" | "type_identifier") && lo.text(node) == name {
-            let parent = node.parent().map(|p| p.kind()).unwrap_or("");
-            if !matches!(parent, "generic_type" | "new_expression") {
-                return true;
-            }
-        }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        loop {
-            if cursor.goto_next_sibling() {
-                break;
-            }
-            if !cursor.goto_parent() {
-                return false;
-            }
-        }
-    }
+fn shadowed(lo: &Lowering, node: TsNode, name: &str) -> bool {
+    let tree = node.tree();
+    let mut names = tree.of_kinds(["identifier", "type_identifier"]);
+    names.any(|at| {
+        let node = tree.node(at);
+        let parent = node.parent().map(|p| p.kind()).unwrap_or("");
+        lo.text(node) == name && !matches!(parent, "generic_type" | "new_expression")
+    })
 }

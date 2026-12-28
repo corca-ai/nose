@@ -16,4 +16,7 @@ mod lattice;
 mod ordering;
 mod references;
 mod selection;
+mod short_circuit;
 mod unary;
+
+pub(in crate::value_graph) use short_circuit::FailurePoint;

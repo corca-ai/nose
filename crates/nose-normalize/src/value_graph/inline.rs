@@ -19,15 +19,13 @@
 //! call-target facts; value-graph consumers only consume those facts through the semantic
 //! evidence facade.
 
+use super::pure_callable::{pure_callable_body, pure_callable_walk, INLINE_MAX_BODY_NODES};
 use super::*;
 use nose_il::{Lang, UnitKind};
 use nose_semantics::direct_function_call_target_span_at_call;
 
-/// Body-size ceiling (IL nodes) for an inline candidate — keeps per-call-site re-evaluation
-/// bounded; helpers worth inlining are small.
-const INLINE_MAX_BODY_NODES: u32 = 320;
 /// Nested-inline depth ceiling (cycles are excluded separately by the inline stack).
-pub(in crate::value_graph) const INLINE_MAX_DEPTH: usize = 3;
+const INLINE_MAX_DEPTH: usize = 3;
 
 /// A file-level inline candidate, computed ONCE per file by
 /// [`ValueFingerprintContext`] instead of per unit (the per-unit registry build
@@ -110,15 +108,7 @@ impl<'a> Builder<'a> {
         root: NodeId,
         required: &mut Vec<Symbol>,
     ) -> Option<NodeId> {
-        let &body = self.il.children(root).last()?;
-        let mut budget = INLINE_MAX_BODY_NODES;
-        if !self.pure_callable_walk(root, body, required, &mut budget) {
-            return None;
-        }
-        // `branch_returns` is the existing "every path ends in an explicit return"
-        // verdict (a return, a block ending in one, or an exhaustive if/else of them) —
-        // exactly the no-fall-off-the-end requirement value-only inlining needs.
-        self.branch_returns(body).then_some(body)
+        pure_callable_body(self.il, root, required)
     }
 
     /// Whether a function root passes the inline shape walk at all — the admission used
@@ -128,46 +118,8 @@ impl<'a> Builder<'a> {
         self.pure_callable_body(root, &mut Vec::new()).is_some()
     }
 
-    fn pure_callable_walk(
-        &self,
-        root: NodeId,
-        node: NodeId,
-        required: &mut Vec<Symbol>,
-        budget: &mut u32,
-    ) -> bool {
-        if *budget == 0 {
-            return false;
-        }
-        *budget -= 1;
-        match self.il.kind(node) {
-            NodeKind::Raw | NodeKind::Try | NodeKind::Throw | NodeKind::Break => false,
-            NodeKind::Func if node != root => false,
-            NodeKind::Var => {
-                if let Payload::Name(s) = self.il.node(node).payload {
-                    required.push(s);
-                }
-                true
-            }
-            _ => self
-                .il
-                .children(node)
-                .iter()
-                .all(|&c| self.pure_callable_walk(root, c, required, budget)),
-        }
-    }
-
     fn subtree_contains(&self, root: NodeId, needle: NodeId) -> bool {
-        let mut stack = vec![root];
-        let mut seen = FxHashSet::default();
-        while let Some(node) = stack.pop() {
-            if node == needle {
-                return true;
-            }
-            if seen.insert(node) {
-                stack.extend(self.il.children(node).iter().copied());
-            }
-        }
-        false
+        self.il.below(root).any(|node| node == needle)
     }
 
     /// Inline a call to a PURE registered function: bind its parameters to the caller-evaluated
@@ -184,6 +136,17 @@ impl<'a> Builder<'a> {
         env: &FxHashMap<u32, ValueId>,
     ) -> Option<ValueId> {
         let (root, target) = self.inline_target_for_call(call)?;
+        self.eval_inlined(root, &target, kids, env)
+    }
+
+    /// The value of the function `root` for the arguments of a call, whose parts are `kids`.
+    pub(in crate::value_graph) fn eval_inlined(
+        &mut self,
+        root: NodeId,
+        target: &InlineFunction,
+        kids: &[NodeId],
+        env: &FxHashMap<u32, ValueId>,
+    ) -> Option<ValueId> {
         if target.params.len() != kids.len().saturating_sub(1) {
             return None;
         }
@@ -201,7 +164,10 @@ impl<'a> Builder<'a> {
             fenv.insert(pc, v);
         }
         self.inline_stack.push(root);
-        let value = self.inline_eval_pure_body(target.body, &mut fenv);
+        let value = self.with_outside(|builder| {
+            builder.use_outside(root);
+            builder.inline_eval_pure_body(target.body, &mut fenv)
+        });
         self.inline_stack.pop();
         value
     }
@@ -213,22 +179,7 @@ impl<'a> Builder<'a> {
     ) -> Option<ValueId> {
         let kids = self.il.children(call).to_vec();
         let (root, target) = self.direct_async_function_target_for_call(call)?;
-        if target.params.len() != kids.len().saturating_sub(1) {
-            return None;
-        }
-        if self.inline_stack.len() >= INLINE_MAX_DEPTH || self.inline_stack.contains(&root) {
-            return None;
-        }
-        let plan = crate::call_args::keyword_arg_binding_plan(self.il, &target.params, &kids[1..])?;
-        let mut fenv: FxHashMap<u32, ValueId> = FxHashMap::default();
-        for (pc, arg) in plan {
-            let v = self.eval(arg, env);
-            fenv.insert(pc, v);
-        }
-        self.inline_stack.push(root);
-        let value = self.inline_eval_pure_body(target.body, &mut fenv);
-        self.inline_stack.pop();
-        value
+        self.eval_inlined(root, &target, &kids, env)
     }
 
     pub(in crate::value_graph) fn eval_direct_function_return_call(
@@ -238,22 +189,7 @@ impl<'a> Builder<'a> {
     ) -> Option<ValueId> {
         let kids = self.il.children(call).to_vec();
         let (root, target) = self.direct_function_return_target_for_call(call)?;
-        if target.params.len() != kids.len().saturating_sub(1) {
-            return None;
-        }
-        if self.inline_stack.len() >= INLINE_MAX_DEPTH || self.inline_stack.contains(&root) {
-            return None;
-        }
-        let plan = crate::call_args::keyword_arg_binding_plan(self.il, &target.params, &kids[1..])?;
-        let mut fenv: FxHashMap<u32, ValueId> = FxHashMap::default();
-        for (pc, arg) in plan {
-            let v = self.eval(arg, env);
-            fenv.insert(pc, v);
-        }
-        self.inline_stack.push(root);
-        let value = self.inline_eval_pure_body(target.body, &mut fenv);
-        self.inline_stack.pop();
-        value
+        self.eval_inlined(root, &target, &kids, env)
     }
 
     /// Evaluate an admitted callee body in the caller's builder behind a sink fence.
@@ -280,8 +216,12 @@ impl<'a> Builder<'a> {
         let facts_base = self.bound_order_facts.len();
         let contracts_base = self.contracts.len();
         let building_saved = std::mem::take(&mut self.building);
+        let shared_saved = std::mem::take(&mut self.shared_lists);
         let building_kind_saved = std::mem::take(&mut self.building_kind);
         let loop_recurrence_saved = self.loop_recurrence.take();
+        let captured_writes_saved = std::mem::take(&mut self.captured_writes);
+        let call_scope = self.enter_call_scope(body);
+        let reads = std::mem::take(&mut self.reads);
         self.inline_capture.push(InlineCaptureFrame {
             path_base,
             loop_depth_base: self.loop_depth,
@@ -290,14 +230,18 @@ impl<'a> Builder<'a> {
         });
 
         self.inline_process_body(body, fenv);
+        self.forget_past_loops();
+        self.settle_calls(None);
 
         let frame = self
             .inline_capture
             .pop()
             .expect("inline capture frame is balanced");
         self.building = building_saved;
+        self.shared_lists = shared_saved;
         self.building_kind = building_kind_saved;
         self.loop_recurrence = loop_recurrence_saved;
+        self.captured_writes = captured_writes_saved;
         self.path.truncate(path_base);
         self.bound_order_facts.truncate(facts_base);
 
@@ -314,6 +258,8 @@ impl<'a> Builder<'a> {
         } else {
             None
         };
+        self.leave_call_scope(call_scope, value.is_some());
+        self.reads = reads;
         if value.is_none() {
             // Roll back what the fence owns; interned nodes stay but are unreachable.
             self.sinks.truncate(sink_base);
@@ -504,7 +450,7 @@ impl<'a> Builder<'a> {
         let &body = self.il.children(boundary).first()?;
         let mut required_globals = Vec::new();
         let mut budget = INLINE_MAX_BODY_NODES;
-        if !self.pure_callable_walk(root, body, &mut required_globals, &mut budget) {
+        if !pure_callable_walk(self.il, root, body, &mut required_globals, &mut budget) {
             return None;
         }
         if !self.branch_returns(body) {

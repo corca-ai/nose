@@ -13,36 +13,12 @@ const LARGE_FILE_BLOCK_NODE_CUTOFF: usize = 5_000;
 
 pub(crate) fn block_units_for_file(il: &Il, opts: &crate::DetectOptions) -> bool {
     opts.block_units
-        && !is_bulk_dependency_path(&il.meta.path)
+        && !crate::generated_paths::is_bulk_dependency_path(&il.meta.path)
         && il.nodes.len() <= LARGE_FILE_BLOCK_NODE_CUTOFF
 }
 
 pub(crate) fn raw_il_is_empty_module(il: &Il) -> bool {
     il.units.is_empty() && il.kind(il.root) == NodeKind::Module && il.children(il.root).is_empty()
-}
-
-fn is_bulk_dependency_path(path: &str) -> bool {
-    let p = crate::test_paths::lowercase_path(path);
-    [
-        "vendor/",
-        "third_party/",
-        "third-party/",
-        "/deps/",
-        "node_modules/",
-        "/dist/",
-        "/build/",
-        "/external/",
-        ".min.",
-        ".pb.",
-        "_pb2",
-        ".g.dart",
-        ".d.ts",
-        "generated/",
-        "/gen/",
-        ".generated.",
-    ]
-    .iter()
-    .any(|m| p.contains(m))
 }
 
 /// Per-unit facts needed to ask whether the default product detector would admit an
@@ -148,7 +124,9 @@ pub fn default_product_oracle_fragment_candidates(
             shape_features: false,
             abstraction_witnesses: false,
             connected_witnesses: false,
+            defers_exact: false,
         },
+        deferred: None,
         parents: Some(&parents),
         facts: &facts,
         value_context: value_context.as_ref(),
@@ -171,7 +149,7 @@ pub fn default_product_oracle_fragment_candidates(
 
         let span = normalized_il.node(unit_root.root).span;
         let mut pre = Vec::new();
-        super::tree::collect_pre(normalized_il, unit_root.root, &mut pre);
+        super::tree::collect_pre(normalized_il, interner, unit_root.root, &mut pre);
         let syntactically_small = span.line_count() < opts.min_lines || pre.len() < opts.min_tokens;
         let pre_gate = PreValueFingerprintGate {
             kind: unit_root.kind,
@@ -184,14 +162,15 @@ pub fn default_product_oracle_fragment_candidates(
             large_test_file: false,
         };
         let pre_rejection = pre_value_fingerprint_rejection(pre_gate);
-        let exact_safe = exact_safe_for_unit(&ctx, unit_root.root, true);
+        let exact_safe = exact_safe_for_unit(&ctx, unit_root.root, unit_root.header, true);
 
         // The extraction bundle records only whether a pointer-length contract fired. The Lab
         // needs the actual coordinates, so rebuild this offline-only fragment fingerprint once
         // and assert it is the same product value before translating its coordinates.
-        let (mut value, contracts) = offline_fragment_fingerprint(
+        let (mut value, contracts) = nose_normalize::region_fingerprint_and_contracts(
             normalized_il,
             unit_root.root,
+            unit_root.header,
             interner,
             value_context.as_ref(),
         );
@@ -225,20 +204,6 @@ pub fn default_product_oracle_fragment_candidates(
         });
     }
     fragments
-}
-
-fn offline_fragment_fingerprint(
-    il: &Il,
-    root: NodeId,
-    interner: &Interner,
-    context: Option<&nose_normalize::ValueFingerprintContext>,
-) -> (Vec<u64>, Vec<(u32, u32)>) {
-    match context {
-        Some(context) => nose_normalize::value_fingerprint_and_contracts_with_context(
-            il, root, interner, context,
-        ),
-        None => nose_normalize::value_fingerprint_and_contracts(il, root, interner),
-    }
 }
 
 fn translate_fragment_contracts(

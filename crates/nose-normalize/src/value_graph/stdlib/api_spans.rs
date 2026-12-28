@@ -1,6 +1,16 @@
 use super::super::*;
 
 impl<'a> Builder<'a> {
+    /// False for a call without the evidence that every proof of a library call starts from.
+    pub(super) fn may_be_library_call(&self, value: ValueId) -> bool {
+        if !matches!(self.nodes[value as usize].op, ValOp::Call(_)) {
+            return true;
+        }
+        self.node_span[value as usize].is_some_and(|span| {
+            let mut records = self.il.evidence_anchored_at(span);
+            records.any(|record| matches!(record.kind, EvidenceKind::LibraryApi(_)))
+        })
+    }
     pub(in crate::value_graph) fn library_api_span_call(
         &self,
         value: ValueId,
@@ -44,11 +54,11 @@ impl<'a> Builder<'a> {
         }
     }
     fn source_call_receiver_span(&self, call_span: Span, callee_span: Span) -> Option<Span> {
-        self.il.nodes.iter().enumerate().find_map(|(idx, node)| {
+        self.il.nodes_spanning(call_span).find_map(|call| {
+            let node = self.il.node(call);
             if node.kind != NodeKind::Call || node.span != call_span {
                 return None;
             }
-            let call = NodeId(idx as u32);
             let callee = self.il.children(call).first().copied()?;
             if self.il.node(callee).span != callee_span {
                 return None;

@@ -34,7 +34,9 @@ pub(crate) use receiver_dependencies::{
     language_core_builtin_at_call, library_api_dependency_id_for_normalized_hof,
 };
 pub(crate) use registry::admitted_library_api_near_operation_for_call_record;
-pub use registry::admitted_library_api_result_domain_for_call_record;
+pub use registry::{
+    admitted_library_api_result_domain_for_call_record, library_api_contract_id_hash,
+};
 pub(in crate::library_api) use registry::{
     library_api_callee_contract_for_hash, library_api_contract_id_from_hash,
     library_api_contract_result_domain_for_arity, library_api_record_admitted_for_current_shape,

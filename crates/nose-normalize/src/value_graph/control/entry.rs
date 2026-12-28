@@ -8,17 +8,33 @@ impl<'a> Builder<'a> {
         self.build_unit_with_context(root, None);
     }
 
+    /// Room for about as many values as the source of `root` gives.
+    fn expect_values_of(&mut self, root: NodeId) {
+        let span = self.il.node(root).span;
+        let expected = (span.end_byte.saturating_sub(span.start_byte) as usize / 12).min(1 << 12);
+        self.nodes.reserve(expected);
+        self.vhash.reserve(expected);
+        self.unproven.reserve(expected);
+        self.vty.reserve(expected);
+        self.node_span.reserve(expected);
+        self.same_hash.reserve(expected);
+        self.intern.reserve(expected);
+    }
+
     pub(in crate::value_graph) fn build_unit_with_context(
         &mut self,
         root: NodeId,
         context: Option<&'a ValueFingerprintContext>,
     ) {
         let mut timer = ValueGraphBuildTimer::new(self.il, root);
+        self.unit_root = Some(root);
+        self.expect_values_of(root);
         self.param_domain.clear();
         self.seed_param_domains(root);
         self.seed_param_value_domains(root);
         timer.mark_seed();
         self.seed_immutable_bindings(root, context);
+        self.start_outside();
         timer.mark_immutable();
         match context {
             Some(context) => {
@@ -38,6 +54,9 @@ impl<'a> Builder<'a> {
         }
         timer.mark_inline();
         let mut env: FxHashMap<u32, ValueId> = FxHashMap::default();
+        // Sinks from here on hold what the unit leaves behind, not what it does in order.
+        let left_behind;
+        self.is_fragment = self.il.kind(root) != NodeKind::Func;
         match self.il.kind(root) {
             NodeKind::Func => {
                 // Seed parameters as inputs *by position*, so duplicate-named params
@@ -60,6 +79,7 @@ impl<'a> Builder<'a> {
                 }
                 self.recognize_value_default_returns();
                 self.recognize_existence_reduction();
+                left_behind = self.sinks.len();
             }
             NodeKind::Module | NodeKind::Block => {
                 // Class/other container unit. Two things make its data visible:
@@ -75,6 +95,7 @@ impl<'a> Builder<'a> {
                 //      fold its returns/effects into the container, so the class differs
                 //      exactly when its methods do.
                 self.process_container(root, &mut env);
+                left_behind = self.sinks.len();
                 let mut vals: Vec<ValueId> = env.values().copied().collect();
                 vals.sort_unstable();
                 vals.dedup();
@@ -83,11 +104,17 @@ impl<'a> Builder<'a> {
                 }
             }
             _ => {
+                for stmt in std::mem::take(&mut self.region_header) {
+                    self.process_stmt(stmt, &mut env);
+                }
                 self.process_stmt(root, &mut env);
+                left_behind = self.sinks.len();
+                self.sink_unobserved_assignments(&env);
             }
         }
         timer.mark_process();
         self.flush_fields();
+        self.finish_calls(left_behind);
         self.index_env.clear();
         timer.mark_finish(self.nodes.len(), self.sinks.len());
     }

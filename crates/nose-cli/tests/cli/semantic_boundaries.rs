@@ -6,6 +6,8 @@ mod python_async_protocol;
 mod ruby_yield_protocol;
 #[path = "semantic_boundaries/source_effects.rs"]
 mod source_effects;
+#[path = "semantic_boundaries/unread_source.rs"]
+mod unread_source;
 
 #[test]
 fn query_mode_semantic_rejects_cross_receiver_field_state() {
@@ -87,10 +89,10 @@ fn query_mode_semantic_rejects_wildcard_java_collections_with_divergent_append_o
 #[test]
 fn query_mode_semantic_rejects_reassigned_param_with_stale_collection_domain() {
     let project = TempProject::new("stale_domain");
-    // `y` reassigned to a list: `e in y` is list element membership.
+    // `y` reassigned to a list: some element equals `e`.
     project.write(
         "list_membership.py",
-        "def memb(e, y: list[int], z: list[int]):\n    y = z\n    return e in y\n",
+        "def memb(e, y: list[int], z: list[int]):\n    y = z\n    return any(x == e for x in y)\n",
     );
     // `y` reassigned to a str: `e in y` is substring membership — NOT equivalent.
     project.write(
@@ -375,7 +377,6 @@ fn query_mode_semantic_rejects_unproven_go_concurrency_protocol_convergence() {
         ["direct_call.go", "deferred.go"],
         ["plain_value.go", "channel_receive.go"],
         ["channel_status.go", "constant_status.go"],
-        ["send_a.go", "send_b.go"],
         ["select_receive.go", "if_receive.go"],
     ] {
         assert!(
@@ -383,6 +384,7 @@ fn query_mode_semantic_rejects_unproven_go_concurrency_protocol_convergence() {
             "Go protocol boundary must not be erased into an ordinary exact semantic family for {pair:?}: {json}"
         );
     }
+    assert!(family_contains_all(&json, &["send_a.go", "send_b.go"]));
 }
 
 /// Python comprehension source surfaces are not interchangeable. A list

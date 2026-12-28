@@ -31,11 +31,18 @@ mod idioms;
 mod interp;
 mod library_api_evidence;
 mod literals;
+mod markup_names;
 pub mod module_facts;
 mod recursion;
+mod state_reads;
+pub use state_reads::shows_when_read;
 mod value_graph;
+mod variable_writes;
 
-pub use commutative::{node_tag, node_tag_valued, subtree_hashes, valued_tree_hash};
+pub use commutative::{
+    node_tag, node_tag_valued, renamed_shape_tag, shape_tag, shape_tag_valued, subtree_hashes,
+    valued_tree_hash,
+};
 pub use interp::{
     behavior_equiv, behavior_has_sym, keyed_membership_value, run_unit, run_unit_observing_exit,
     run_unit_paths, run_unit_paths_diagnostic, run_unit_paths_diagnostic_with_module_strings,
@@ -43,22 +50,23 @@ pub use interp::{
     run_unit_paths_observing_exit_diagnostic_with_module_strings, Behavior, InterpreterBlocker,
     InterpreterBlockerFrame, PreparedInterpreter, UnitExit, Value, F64, MAX_SYM_BRANCH_SITES,
 };
+pub use markup_names::markup_reads_names;
 pub use value_graph::{
-    anchor_min_weight, containment_anchor_min_weight, value_anchors, value_fingerprint,
-    value_fingerprint_and_contracts, value_fingerprint_and_contracts_with_context,
-    value_fingerprint_contracts, value_fingerprint_lits, value_fingerprint_lits_anchors,
-    value_fingerprint_lits_anchors_laws, value_fingerprint_lits_anchors_laws_with_context,
-    value_fingerprint_lits_anchors_with_context, value_fingerprint_lits_with_context,
-    value_fingerprint_with_review, value_graph_opaque_census, Anchor, Anchors, FingerprintBundle,
-    FingerprintLawBundle, ReviewValueFingerprint, ValueFingerprintContext, ANCHOR_MIN_WEIGHT,
-    CONTAINMENT_ANCHOR_MIN_WEIGHT,
+    anchor_min_weight, containment_anchor_min_weight, region_fingerprint_and_contracts,
+    value_anchors, value_fingerprint, value_fingerprint_and_contracts,
+    value_fingerprint_and_contracts_with_context, value_fingerprint_contracts,
+    value_fingerprint_lits, value_fingerprint_lits_anchors, value_fingerprint_lits_anchors_laws,
+    value_fingerprint_lits_anchors_laws_with_context, value_fingerprint_lits_anchors_with_context,
+    value_fingerprint_lits_with_context, value_fingerprint_with_review, value_graph_opaque_census,
+    Anchor, Anchors, FingerprintBundle, FingerprintLawBundle, ReviewValueFingerprint,
+    UnitFingerprints, ValueFingerprintContext, ANCHOR_MIN_WEIGHT, CONTAINMENT_ANCHOR_MIN_WEIGHT,
 };
 pub use value_graph::{
-    bin_is_commutative, value_dag, FileReferents, ValueDag, VgNode, VgOp, VgReferent, VgSink,
-    VgSinkKind, VG_PROTOCOL_AWAIT,
+    bin_is_commutative, is_pure_callable, value_dag, FileReferents, ProtocolWords, ValueDag,
+    VgNode, VgOp, VgReferent, VgSink, VgSinkKind, VG_PROTOCOL_AWAIT,
 };
 
-use nose_il::{FileMeta, Il, IlBuilder, Interner, NodeId, NodeKind, Payload, Symbol, Unit};
+use nose_il::{FileMeta, Il, IlBuilder, Interner, NodeId, NodeKind, Payload, Unit};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Instant;
 
@@ -75,29 +83,23 @@ pub(crate) fn combine(a: u64, b: u64) -> u64 {
     (a.rotate_left(7) ^ b).wrapping_mul(SEED)
 }
 
-/// Copy a node from `old` into `b` with the given (already-rebuilt) children,
-/// preserving its kind/payload/span. The rebuild passes' identical "generic" node
-/// copy delegates here (the pass-specific part is only the child recursion).
-pub(crate) fn rebuild_like(b: &mut IlBuilder, old: &Il, old_id: NodeId, kids: &[NodeId]) -> NodeId {
-    let n = *old.node(old_id);
-    b.add(n.kind, n.payload, n.span, kids)
-}
-
 /// The `generic` node-copy method every rewrite pass needs verbatim: recurse into the
-/// children via the pass's own `go`, then [`rebuild_like`]. A macro rather than a trait
+/// children via the pass's own `go`, then copy the node. A macro rather than a trait
 /// because the body borrows the pass's `self.old` and `self.b` fields *disjointly* — which
 /// trait accessor methods can't express (they'd each borrow all of `self`) — while `go` is
 /// the only pass-specific part. Each pass writes `crate::rebuild_generic!();` in its impl.
 macro_rules! rebuild_generic {
     () => {
         fn generic(&mut self, old_id: NodeId) -> NodeId {
-            let child_count = self.old.children(old_id).len();
-            let mut kids = Vec::with_capacity(child_count);
-            for idx in 0..child_count {
-                let child = self.old.children(old_id)[idx];
-                kids.push(self.go(child));
+            let old = self.old;
+            let from = self.b.waiting();
+            for &child in old.children(old_id) {
+                let child = self.go(child);
+                self.b.wait(child);
             }
-            crate::rebuild_like(&mut self.b, self.old, old_id, &kids)
+            let node = old.node(old_id);
+            self.b
+                .add_with_waiting(from, node.kind, node.payload, node.span)
         }
     };
 }
@@ -110,39 +112,53 @@ pub(crate) use rebuild_generic;
 /// passes, which both need this exact per-scope summary before rewriting.
 pub(crate) fn collect_scope(
     il: &Il,
-    node: NodeId,
-    is_root: bool,
+    root: NodeId,
     defs: &mut FxHashSet<u32>,
     params: &mut FxHashSet<u32>,
     nested: &mut Vec<NodeId>,
 ) {
-    let mut pending = vec![(node, is_root)];
-    while let Some((node, is_root)) = pending.pop() {
-        let kind = il.kind(node);
-        if kind == NodeKind::Func && !is_root {
+    let inner = |node: NodeId| {
+        let is_inner = node != root && il.kind(node) == NodeKind::Func;
+        if is_inner {
             nested.push(node);
-            continue;
         }
-        if kind == NodeKind::Param {
-            if let Payload::Cid(c) = il.node(node).payload {
-                params.insert(c);
+        is_inner
+    };
+    for node in il.below_except(root, inner) {
+        match (il.kind(node), il.node(node).payload) {
+            (NodeKind::Param, Payload::Cid(cid)) => {
+                params.insert(cid);
             }
-        }
-        if kind == NodeKind::Assign {
-            if let Some(&lhs) = il.children(node).first() {
-                if il.kind(lhs) == NodeKind::Var {
-                    defs.insert(lhs.0);
-                }
+            (NodeKind::Assign, _) => {
+                let target = il.children(node).first();
+                defs.extend(
+                    target
+                        .filter(|&&it| il.kind(it) == NodeKind::Var)
+                        .map(|it| it.0),
+                );
             }
+            _ => {}
         }
-        pending.extend(il.children(node).iter().rev().map(|&child| (child, false)));
     }
+}
+
+/// Whether `node` holds a `continue` of the loop it stands in.
+pub(crate) fn continues_loop(il: &Il, node: NodeId) -> bool {
+    let inner = |node| {
+        matches!(
+            il.kind(node),
+            NodeKind::Loop | NodeKind::Lambda | NodeKind::Func
+        )
+    };
+    let mut nodes = il.below_except(node, inner);
+    nodes.any(|node| il.kind(node) == NodeKind::Continue)
 }
 
 /// Side-effect-free for normalization rewrites that move or drop expressions.
 pub(crate) fn is_pure(il: &Il, node: NodeId) -> bool {
     match il.kind(node) {
-        NodeKind::Call | NodeKind::HoF | NodeKind::Assign | NodeKind::Throw => false,
+        NodeKind::HoF | NodeKind::Assign | NodeKind::Throw => false,
+        NodeKind::Call | NodeKind::Raw => false,
         _ => il.children(node).iter().all(|&c| is_pure(il, c)),
     }
 }
@@ -153,11 +169,22 @@ pub(crate) fn is_pure(il: &Il, node: NodeId) -> bool {
 /// only in the `cid_names` they preserve (most clone `old.cid_names`; desugar resets to empty
 /// because it rewrites canonical ids), so that stays a caller-supplied argument.
 pub(crate) fn finalize_rebuild(
+    old: Il,
+    remap: &FxHashMap<u32, NodeId>,
+    builder: IlBuilder,
+    new_root: NodeId,
+) -> Il {
+    let mut out = rebuilt(&old, remap, builder, new_root);
+    out.take_over(old);
+    out
+}
+
+/// The new arena with the units of `old`, but without what `old` knows about the source.
+pub(crate) fn rebuilt(
     old: &Il,
     remap: &FxHashMap<u32, NodeId>,
     builder: IlBuilder,
     new_root: NodeId,
-    cid_names: Vec<Symbol>,
 ) -> Il {
     let units: Vec<Unit> = old
         .units
@@ -175,9 +202,7 @@ pub(crate) fn finalize_rebuild(
         path: old.meta.path.clone(),
         lang: old.meta.lang,
     };
-    let mut out = builder.finish(new_root, meta, units, cid_names);
-    (*out.evidence_mut()) = old.evidence.clone();
-    out
+    builder.finish(new_root, meta, units, Vec::new())
 }
 
 /// A control-flow terminator: a statement that unconditionally diverts control out of the
@@ -294,7 +319,7 @@ fn normalize_inner(il: &Il, interner: &Interner, opts: &NormalizeOptions) -> Il 
     timer.lap("api-evidence");
     call_target_evidence::run(&mut out, interner);
     timer.lap("call-target");
-    alpha::run(&mut out);
+    alpha::run(&mut out, interner);
     timer.lap("alpha");
     if opts.oracle {
         // Behavior-preserving structural core only — the soundness oracle reads this so it
@@ -306,21 +331,21 @@ fn normalize_inner(il: &Il, interner: &Interner, opts: &NormalizeOptions) -> Il 
     // (the oracle interprets the original recursion to validate this rewrite). First in the
     // phase, so the loops it emits flow through dataflow / cfg-norm / the value graph and
     // converge with hand-written iteration.
-    out = recursion::run(&out, interner);
+    out = recursion::run(out, interner);
     timer.lap("recursion");
     if opts.dataflow {
-        out = dataflow::run(&out);
+        out = dataflow::run(out, interner);
         timer.lap("dataflow");
     }
     if opts.dce {
-        out = dce::run(&out);
+        out = dce::run(out);
         timer.lap("dce");
     }
     if opts.cfg_norm {
-        out = cfg_norm::structure(&out, interner);
+        out = cfg_norm::structure(out, interner);
         timer.lap("cfg-structure");
     }
-    out = algebra::run(&out, interner);
+    out = algebra::run(out, interner);
     timer.lap("algebra");
     if opts.cfg_norm {
         cfg_norm::run(&mut out, interner);

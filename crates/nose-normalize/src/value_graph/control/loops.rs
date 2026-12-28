@@ -1,39 +1,15 @@
 use super::super::*;
+use super::loop_results::IteratedSource;
+use super::loop_updates::{guard_variables, CarriedUpdate};
+use crate::state_reads::iteration_has_effect;
+use crate::variable_writes::changed_variables;
+
+/// Holds the element of a loop without a variable (`for range xs`), which still iterates `xs`.
+pub(super) const NO_LOOP_VARIABLE: u32 = u32::MAX;
+
+type LoopBindings = (Vec<(u32, ValueId)>, FxHashSet<ValueId>, FxHashSet<u32>);
 
 impl<'a> Builder<'a> {
-    /// An ELEMENT-FREE effect under a loop is keyed by WHAT is iterated: wrap it
-    /// with the loop's canonical element source (`Elem(iterable)` — already
-    /// canonical across loop shapes, so `while i < len(xs)` and `for x in xs`
-    /// still converge; a bare `while cond` keys by its condition). Without this,
-    /// `for k in obj.keys(): log(MSG)` and `for v of arr: log(MSG)` fingerprint
-    /// identically — same effect, different iteration — the #210 for-in/for-of
-    /// false merge. Element-REFERENCING effects already differ via `Elem`, and
-    /// builder contributions never reach raw effect sinks, so the celebrated
-    /// builder ↔ comprehension convergences are untouched.
-    fn guard_element_free_loop_effects(
-        &mut self,
-        kind: LoopKind,
-        kids: &[NodeId],
-        pattern_bindings: &[(u32, ValueId)],
-        env: &mut FxHashMap<u32, ValueId>,
-        sink_start: usize,
-    ) {
-        // (`env` is the loop's OUTER frame, untouched by the body's env clone, so
-        // evaluating the guard here matches the loop-entry view.)
-        let guard = pattern_bindings.first().map(|&(_, v)| v).or_else(|| {
-            (kind != LoopKind::ForEach && kids.len() >= 2).then(|| self.eval(kids[0], env))
-        });
-        let Some(guard) = guard else { return };
-        let bot = self.sentinel_const(sentinel::BOTTOM);
-        for i in sink_start..self.sinks.len() {
-            let sink = self.sinks[i];
-            if !matches!(sink.kind, SinkKind::Effect) || self.refs_elem(sink.value) {
-                continue;
-            }
-            self.sinks[i].value = self.mk(ValOp::Phi, vec![guard, sink.value, bot]);
-        }
-    }
-
     pub(in crate::value_graph) fn process_loop(
         &mut self,
         stmt: NodeId,
@@ -47,28 +23,60 @@ impl<'a> Builder<'a> {
         // iteration), and a forward installed inside is invalid after. Clear on both edges.
         self.index_env.clear();
         self.loop_depth += 1;
+        let before = (env.clone(), self.reads.clone());
+        let (entry_sinks, entry_slot) = (self.sinks.len(), self.effect_slot);
         self.process_loop_inner(stmt, env);
+        let new = self.sinks.get(entry_sinks..).unwrap_or_default();
+        let mut leaves = new.iter().map(|sink| sink.kind);
+        if self.effect_slot != entry_slot
+            || leaves.any(|kind| matches!(kind, SinkKind::Return | SinkKind::Throw))
+        {
+            // What follows happens after all iterations, and only if the loop did not leave the
+            // function.
+            self.effect_slot = self.effect_slot.saturating_add(1);
+        }
+        self.hold_changed_reads((&before.0, &before.1), env);
         self.loop_depth -= 1;
         self.index_env.clear();
     }
 
-    fn process_loop_inner(&mut self, stmt: NodeId, env: &mut FxHashMap<u32, ValueId>) {
+    /// The value that decides whether the body runs at all: the element of a traversal, else the
+    /// loop's test.
+    fn loop_ran(
+        &mut self,
+        kind: LoopKind,
+        kids: &[NodeId],
+        pattern_bindings: &[(u32, ValueId)],
+        env: &FxHashMap<u32, ValueId>,
+    ) -> Option<ValueId> {
+        if let Some(&(_, element)) = pattern_bindings.first() {
+            return Some(element);
+        }
+        (kind != LoopKind::ForEach && kids.len() >= 2).then(|| self.eval(kids[0], env))
+    }
+
+    /// The kind, the parts and the body of a loop, unless it never runs.
+    fn loop_parts(
+        &self,
+        stmt: NodeId,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> Option<(LoopKind, Vec<NodeId>, NodeId)> {
         let kids = self.il.children(stmt).to_vec();
         let kind = match self.il.node(stmt).payload {
-            Payload::Loop(k) => k,
+            Payload::Loop(kind) => kind,
             _ => LoopKind::While,
         };
-        let body = match kids.last() {
-            Some(&b) => b,
-            None => return,
-        };
-        if kind == LoopKind::While
+        let body = *kids.last()?;
+        let never_runs = kind == LoopKind::While
             && kids.len() == 2
-            && self.loop_entry_condition_is_proven_false(kids[0], env)
-        {
-            return;
-        }
+            && self.loop_entry_condition_is_proven_false(kids[0], env);
+        (!never_runs).then_some((kind, kids, body))
+    }
 
+    fn process_loop_inner(&mut self, stmt: NodeId, env: &mut FxHashMap<u32, ValueId>) {
+        let Some((kind, kids, body)) = self.loop_parts(stmt, env) else {
+            return;
+        };
         // Discover the loop's *element source* so per-element computations converge
         // across loop shapes (the §AH representation axis):
         //   • `for pat in iterable`        → element is the pattern variable;
@@ -80,37 +88,21 @@ impl<'a> Builder<'a> {
         // set of values that play the role of an *index*. Any `C[idx]` for such an
         // `idx` is the element of `C`, so indexed iteration converges with value
         // iteration. Iteration variables are not accumulators.
-        let mut pattern_bindings: Vec<(u32, ValueId)> = Vec::new();
-        let mut index_vals: FxHashSet<ValueId> = FxHashSet::default();
-        let mut induction: FxHashSet<u32> = FxHashSet::default();
+        let entry_sinks = self.sinks.len();
+        let calls = self.call_point();
+        let (pattern_bindings, index_vals, induction) =
+            self.bind_loop_variables(kind, &kids, body, env);
 
-        match kind {
-            LoopKind::ForEach if kids.len() >= 3 => {
-                self.bind_foreach_loop_elements(&kids, env, &mut pattern_bindings, &mut index_vals);
-            }
-            _ => {
-                self.bind_conditional_loop_elements(
-                    &kids,
-                    body,
-                    env,
-                    &mut pattern_bindings,
-                    &mut index_vals,
-                    &mut induction,
-                );
-            }
-        }
+        let bound: Vec<ValueId> = pattern_bindings.iter().map(|&(_, v)| v).collect();
+        let outer_sources = self.enter_sources(&bound);
+        let outer_loop_sources = std::mem::replace(&mut self.loop_sources_from, outer_sources);
 
-        let (builder_cands, carried) = self.activate_loop_builders(body, env);
+        let (builder_cands, carried) = self.activate_loop_builders(stmt, body, env);
 
-        // Seed each loop-carried variable with a symbolic "previous iteration" value
-        // so the body expresses its update as a *recurrence* over `Loop(cid)`.
-        let mut body_env = env.clone();
-        let (loop_vals, loop_keys, loop_key_set) = self.seed_loop_carried(&carried, &mut body_env);
-        // Pattern/index bindings override the `Loop` placeholder for iteration vars.
+        let (mut body_env, recurrence) =
+            self.enter_loop_body(kind, &kids, &carried, &pattern_bindings, env);
+        let loop_vals = recurrence.loop_values.clone();
         let iter_vars: FxHashSet<u32> = pattern_bindings.iter().map(|&(c, _)| c).collect();
-        for &(cid, v) in &pattern_bindings {
-            body_env.insert(cid, v);
-        }
 
         // Every `C[idx]` for an index value `idx` is morally `Elem(C)`. Rewrite it
         // everywhere the body deposits values — the sinks it pushes (guard conditions,
@@ -120,16 +112,23 @@ impl<'a> Builder<'a> {
         // (List-builder vars were activated above, before `carried`, so a Go functional-append
         // builder is excluded from numeric recurrence seeding.)
         let sink_start = self.sinks.len();
-        let outer_recurrence = self.loop_recurrence.replace(LoopRecurrenceScope {
-            loop_values: loop_vals.clone(),
-            loop_keys,
-            loop_key_set,
-        });
+        let outer_recurrence = self.loop_recurrence.replace(recurrence);
         let pre_body_env = body_env.clone();
-        self.process_stmt(body, &mut body_env);
-        self.guard_element_free_loop_effects(kind, &kids, &pattern_bindings, env, sink_start);
-        self.loop_recurrence = outer_recurrence;
+        let outer_elements = std::mem::take(&mut self.nested_elements);
+        let before = self.values_before(&bound, env);
+        let outer_before = std::mem::replace(&mut self.before_loop, before);
+        let ran = self.loop_ran(kind, &kids, &pattern_bindings, env);
+        let fields = self.enter_loop_fields(body);
+        self.enter_loop_calls(ran);
+        self.process_iteration(body, &builder_cands, &mut body_env);
+        self.leave_loop_fields(ran, fields);
+        let scope = std::mem::replace(&mut self.loop_recurrence, outer_recurrence);
+        self.join_iteration_exits(scope.map_or_else(Vec::new, |s| s.exits), &mut body_env);
+        self.guard_element_free_loop_effects(ran, sink_start, &bound, calls);
         self.rewrite_loop_index_sinks(sink_start, &index_vals, &carried, &mut body_env);
+        self.leave_loop_calls();
+        let sources = self.iterated_sources(&pattern_bindings);
+        self.show_sources_of_sinks(sink_start, &sources, calls);
         let flag_break_reduction = self.detect_flag_break_reduction(
             body,
             &carried,
@@ -143,6 +142,7 @@ impl<'a> Builder<'a> {
             &index_vals,
             &body_env,
             &pattern_bindings,
+            &sources,
             env,
         );
 
@@ -155,16 +155,16 @@ impl<'a> Builder<'a> {
         // update is not a clean reduction, thread the raw recurrence (still better
         // than a bare opaque `Loop` value reaching the sinks).
         let mut reduction_cache = ReductionCache::default();
+        let mut updates = Vec::new();
+        let guard_cids = guard_variables(self.il, kind, &kids);
+        let tested = self.tested_values(kind, &kids, env);
         for &cid in &carried {
             let init = env.get(&cid).copied();
-            if let Some(v) = self.carried_special_value(
-                body,
-                cid,
-                flag_break_reduction,
-                init,
-                &pre_body_env,
-                &index_vals,
-            ) {
+            let flag = flag_break_reduction;
+            let special =
+                self.carried_special_value(body, cid, flag, init, &pre_body_env, &index_vals);
+            if let Some(v) = special {
+                let v = self.show_reduced_sources(v, &sources);
                 env.insert(cid, v);
                 continue;
             }
@@ -174,25 +174,77 @@ impl<'a> Builder<'a> {
             let Some(&newv) = body_env.get(&cid) else {
                 continue;
             };
-            let loopv = loop_vals[&cid];
-            let v = self.carried_recurrence_value(
+            // A place read before an effect of the same iteration.
+            let newv = self.held_value(cid, newv);
+            let (update, exit) = self.carried_values(
                 init,
                 newv,
-                loopv,
-                &pattern_bindings,
+                loop_vals[&cid],
+                (ran, &pattern_bindings),
+                &sources,
                 &mut reduction_cache,
             );
-            env.insert(cid, v);
+            updates.push(CarriedUpdate {
+                in_guard: guard_cids.contains(&cid),
+                placeholder: loop_vals[&cid],
+                seed: init,
+                value: update,
+                exit,
+            });
+            env.insert(cid, exit);
         }
+        if let Some(test) = ran.filter(|_| kind != LoopKind::ForEach && pattern_bindings.is_empty())
+        {
+            self.hold_condition_calls(calls, test);
+        }
+        self.leave_loop_variables(kind, &pattern_bindings, env);
+        self.leave_nested_loop(outer_elements, &sources);
+        self.leave_sources(outer_sources);
+        self.loop_sources_from = outer_loop_sources;
+        let entry = (entry_sinks, calls);
+        self.emit_live_loop_updates(&updates, &tested, entry, &builder_cands, env);
+        self.before_loop = outer_before;
+    }
+
+    /// The loop's pattern and index variables with their values, the values that act as an
+    /// index, and the induction variables.
+    fn bind_loop_variables(
+        &mut self,
+        kind: LoopKind,
+        kids: &[NodeId],
+        body: NodeId,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> LoopBindings {
+        self.use_loop_source_calls(kind, kids, env);
+        let mut pattern_bindings = Vec::new();
+        let mut index_vals = FxHashSet::default();
+        let mut induction = FxHashSet::default();
+        if kind == LoopKind::ForEach && kids.len() >= 3 {
+            self.bind_foreach_loop_elements(kids, env, &mut pattern_bindings, &mut index_vals);
+        } else {
+            self.bind_conditional_loop_elements(
+                kids,
+                body,
+                env,
+                &mut pattern_bindings,
+                &mut index_vals,
+                &mut induction,
+            );
+        }
+        (pattern_bindings, index_vals, induction)
     }
 
     fn activate_loop_builders(
         &mut self,
+        stmt: NodeId,
         body: NodeId,
         env: &FxHashMap<u32, ValueId>,
     ) -> (Vec<BuilderCandidate>, Vec<u32>) {
         let mut assigned = FxHashSet::default();
-        collect_assigned(self.il, body, &mut assigned);
+        changed_variables(self.il, self.interner, stmt, &mut assigned);
+        // Any call in the loop may run a closure that assigns them.
+        let captured = self.captured_writes.iter().copied();
+        assigned.extend(captured.filter(|cid| env.contains_key(cid)));
         // List-builder vars (incl. Go's `r = append(r, …)`, which makes `r` assigned) are
         // activated as builders, NOT seeded as numeric loop-carried recurrences — otherwise a
         // Go builder var would be both a `Loop` placeholder and a `Map` build and collapse. The
@@ -216,28 +268,46 @@ impl<'a> Builder<'a> {
         (builder_cands, carried)
     }
 
-    fn seed_loop_carried(
+    /// The environment that an iteration starts with.
+    fn enter_loop_body(
         &mut self,
+        kind: LoopKind,
+        kids: &[NodeId],
         carried: &[u32],
-        body_env: &mut FxHashMap<u32, ValueId>,
-    ) -> (FxHashMap<u32, ValueId>, FxHashMap<u32, u32>, FxHashSet<u32>) {
-        let mut loop_vals: FxHashMap<u32, ValueId> = FxHashMap::default();
-        let loop_key_base = self.next_loop_key_base;
-        let loop_key_count = u32::try_from(carried.len()).unwrap_or(u32::MAX);
-        self.next_loop_key_base = self
-            .next_loop_key_base
-            .wrapping_add(loop_key_count.saturating_add(1));
-        let mut loop_keys: FxHashMap<u32, u32> = FxHashMap::default();
-        let mut loop_key_set: FxHashSet<u32> = FxHashSet::default();
-        for (slot, &cid) in carried.iter().enumerate() {
-            let key = loop_key_base.wrapping_add(slot as u32);
-            loop_keys.insert(cid, key);
-            loop_key_set.insert(key);
-            let lv = self.mk(ValOp::Loop(key), vec![]);
-            loop_vals.insert(cid, lv);
-            body_env.insert(cid, lv);
+        pattern_bindings: &[(u32, ValueId)],
+        env: &mut FxHashMap<u32, ValueId>,
+    ) -> (FxHashMap<u32, ValueId>, LoopRecurrenceScope) {
+        // Seed each loop-carried variable with a symbolic "previous iteration" value
+        // so the body expresses its update as a *recurrence* over `Loop(cid)`.
+        let mut body_env = env.clone();
+        for cid in carried {
+            if let Some(value) = env.get(cid).copied() {
+                env.insert(*cid, self.held_value(*cid, value));
+            }
         }
-        (loop_vals, loop_keys, loop_key_set)
+        let (loop_values, loop_keys, loop_key_set) =
+            self.seed_loop_carried(kids, carried, &mut body_env);
+        // In all but the first iteration, the effects of the loop have happened.
+        let building: Vec<u32> = self.building.keys().copied().collect();
+        if kids
+            .iter()
+            .any(|&part| iteration_has_effect(self.il, part, &building))
+        {
+            self.end_calls();
+            self.pass_effect();
+        }
+        // Pattern/index bindings override the `Loop` placeholder for iteration vars.
+        body_env.extend(pattern_bindings.iter().copied());
+        if kind != LoopKind::ForEach && kids.len() >= 2 {
+            self.apply_nested_writes(kids[0], &mut body_env);
+        }
+        let recurrence = LoopRecurrenceScope {
+            loop_values,
+            loop_keys,
+            loop_key_set,
+            exits: Vec::new(),
+        };
+        (body_env, recurrence)
     }
 
     fn bind_foreach_loop_elements(
@@ -254,7 +324,12 @@ impl<'a> Builder<'a> {
             let cv = self.eval(c, env);
             let ix = self.idx(cv);
             index_vals.insert(ix);
-            for cid in self.pattern_cids(pat) {
+            let cids = self.pattern_cids(pat);
+            let paired = kids
+                .get(2)
+                .is_some_and(|&body| cids.iter().any(|&i| self.subscripts_with(body, c, i)));
+            self.set_index_paired(ix, paired);
+            for cid in cids {
                 pattern_bindings.push((cid, ix));
             }
         } else if self.il.kind(it) == NodeKind::Call
@@ -272,6 +347,11 @@ impl<'a> Builder<'a> {
                 let el = self.elem(cv);
                 index_vals.insert(ix);
                 if cids.len() >= 2 {
+                    let paired = kids.get(2).is_some_and(|&body| {
+                        mentioned_cids(self.il, body).contains(&cids[1])
+                            || self.subscripts_with(body, cnode, cids[0])
+                    });
+                    self.set_index_paired(ix, paired);
                     pattern_bindings.push((cids[0], ix));
                     pattern_bindings.push((cids[1], el));
                 } else if let Some(&only) = cids.first() {
@@ -288,8 +368,9 @@ impl<'a> Builder<'a> {
             // subset sum merges with the full sum — a soundness bug).
             let iv = self.eval(it, env);
             let e = self.elem(iv);
-            for cid in self.pattern_cids(pat) {
-                pattern_bindings.push((cid, e));
+            self.bind_parts(pat, e, pattern_bindings);
+            if pattern_bindings.is_empty() {
+                pattern_bindings.push((NO_LOOP_VARIABLE, e));
             }
         }
     }
@@ -322,8 +403,15 @@ impl<'a> Builder<'a> {
         *induction = induction_vars(self.il, body)
             .intersection(&cond_cids)
             .copied()
+            .filter(|&cid| induction_step(self.il, body, cid).is_some())
             .collect();
-        let iter_node = cond.and_then(|&c| self.loop_iterable(c, &*induction).map(|it| (it, None)));
+        let zero = self.int_const(0);
+        let counts_up = induction.iter().all(|cid| {
+            env.get(cid) == Some(&zero) && induction_step(self.il, body, *cid) == Some(1)
+        });
+        let iter_node = cond
+            .and_then(|&c| self.loop_iterable(c, &*induction, counts_up))
+            .map(|it| (it, None));
         let indexed_bound_loop = iter_node.or_else(|| {
             cond.and_then(|&c| {
                 self.indexed_bound_loop_iterable(c, body, &*induction)
@@ -341,11 +429,15 @@ impl<'a> Builder<'a> {
             // merges with the full sum — the while-loop analog of the range bug).
             Some((it, bound_guard)) if !induction.is_empty() => {
                 let cv = self.eval(it, env);
+                let mut covered = self.idx(cv);
+                let paired = induction.iter().any(|&i| self.subscripts_with(body, it, i));
+                self.set_index_paired(covered, paired);
                 if let Some((bound, cmp)) = bound_guard {
                     let bv = self.eval(bound, env);
                     if !self.full_pointer_length_contract(cmp, cv, bv) {
                         let gv = self.indexed_bound_guard(cmp, bv);
                         self.sinks.push(Sink::new(SinkKind::Cond, gv));
+                        covered = self.bound_idx(cmp, bv);
                     } else if let (Some(arr), Some(len)) = (self.input_key(cv), self.input_key(bv))
                     {
                         // The bound `n` was dropped as "length of the array" — record
@@ -353,18 +445,16 @@ impl<'a> Builder<'a> {
                         self.contracts.push((arr, len));
                     }
                 }
-                let zero = self.int_const(0);
                 for &i in &*induction {
                     let step = induction_step(self.il, body, i);
                     let start_zero = env.get(&i).is_some_and(|&s| s == zero);
                     if step == Some(1) && start_zero {
-                        let ix = self.idx(cv);
-                        index_vals.insert(ix);
-                        pattern_bindings.push((i, ix));
+                        index_vals.insert(covered);
+                        pattern_bindings.push((i, covered));
                     } else {
                         let start_val = env.get(&i).copied().unwrap_or(zero);
                         let step_val = self.int_const(step.unwrap_or(0).rem_euclid(1 << 24) as u32);
-                        let base = self.idx(cv);
+                        let base = covered;
                         let h = combine(
                             self.vhash[base as usize],
                             combine(
@@ -381,7 +471,11 @@ impl<'a> Builder<'a> {
             _ => {
                 induction.clear();
                 if let Some(&c) = cond {
-                    let cv = self.eval(c, env);
+                    let calls = self.call_point();
+                    let mut cv = self.eval(c, env);
+                    if self.calls_made_since(calls).next().is_some() {
+                        cv = self.guarded(cv);
+                    }
                     self.sinks.push(Sink::new(SinkKind::Cond, cv));
                 }
             }
@@ -395,6 +489,7 @@ impl<'a> Builder<'a> {
         carried: &[u32],
         body_env: &mut FxHashMap<u32, ValueId>,
     ) {
+        self.settle_loop_calls(carried, body_env);
         if !index_vals.is_empty() {
             let mut memo = FxHashMap::default();
             for idx in sink_start..self.sinks.len() {
@@ -407,6 +502,7 @@ impl<'a> Builder<'a> {
                     body_env.insert(cid, nv);
                 }
             }
+            self.rewrite_marker_indices(index_vals, &mut memo);
         }
     }
 
@@ -440,6 +536,7 @@ impl<'a> Builder<'a> {
         index_vals: &FxHashSet<ValueId>,
         body_env: &FxHashMap<u32, ValueId>,
         pattern_bindings: &[(u32, ValueId)],
+        sources: &[IteratedSource],
         env: &mut FxHashMap<u32, ValueId>,
     ) {
         // Finalize list builders: `r = []; for x: r.append(f(x))` → `r = Map(elem, f(x))`,
@@ -450,23 +547,13 @@ impl<'a> Builder<'a> {
         // `for x: for y: r.append(f(x,y))` converges with `[f(x,y) for x in xs for y in ys]`.
         for candidate in builder_cands {
             let c = candidate.cid;
-            if let Some(Some((mut contrib, guard))) = self.building.remove(&c) {
-                let map = if !index_vals.is_empty() {
+            if let Some(Some((mut contrib, mut guard))) = self.building.remove(&c) {
+                if !index_vals.is_empty() {
                     let mut memo = FxHashMap::default();
                     contrib = self.rewrite_indices(contrib, index_vals, &mut memo);
-                    match guard {
-                        Some(g) => {
-                            let g = self.rewrite_indices(g, index_vals, &mut memo);
-                            self.mk(ValOp::Hof(HoFKind::Map as u32), vec![contrib, g])
-                        }
-                        None => self.mk(ValOp::Hof(HoFKind::Map as u32), vec![contrib]),
-                    }
-                } else {
-                    match guard {
-                        Some(g) => self.mk(ValOp::Hof(HoFKind::Map as u32), vec![contrib, g]),
-                        None => self.mk(ValOp::Hof(HoFKind::Map as u32), vec![contrib]),
-                    }
-                };
+                    guard = guard.map(|g| self.rewrite_indices(g, index_vals, &mut memo));
+                }
+                let map = self.built_map(contrib, guard, sources);
                 env.insert(c, map);
             } else if let Some(&nested) = body_env.get(&c) {
                 if let Some(flat) = self.flat_map_builder_value(nested, pattern_bindings) {
@@ -502,43 +589,5 @@ impl<'a> Builder<'a> {
             }
         }
         None
-    }
-
-    fn carried_recurrence_value(
-        &mut self,
-        init: Option<ValueId>,
-        newv: ValueId,
-        loopv: ValueId,
-        pattern_bindings: &[(u32, ValueId)],
-        reduction_cache: &mut ReductionCache,
-    ) -> ValueId {
-        let loop_context: Vec<ValueId> = pattern_bindings.iter().map(|&(_, v)| v).collect();
-        match (
-            init,
-            self.as_loop_reduction_step(newv, loopv, &loop_context, reduction_cache),
-        ) {
-            (Some(init), Some((op, contrib))) => {
-                // Every loop reduction carries its seed. For folds the seed is
-                // the init operand; for selections (min/max) the seed CLAMPS the
-                // result — `best = 0; …max…` returns 0 on all-negative input,
-                // which true `max(…)` does not — so it is behavior-defining and
-                // must reach the fingerprint. The builtins build a seedless
-                // 1-arg `Reduce`, so they can never merge with a seeded loop.
-                self.mk(ValOp::Reduce(op), vec![init, contrib])
-            }
-            (init, _) => {
-                // A non-reduction loop-carried value still depends on its pre-loop
-                // SEED. The compact `Recurrence` key is the per-iteration update
-                // expression ONLY, so `acc = a` (a parameter seed, the loop returning
-                // `a + Σ`) collapsed onto `acc = 0` (returning `Σ`) — a false merge,
-                // since the two differ exactly by that seed. Re-key the recurrence on
-                // the seed as well so the seed reaches the fingerprint. (Clean
-                // reductions above already carry their `init`.)
-                match (init, self.nodes[newv as usize].op.clone()) {
-                    (Some(init), ValOp::Recurrence(h)) => self.mk(ValOp::Recurrence(h), vec![init]),
-                    _ => newv,
-                }
-            }
-        }
     }
 }

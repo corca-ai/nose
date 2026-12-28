@@ -4,34 +4,40 @@
 //! tags for alignment, and a **MinHash** signature for candidate generation.
 
 mod dags;
+mod deferred;
 mod features;
 mod fragments;
 mod gates;
 mod model;
+mod pairwise;
 mod product;
 mod roots;
 mod timing;
 mod tree;
+mod unproven;
 
+use crate::exact_policy::exact_value_rich;
 #[cfg(test)]
 pub(crate) use crate::exact_policy::EXACT_VALUE_MIN;
 use crate::fragment::{FragmentKind, ProofFacts};
-use crate::strict_exact::{strict_exact_safe_tree, StrictFacts};
+use crate::strict_exact::{outer_names, strict_exact_safe_tree, OuterNames, StrictFacts};
 pub use dags::unit_dags_at;
+use deferred::DeferredUnit;
+pub(crate) use deferred::{DeferredExact, Extracted, SharedValues};
 use features::{unit_minhash, unit_shape_features};
 #[cfg(test)]
 pub(crate) use fragments::exact_statement_fragment_root;
 use fragments::strict_exact_self_field_fragment_safe;
 pub(crate) use fragments::top_level_statement_fragment_context_safe;
 pub(crate) use gates::large_test_file;
-pub use gates::ProductUnitAdmission;
 use gates::{
     post_value_fingerprint_rejection, pre_value_fingerprint_rejection,
     skip_before_value_fingerprint, PreValueFingerprintGate,
 };
+pub use gates::{unit_path_class, ProductUnitAdmission};
 pub(crate) use model::abstraction_family_witness;
 pub use model::UnitFeat;
-use nose_il::{Il, Interner, NodeId, NodeKind, Payload, Span, UnitKind};
+use nose_il::{Il, Interner, NodeId, NodeKind, Payload, Span, UnitKind, UnreadDigest};
 use nose_semantics::ValueLaw;
 #[cfg(test)]
 pub(crate) use product::default_product_oracle_fragments;
@@ -41,16 +47,19 @@ pub use product::{
     default_product_value_fingerprint_context, ProductOracleFragment, ProductUnitAdmissionInput,
 };
 use roots::{collect_unit_roots, value_fingerprint_context_for_roots, UnitRoot};
+use std::cell::RefCell;
 use std::time::Instant;
 use timing::{UnitTimer, UnitTimingSample, UnitTimingSkipSample};
-use tree::collect_pre;
-pub(crate) use tree::{build_parent_index, subtree_spans_within};
+pub(crate) use tree::{build_parent_index, collect_pre, shape_children, subtree_spans_within};
+pub use unproven::retarget_units;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ExtractFeatures {
     pub(crate) shape_features: bool,
     pub(crate) abstraction_witnesses: bool,
     pub(crate) connected_witnesses: bool,
+    /// Whether the terms for `exact` may wait until the values of all files are known.
+    pub(crate) defers_exact: bool,
 }
 
 /// Per-file inputs shared by every unit extraction in [`extract`].
@@ -66,6 +75,8 @@ struct UnitExtractCtx<'a> {
     facts: &'a StrictFacts<'a>,
     value_context: Option<&'a nose_normalize::ValueFingerprintContext>,
     large_test_file: bool,
+    /// Collects the units whose terms for `exact` can wait. `None` computes them at once.
+    deferred: Option<&'a RefCell<Vec<DeferredUnit>>>,
 }
 
 /// A unit root that survived the size/semantic gates, with the semantic
@@ -76,6 +87,8 @@ struct GatedUnit {
     exact_safe: bool,
     value: Vec<u64>,
     review_value: Option<nose_normalize::ReviewValueFingerprint>,
+    unread: UnreadDigest,
+    outer: Option<OuterNames>,
     lits: Vec<u64>,
     returns: Vec<u64>,
     pure_single_return: bool,
@@ -89,7 +102,8 @@ struct GatedUnit {
     value_ms: Option<f64>,
 }
 
-/// Extract all units of `il` passing the size gates, with features computed.
+/// Extract all units of `il` passing the size gates, with features computed. With `defers`, the
+/// terms for `exact` of most units wait for [`Extracted::defer`].
 pub(crate) fn extract(
     il: &Il,
     interner: &Interner,
@@ -98,31 +112,7 @@ pub(crate) fn extract(
     min_tokens: usize,
     block_units: bool,
     features: ExtractFeatures,
-) -> Vec<UnitFeat> {
-    extract_with_context(
-        il,
-        interner,
-        seeds,
-        min_lines,
-        min_tokens,
-        block_units,
-        features,
-    )
-    .0
-}
-
-pub(crate) fn extract_with_context(
-    il: &Il,
-    interner: &Interner,
-    seeds: Option<&[u64]>,
-    min_lines: u32,
-    min_tokens: usize,
-    block_units: bool,
-    features: ExtractFeatures,
-) -> (
-    Vec<UnitFeat>,
-    Option<nose_normalize::ValueFingerprintContext>,
-) {
+) -> Extracted {
     // Frontend-tagged functions/methods/classes, and (when enabled) substantial
     // sub-function blocks (loops / ifs / try) plus exact-safe statement fragments.
     // The ceiling funnel showed ~56% of gold pairs have a region that is a
@@ -132,9 +122,10 @@ pub(crate) fn extract_with_context(
     // expression without expanding the fuzzy surface.
     let (roots, parents) = collect_unit_roots(il, interner, block_units);
     if roots.is_empty() {
-        return (Vec::new(), None);
+        return Extracted::default();
     }
 
+    let deferred = RefCell::default();
     let facts = StrictFacts::collect(il, interner);
     let value_context = value_fingerprint_context_for_roots(il, interner, roots.len());
     let (mut out, emitted_roots, unit_timer) = {
@@ -149,6 +140,7 @@ pub(crate) fn extract_with_context(
             facts: &facts,
             value_context: value_context.as_ref(),
             large_test_file: large_test_file(il),
+            deferred: features.defers_exact.then_some(&deferred),
         };
         let mut unit_timer = UnitTimer::new();
         let mut out = Vec::new();
@@ -164,7 +156,10 @@ pub(crate) fn extract_with_context(
     };
     if out.is_empty() {
         unit_timer.report_summary(&il.meta.path);
-        return (out, value_context);
+        return Extracted {
+            value_context,
+            ..Extracted::default()
+        };
     }
     let test_module_spans = test_context_spans(il, interner);
     for unit in &mut out {
@@ -173,8 +168,19 @@ pub(crate) fn extract_with_context(
             .any(|&(s, e)| s <= unit.start_line && unit.end_line <= e);
     }
     fill_called_helper_returns(il, interner, &mut out, &emitted_roots);
+    unproven::bind_units(&mut out);
     unit_timer.report_summary(&il.meta.path);
-    (out, value_context)
+    // Both have the order of the roots.
+    let mut places = emitted_roots.iter().enumerate();
+    let deferred = deferred.into_inner().into_iter().filter_map(|unit| {
+        let (at, _) = places.find(|(_, &root)| root == unit.root)?;
+        Some((at, unit))
+    });
+    Extracted {
+        units: out,
+        value_context,
+        deferred: deferred.collect(),
+    }
 }
 
 /// Record, on every unit that could be a containment CONTAINER (it has anchors), the
@@ -196,7 +202,13 @@ fn fill_called_helper_returns(
     let by_span: FxHashMap<(u32, u32), Vec<u64>> = units
         .iter()
         .filter(|u| matches!(u.kind, UnitKind::Function | UnitKind::Method))
-        .map(|u| ((u.start_line, u.end_line), u.returns.clone()))
+        .map(|u| {
+            // An unproven return never matches another unit, so it links nothing.
+            let unproven = u.review_value.as_ref().map_or(&[][..], |r| &r.unproven);
+            let proven = u.returns.iter().copied();
+            let returns = proven.filter(|hash| unproven.binary_search(hash).is_err());
+            ((u.start_line, u.end_line), returns.collect())
+        })
         .collect();
     if by_span.is_empty() {
         return;
@@ -256,8 +268,24 @@ pub(crate) fn test_context_spans(il: &Il, interner: &Interner) -> Vec<(u32, u32)
     spans
 }
 
-fn exact_safe_for_unit(ctx: &UnitExtractCtx<'_>, root: NodeId, exact_fragment: bool) -> bool {
-    strict_exact_safe_tree(ctx.il, ctx.interner, ctx.facts, root)
+fn exact_safe_for_unit(
+    ctx: &UnitExtractCtx<'_>,
+    root: NodeId,
+    header: &[NodeId],
+    exact_fragment: bool,
+) -> bool {
+    let safe = |&node: &NodeId| strict_exact_safe_tree(ctx.il, ctx.interner, ctx.facts, node);
+    if !header.iter().all(safe) {
+        return false;
+    }
+    // Two elements are compared as they are written.
+    if ctx.il.kind(root) == NodeKind::HtmlElement {
+        let parts = ctx.il.children(root).iter();
+        return parts
+            .filter(|&&part| ctx.il.kind(part) != NodeKind::Lit)
+            .all(safe);
+    }
+    safe(&root)
         || (exact_fragment
             && ctx.parents.is_some_and(|parents| {
                 strict_exact_self_field_fragment_safe(
@@ -284,22 +312,29 @@ fn bind_optional_fragment_control_identity(
 fn unit_fingerprints(
     ctx: &UnitExtractCtx<'_>,
     root: NodeId,
+    header: &[NodeId],
     fragment: Option<FragmentKind>,
-) -> (
-    nose_normalize::FingerprintLawBundle,
-    Option<nose_normalize::ReviewValueFingerprint>,
-) {
-    let (mut features, mut review) = nose_normalize::value_fingerprint_with_review(
+) -> nose_normalize::UnitFingerprints {
+    let mut found = nose_normalize::value_fingerprint_with_review(
         ctx.il,
         root,
+        header,
         ctx.interner,
         ctx.value_context,
     );
-    bind_optional_fragment_control_identity(ctx.il, root, fragment, &mut features.0);
-    if let Some(review) = &mut review {
+    bind_optional_fragment_control_identity(ctx.il, root, fragment, &mut found.features.0);
+    if let Some(review) = &mut found.review {
         bind_optional_fragment_control_identity(ctx.il, root, fragment, &mut review.values);
     }
-    (features, review)
+    found
+}
+
+/// A declarative unit (a CSS rule, an HTML element) is a `Block`, but unlike an imperative block
+/// its value fingerprint IS its meaning (the canonical declaration set), so — like a dense
+/// functional one-liner — it may pass the size gate on the `value.len() >= EXACT_VALUE_MIN` floor
+/// rather than the syntactic floor.
+fn is_declarative(il: &Il, root: NodeId) -> bool {
+    matches!(il.kind(root), NodeKind::CssRule | NodeKind::HtmlElement)
 }
 
 fn gate_unit(
@@ -309,19 +344,19 @@ fn gate_unit(
 ) -> Option<GatedUnit> {
     let UnitRoot {
         root,
+        header,
         kind,
-        name: _,
         origin,
         fragment_kind,
+        ..
     } = unit_root;
     let exact_fragment = fragment_kind.is_some();
     let unit_start = unit_timer.start();
     let span = ctx.il.node(root).span;
     let lines = span.line_count();
-
     let pre_start = unit_timer.start();
     let mut pre = Vec::new();
-    collect_pre(ctx.il, root, &mut pre);
+    collect_pre(ctx.il, ctx.interner, root, &mut pre);
     let pre_ms = UnitTimer::elapsed(pre_start);
     let skip = |unit_timer: &mut UnitTimer, safe_ms: Option<f64>, value_ms: Option<f64>| {
         unit_timer.report_skip(UnitTimingSkipSample {
@@ -337,11 +372,7 @@ fn gate_unit(
         });
     };
 
-    // A declarative unit (a CSS rule; HTML element later) is a `Block`, but unlike an
-    // imperative block its value fingerprint IS its meaning (the canonical declaration
-    // set), so — like a dense functional one-liner — it may pass the size gate on the
-    // `value.len() >= EXACT_VALUE_MIN` floor below rather than the syntactic floor.
-    let declarative = matches!(ctx.il.kind(root), NodeKind::CssRule | NodeKind::HtmlElement);
+    let declarative = is_declarative(ctx.il, root);
     let syntactically_small = lines < ctx.min_lines || pre.len() < ctx.min_tokens;
     if skip_before_value_fingerprint(PreValueFingerprintGate {
         kind,
@@ -358,7 +389,7 @@ fn gate_unit(
     }
 
     let safe_start = unit_timer.start();
-    let exact_safe = exact_safe_for_unit(ctx, root, exact_fragment);
+    let exact_safe = exact_safe_for_unit(ctx, root, header, exact_fragment);
     let safe_ms = UnitTimer::elapsed(safe_start);
 
     if exact_fragment && !exact_safe {
@@ -370,17 +401,13 @@ fn gate_unit(
     // literal-only multiset for data-table detection. Computed before the size
     // gate so the gate can consult semantic richness (below).
     let value_start = unit_timer.start();
-    let (
-        (
-            value,
-            lits,
-            returns,
-            anchors,
-            semantic_laws,
-            (pure_single_return, cond_sinks, used_length_contract),
-        ),
-        review_value,
-    ) = unit_fingerprints(ctx, root, fragment_kind);
+    let nose_normalize::UnitFingerprints {
+        features,
+        review: review_value,
+        unused_params,
+        outside,
+    } = unit_fingerprints(ctx, root, header, fragment_kind);
+    let (mut value, lits, returns, anchors, semantic_laws, sinks) = features;
     let value_ms = UnitTimer::elapsed(value_start);
 
     // Size gate. A short unit normally isn't a meaningful clone — EXCEPT a
@@ -413,17 +440,26 @@ fn gate_unit(
         skip(unit_timer, safe_ms, value_ms);
         return None;
     }
+    let known = pairwise::Known::new(
+        (&unused_params, &outside),
+        exact_safe,
+        pre.len(),
+        &review_value,
+    );
+    let (unread, outer) = pairwise::conditions(ctx, &unit_root, &known, &mut value);
     Some(GatedUnit {
         span,
         pre,
         exact_safe,
         value,
         review_value,
+        unread,
+        outer,
         lits,
         returns,
-        pure_single_return,
-        cond_sinks,
-        used_length_contract,
+        pure_single_return: sinks.0,
+        cond_sinks: sinks.1,
+        used_length_contract: sinks.2,
         anchors,
         semantic_laws,
         unit_start,
@@ -440,6 +476,7 @@ fn extract_unit(
 ) -> Option<UnitFeat> {
     let UnitRoot {
         root: _,
+        header: _,
         kind,
         name: uname,
         origin,
@@ -451,6 +488,8 @@ fn extract_unit(
         exact_safe,
         value,
         review_value,
+        unread,
+        outer,
         lits,
         returns,
         pure_single_return,
@@ -534,6 +573,8 @@ fn extract_unit(
         semantic_laws,
         semantic_pack_near_protocols: Vec::new(),
         exact_safe,
+        unread,
+        outer,
         fragment_kind,
         proof_facts,
     })

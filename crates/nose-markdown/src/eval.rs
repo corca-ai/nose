@@ -100,7 +100,7 @@ fn build(
 }
 
 fn rel_score(model: &CorpusModel, fps: &[Fingerprint], i: usize, j: usize) -> (f64, f64, f64) {
-    let cos = model.tfidf_cosine_at(fps, i, j);
+    let cos = model.tfidf_cosine_at(i, j);
     let cont = fingerprint::containment(&fps[i].shingles, &fps[j].shingles);
     let common = model.commonness(&fps[i], &fps[j]);
     let rel = if cont >= 0.8 && cont > cos { cont } else { cos };
@@ -168,6 +168,8 @@ pub fn evaluate(scored: &[ScoredPair], golden: &Golden) -> Metrics {
     let (mut pos, mut neg, mut cand_hit_pos, mut total_pos) = (0usize, 0usize, 0usize, 0usize);
     for g in &golden.pairs {
         let s = score_of.get(&key(&g.a, &g.b)).copied().unwrap_or(0.0);
+        // Two identical pairs differ in the last bits, which must not rank them.
+        let s = (s * 1e9).round() / 1e9;
         xs.push(s);
         ys.push(g.label as u8);
         if g.label {
@@ -232,49 +234,46 @@ fn roc_auc(scores: &[f64], labels: &[u8]) -> f64 {
     (sum_pos - npos as f64 * (npos as f64 + 1.0) / 2.0) / (npos as f64 * nneg as f64)
 }
 
-fn average_precision(scores: &[f64], labels: &[u8]) -> f64 {
+/// True and false positives accepted at each distinct score, from the highest down. Pairs with
+/// one score are accepted together: their order in the golden file says nothing.
+fn accepted_by_score(scores: &[f64], labels: &[u8]) -> Vec<(f64, f64)> {
     let mut idx: Vec<usize> = (0..scores.len()).collect();
     idx.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+    let (mut tp, mut fp) = (0.0, 0.0);
+    idx.chunk_by(|&a, &b| scores[a] == scores[b])
+        .map(|tied| {
+            let positives = tied.iter().filter(|&&i| labels[i] == 1).count();
+            tp += positives as f64;
+            fp += (tied.len() - positives) as f64;
+            (tp, fp)
+        })
+        .collect()
+}
+
+fn average_precision(scores: &[f64], labels: &[u8]) -> f64 {
     let npos = labels.iter().filter(|&&l| l == 1).count();
     if npos == 0 {
         return f64::NAN;
     }
-    let (mut tp, mut fp, mut ap, mut prev_recall) = (0.0, 0.0, 0.0, 0.0);
-    for &i in &idx {
-        if labels[i] == 1 {
-            tp += 1.0;
-        } else {
-            fp += 1.0;
-        }
+    let (mut ap, mut prev_recall) = (0.0, 0.0);
+    for (tp, fp) in accepted_by_score(scores, labels) {
         let recall = tp / npos as f64;
-        let precision = tp / (tp + fp);
-        ap += (recall - prev_recall) * precision;
+        ap += (recall - prev_recall) * (tp / (tp + fp));
         prev_recall = recall;
     }
     ap
 }
 
 fn recall_at_precision(scores: &[f64], labels: &[u8], min_prec: f64) -> f64 {
-    let mut idx: Vec<usize> = (0..scores.len()).collect();
-    idx.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
     let npos = labels.iter().filter(|&&l| l == 1).count();
     if npos == 0 {
         return f64::NAN;
     }
-    let (mut tp, mut fp, mut best) = (0.0, 0.0, 0.0);
-    for &i in &idx {
-        if labels[i] == 1 {
-            tp += 1.0;
-        } else {
-            fp += 1.0;
-        }
-        let precision = tp / (tp + fp);
-        let recall = tp / npos as f64;
-        if precision >= min_prec && recall > best {
-            best = recall;
-        }
-    }
-    best
+    accepted_by_score(scores, labels)
+        .into_iter()
+        .filter(|(tp, fp)| tp / (tp + fp) >= min_prec)
+        .map(|(tp, _)| tp / npos as f64)
+        .fold(0.0, f64::max)
 }
 
 #[cfg(test)]
@@ -342,6 +341,17 @@ mod tests {
         assert_eq!(m.negatives, 1);
         assert!((m.roc_auc - 1.0).abs() < 1e-9, "roc={}", m.roc_auc);
         assert!((m.candidate_recall - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn tied_scores_rank_together() {
+        let scores = [1.0, 1.0, 0.5];
+        for labels in [[1, 0, 1], [0, 1, 1]] {
+            let expected = 0.5 * 0.5 + 0.5 * (2.0 / 3.0);
+            assert!((average_precision(&scores, &labels) - expected).abs() < 1e-9);
+            assert_eq!(recall_at_precision(&scores, &labels, 0.6), 1.0);
+            assert_eq!(recall_at_precision(&scores, &labels, 0.7), 0.0);
+        }
     }
 
     /// Precision regression gate on the committed multi-domain docs golden (the representative,

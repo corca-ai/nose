@@ -2462,3 +2462,160 @@ default surface and budget twenty stay unchanged. New, missing and over-budget
 relations still fail. The checker regression tests cover line/byte movement,
 same-span content edits, owner/witness/scope changes, reordered and added copies,
 incomplete provenance, ambiguity, baseline tampering and legacy compatibility.
+
+## Detector corrections and the reviewed baseline (2026-12-24)
+
+The bug-fix pass on 2026-12 changes what the detector reads: loops, assignments
+to outer variables, scopes, literals and calls that used to be dropped or merged
+now take part in the comparison. The four combinations of binary and source
+separate detector change from new code (`near`, minimum value forty, default
+surface):
+
+| binary | old source (`26f681b8`) | new source |
+|---|---|---|
+| old (`26f681b8`) | 18 | 23 |
+| new | 31 | 35 |
+
+Thirteen of the seventeen additional relations are therefore older code that the
+corrected detector now relates. Examples are the binary-expression lowering of
+Java and JavaScript, the operator lowering shared by C, Java and Ruby, and
+parallel test cases in `nose-semantics`. The rest comes with the new source, for
+example the assignment lowering of C and Java. The per-language frontends stay
+separate for the reasons recorded above.
+
+The largest relation joins whole `impl Builder` blocks that each contain the same
+stack walk over the value graph. The shared part is real, but its value is that of
+the whole blocks. It is a ranking weakness of container-sized units that the old
+binary shows too, not a reviewed extraction candidate.
+
+The budget moves from twenty to thirty-five to match the reviewed set. New,
+missing and over-budget relations still fail.
+
+## Names by class and the reviewed baseline (2026-12-24)
+
+`near` now compares the names of called functions, members and types by class, as
+it always did for literals. The four combinations of binary and source, with the
+settings of the previous section:
+
+| binary | source before the change | new source |
+|---|---|---|
+| before the change | 31 | 35 |
+| new | 42 | 48 |
+
+The new code adds no relation of its own under the old binary's thirty-five. Of the
+fourteen relations that are new in the baseline, ten join test helpers or fixtures,
+for example the evidence builders for one library API each and the string prefix
+fixtures. Four are production code:
+
+- the `lower` entry points of five frontends, separate for the reasons recorded above;
+- the `Builder` blocks with a walk over the value graph, now with one more member;
+- a part shared by `collections/elements.rs` and `control/returns.rs`, from the same walk;
+- the statement walks of seven normalization passes, which rebuild a tree and differ in what
+  they do at each node.
+
+The value-graph walk is a real copy and stays the first extraction candidate. The
+budget moves from thirty-five to forty-eight to match the reviewed set. New,
+missing and over-budget relations still fail.
+
+## When a value is read and stored (2026-12-25)
+
+Exact claims now also compare when a value is read, stored or changed. In the repository's own code
+this ends thirteen relations of the reviewed set and shows eight others. All eight join code that
+was there before:
+
+- the value-graph walks, in three relations instead of three others, with other representatives;
+- the statement walks of the normalization passes, without `recursion.rs`;
+- the two pack registries and the two field-state modules, which were reviewed as part of
+  neighboring relations;
+- a walk shared by `verify_census.rs` and `value_dag.rs`, and one pair of test helpers.
+
+None is a new copy, and the value-graph walk stays the first extraction candidate. The budget moves
+from forty-eight down to forty-three to match the reviewed set. New, missing and over-budget
+relations still fail.
+
+## Calls, waits and unpacking in exact claims (2026-12-25)
+
+nose now models calls on any value, `await`, `yield`, `?` and the parts that a loop takes its
+elements apart into. In the repository's own code this first ended three relations of the reviewed
+set and showed seven others. Three of the seven were removed: the small dispatch functions of the
+exact fragments share the statements of a short block, the readers of a sequence tag share one
+function, and value-graph builders come from one constructor. The other four join code that was
+there before:
+
+- the two `lower_expr_rest` tables of Java and JavaScript, with another shared part;
+- the two registries of Java factories, the comparison patterns of `selection.rs` and
+  `reductions.rs`, and the call evaluation of the interpreter.
+
+None is a new copy. The budget moves from forty-three to forty-four to match the reviewed set. New,
+missing and over-budget relations still fail.
+
+## Names by their meaning in exact claims (2026-12-26)
+
+nose now looks up what an outer name stands for before it claims `exact`. In the repository's own
+code one reviewed relation gets another content fingerprint: the two registries of Java factories
+now first ask whether a node can be a library call at all. Its members and its shared part stay the
+same. A new copy of a tree walk in the exact check was removed. The budget stays at forty-four. New,
+missing and over-budget relations still fail.
+
+## Tests as tables and fixtures (2026-12-26)
+
+The exact-fragment tests became source fixtures, the provenance tests of library evidence share one
+check, and macros declare the builders of evidence records. This ends five reviewed relations of test
+code. Two relations of product code ended or changed as well: the evaluation of calls in the
+interpreter, and the collectors of bound names, which now also include the one of alpha-renaming.
+Five others show up in their place:
+
+- the builders of Java records with an arity, two dependency tests of evidence resolution, and two
+  groups of small frontend tests, all of them older code that was hidden behind larger relations;
+- the four lines that read the name of a variable in the exact check, an idiom with nothing to
+  extract.
+
+The collectors of bound names are the first candidate for one shared walk. The budget moves from
+forty-four down to forty-three to match the reviewed set. New, missing and over-budget relations
+still fail.
+
+## Effects by their place in exact claims (2026-12-26)
+
+The search for values inside another value now looks only where they can be, so its loop differs from
+the other walks over the value graph. That ends one reviewed relation of product code. The four
+lines that read the name of a variable in the exact check keep their members and get another content
+fingerprint. The budget moves from forty-three down to forty-two to match the reviewed set. New,
+missing and over-budget relations still fail.
+
+## Failures, names and order in exact claims (2026-12-27)
+
+What can fail and when, and which name a variable has, are now part of the values that nose compares.
+So the values of its own code changed as well: fifteen reviewed relations ended or have another
+content fingerprint, and twenty-three show up. By their members:
+
+- one for one, the same places with another shared part, such as `lower_assignment` of C and Java,
+  the loaders of change witnesses, and the null check in the exact facts;
+- larger relations that fell apart into smaller ones, such as the walks that collect bound names and
+  the statement lowering of C, Java, JavaScript, Go and Rust;
+- two of new code: `failures` and the search for what a function asks for null walk the same trees
+  as other code in `call_order`. One list of the nodes of a unit would end both.
+
+No other relation has a place in code that is new. The budget moves from forty-two up to fifty to
+match the reviewed set, which is more than before. New, missing and over-budget relations still fail.
+
+## Shared walks and lowerings (2026-12-27)
+
+Many passes had a tree walk of their own, since the IL offered none. `Il::below` and the methods next
+to it now answer what is inside a node, with or without the functions there, and `values_below` does
+the same for the value graph. The C, Java and Ruby frontends use the lowering of `a += b` that others
+already shared, and all frontends share the ones of `return` and `throw`, of an expression that only
+wraps another one, and of a sequence. This ends twelve reviewed relations of product code, among them
+the two of new code above, and no new one shows up. The budget moves from fifty down to thirty-eight
+to match the reviewed set. New, missing and over-budget relations still fail.
+
+What is left between the frontends are tables that say how each language spells a construct. Walks
+over the value graph with a stop condition of their own stay as they are.
+
+## Outside definitions and effects of expressions (2026-12-27)
+
+What a unit uses from outside now has a part in its values, and one place says what running an
+expression can do. Two reviewed relations about collection factories ended. The pair of pack
+registries is now shown as the two types instead of a type and one method. One relation of old code
+shows up: `lower_unary` of C, Java and Ruby, each a table of how the language spells its operators.
+The budget moves from thirty-eight to thirty-seven to match the reviewed set. New, missing and
+over-budget relations still fail.

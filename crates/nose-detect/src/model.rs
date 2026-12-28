@@ -26,15 +26,33 @@ impl EnclosingUnit {
     }
 }
 
+/// The lines of a copied run without the header of the function it starts with.
+#[derive(Clone)]
+pub struct CopiedBody {
+    pub start_line: u32,
+    pub end_line: u32,
+    pub span_lines: u32,
+    pub source_region: Option<nose_il::SourceRegion>,
+    pub enclosing_unit: Option<EnclosingUnit>,
+}
+
 #[derive(Serialize, Clone)]
 pub struct Loc {
     pub file: String,
+    /// The path that test and generated-code conventions judge, where `file` also names
+    /// directories above the analyzed root.
+    #[serde(skip)]
+    pub convention_path: Option<String>,
     pub start_line: u32,
     pub end_line: u32,
     #[serde(skip)]
     pub source_region: Option<nose_il::SourceRegion>,
     #[serde(skip)]
     pub analysis_digest: Option<nose_il::ContentDigest>,
+    /// How many places of this file with the same source come before this one. It tells them apart
+    /// without a line number, which changes with every line that is added above.
+    #[serde(skip)]
+    pub occurrence: u32,
     /// Original bytes selected by a shared computation, including inlined callees.
     #[serde(skip)]
     pub shared_source_region: Option<nose_il::SourceRegion>,
@@ -51,9 +69,13 @@ pub struct Loc {
     /// or data/match table has a near-empty one and can only match on *shape* —
     /// the signal the refactor ranking uses to discount structural-only families.
     pub sem: usize,
-    /// Explicit source-line span so consumers do not have to recalculate inclusive
-    /// ranges. Kept for every location, not only fragments.
+    /// Source lines this location occupies. Equals the `start_line..=end_line` range, except
+    /// that a copy-paste run ending inside a container it opened counts only its own lines.
     pub span_lines: u32,
+    /// Set for a copied run that goes on from the header of a function or call into its body, but
+    /// not to its end. The location then covers all of the function.
+    #[serde(skip)]
+    pub copied_body: Option<Box<CopiedBody>>,
     /// Stable normalized-token span used by the detector's size gates.
     pub span_tokens: usize,
     /// Whether this location is an exact sub-function fragment rather than a whole
@@ -139,6 +161,11 @@ pub struct LocInit {
 }
 
 impl Loc {
+    /// The path to judge by naming conventions.
+    pub fn convention_path(&self) -> &str {
+        self.convention_path.as_deref().unwrap_or(&self.file)
+    }
+
     pub fn new(init: LocInit) -> Self {
         let LocInit {
             file,
@@ -156,13 +183,16 @@ impl Loc {
             end_line: source_span.end_line,
             source_region: None,
             analysis_digest: None,
+            occurrence: 0,
             shared_source_region: None,
+            convention_path: None,
             lang,
             kind,
             origin,
             name,
             sem,
             span_lines: source_span.line_count(),
+            copied_body: None,
             span_tokens,
             is_fragment: false,
             fragment_kind: None,
@@ -173,6 +203,17 @@ impl Loc {
             shared_subdag: None,
             semantic_pack_near: Vec::new(),
             semantic_pack_external_exact: Vec::new(),
+        }
+    }
+
+    /// Cover the body of the copied run instead of all of the function it starts with.
+    pub fn narrow_to_copied_body(&mut self) {
+        if let Some(body) = self.copied_body.take() {
+            self.start_line = body.start_line;
+            self.end_line = body.end_line;
+            self.span_lines = body.span_lines;
+            self.source_region = body.source_region;
+            self.enclosing_unit = body.enclosing_unit;
         }
     }
 }

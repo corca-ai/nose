@@ -1,6 +1,6 @@
 use super::super::tree::parent_of;
 use crate::fragment::FragmentKind;
-use crate::il_utils::{empty_or_single_block_child, if_branch_blocks, EmptyOrSingleChild};
+use crate::il_utils::{empty_or_single_block_child, if_branch_blocks};
 use crate::strict_exact::{strict_exact_safe_tree, StrictFacts};
 use nose_il::{Il, Interner, NodeId, NodeKind};
 use nose_semantics::{
@@ -125,12 +125,8 @@ fn exact_self_field_statement_branch_root(
     interner: &Interner,
     node: NodeId,
 ) -> Option<bool> {
-    match empty_or_single_block_child(il, node)? {
-        EmptyOrSingleChild::Empty => Some(false),
-        EmptyOrSingleChild::Single(child) => Some(exact_self_field_statement_fragment_root(
-            il, interner, child,
-        )),
-    }
+    let mut statements = empty_or_single_block_child(il, node)?.iter();
+    Some(statements.any(|&it| exact_self_field_statement_fragment_root(il, interner, it)))
 }
 
 pub(in crate::units) fn strict_exact_self_field_fragment_safe(

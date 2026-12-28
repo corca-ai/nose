@@ -394,6 +394,14 @@ def action_for(tool_id: str) -> str:
     return f"./scripts/bootstrap-tools.sh --only {tool_id}"
 
 
+def shadowing_command(command: str, bin_dir: Path) -> str | None:
+    """The other file that PATH runs for `command` instead of the one in `bin_dir`."""
+    resolved = shutil.which(command)
+    if resolved is None or Path(resolved).resolve() == (bin_dir / command).resolve():
+        return None
+    return resolved
+
+
 def tool_result(tool: dict[str, Any]) -> dict[str, Any]:
     output, error = probe(tool["command"], tool["version_args"])
     status, observed = evaluate_version(
@@ -408,7 +416,7 @@ def tool_result(tool: dict[str, Any]) -> dict[str, Any]:
         "expected": tool["version"],
         "observed": observed,
         "action": None if status == "ok" and error is None else action_for(tool["id"]),
-        "detail": error,
+        "detail": error if error or output is None else f"runs {shutil.which(tool['command'])}",
     }
 
 
@@ -819,6 +827,15 @@ def bootstrap(
             bootstrap_toolchains(manifest, elan_path)
     if not args.dry_run and str(bin_dir) not in os.environ.get("PATH", "").split(os.pathsep):
         print(f"note: add {bin_dir} to PATH; bootstrap does not edit shell configuration")
+    elif not args.dry_run:
+        for tool_id in selected:
+            tool = tools_by_id[tool_id]
+            shadowing = shadowing_command(tool["command"], bin_dir)
+            if shadowing and tool_result(tool)["status"] != "ok":
+                print(
+                    f"note: PATH runs {shadowing} before {bin_dir / tool['command']}; "
+                    f"put {bin_dir} first or bring that copy to {tool['version']}"
+                )
     return 0
 
 
@@ -1112,6 +1129,20 @@ def selftest(manifest: dict[str, Any], tools_by_id: dict[str, dict[str, Any]]) -
             pass
         else:
             raise PolicyError("selftest accepted a duplicate JSON key")
+        first, second = Path(temp_name) / "first", Path(temp_name) / "second"
+        for directory in (first, second):
+            directory.mkdir()
+            (directory / "nose-aux-probe").write_text("#!/bin/sh\n", encoding="utf-8")
+            (directory / "nose-aux-probe").chmod(0o755)
+        search_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = os.pathsep.join((str(first), str(second)))
+        try:
+            shadowed = shadowing_command("nose-aux-probe", second)
+            leading = shadowing_command("nose-aux-probe", first)
+        finally:
+            os.environ["PATH"] = search_path
+        if shadowed != str(first / "nose-aux-probe") or leading is not None:
+            raise PolicyError("selftest missed a command that PATH finds elsewhere first")
     print("auxiliary-tool self-tests passed")
     return 0
 

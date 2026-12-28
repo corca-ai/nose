@@ -441,7 +441,9 @@ mod tests {
         Loc {
             source_region: None,
             analysis_digest: None,
+            occurrence: 0,
             shared_source_region: None,
+            convention_path: None,
             file: file.to_string(),
             start_line: 1,
             end_line: 2,
@@ -451,6 +453,7 @@ mod tests {
             name: Some(name.to_string()),
             sem: 1,
             span_lines: 2,
+            copied_body: None,
             span_tokens: 2,
             is_fragment: false,
             fragment_kind: None,

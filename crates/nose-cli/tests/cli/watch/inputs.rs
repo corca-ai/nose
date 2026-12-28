@@ -214,3 +214,76 @@ fn external_ignore_file_without_an_extension_is_watched() {
     fs::remove_dir_all(config_dir).unwrap();
     fs::remove_dir_all(cache).unwrap();
 }
+
+/// Edit files one by one, and compare each new snapshot with a clean query.
+fn assert_edits_match(
+    tag: &str,
+    env: &[(&str, &str)],
+    files: &[(&str, &str)],
+    edits: &[(&str, &str)],
+) {
+    let project = TempProject::new(tag);
+    for (path, content) in files {
+        project.write(path, content);
+    }
+    let cache = make_temp_dir(tag);
+    let mut watch = WatchProcess::start_with_env(project.path(), &cache, &[], env);
+    let mut last = watch.next("initial snapshot");
+    assert_same_analysis(&last["snapshot"], &clean_dashboard(project.path()));
+    for (path, content) in edits {
+        project.write(path, content);
+        let expected = clean_dashboard(project.path());
+        // Creating a file can be seen before its content is complete.
+        for _ in 0..3 {
+            last = watch.next(path);
+            if last["snapshot"]["scope"] == expected["scope"] {
+                break;
+            }
+        }
+        assert_same_analysis(&last["snapshot"], &expected);
+    }
+    drop(watch);
+    fs::remove_dir_all(cache).unwrap();
+}
+
+#[test]
+fn watch_keeps_the_regions_of_a_component_apart() {
+    let body = |name: &str, factor: u32| {
+        format!("export function {name}(items, limit) {{\n  let total = 0;\n  for (const item of items) {{\n    if (item > limit) {{\n      total += item * {factor};\n    }}\n  }}\n  return total;\n}}\n")
+    };
+    let component = format!(
+        "<script>\n{}{}</script>\n<style>\n.a {{ color: red; margin: 0; }}\n.b {{ color: blue; margin: 2px; }}\n</style>\n<template><div class=\"a\"><b>x</b></div></template>\n",
+        body("one", 2),
+        body("two", 9)
+    );
+    assert_edits_match(
+        "watch_regions",
+        &[],
+        &[
+            ("App.vue", &component),
+            ("m.js", &body("three", 2)),
+            ("z.js", &body("four", 5)),
+        ],
+        &[("z.js", &body("four", 2)), ("m.js", &body("three", 7))],
+    );
+}
+
+#[test]
+fn watch_follows_headers_and_repository_excludes() {
+    let add = "#include \"bytes.inc\"\nint add(const u8 *a) {\n  return (a[0] << 8) + a[1];\n}\n";
+    let or = "int join(const unsigned char *a) {\n  return (a[0] << 8) | a[1];\n}\n";
+    assert_edits_match(
+        "watch_header",
+        &[],
+        &[
+            ("add.c", add),
+            ("or.c", or),
+            ("bytes.inc", "typedef short u8;\n"),
+            (".git/info/exclude", "\n"),
+        ],
+        &[
+            ("bytes.inc", "typedef unsigned char u8;\n"),
+            (".git/info/exclude", "or.c\n"),
+        ],
+    );
+}

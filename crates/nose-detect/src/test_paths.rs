@@ -30,7 +30,7 @@ pub fn is_test_path(path: &str) -> bool {
 
 /// Repository paths are overwhelmingly already lowercase. Keep that common path allocation-free
 /// while preserving the existing case-insensitive classification for mixed-case paths.
-pub(crate) fn lowercase_path(path: &str) -> Cow<'_, str> {
+fn lowercase_path(path: &str) -> Cow<'_, str> {
     if path.bytes().any(|byte| byte.is_ascii_uppercase()) {
         Cow::Owned(path.to_ascii_lowercase())
     } else {

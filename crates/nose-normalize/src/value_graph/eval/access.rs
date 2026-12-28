@@ -24,7 +24,7 @@ impl<'a> Builder<'a> {
             let Some(key) = self.exact_field_state_key(expr) else {
                 return self.mk(ValOp::Field(name), a);
             };
-            if let Some(&written) = self.field_env.get(&key) {
+            if let Some(written) = self.stored_field(key) {
                 return written;
             }
         }
@@ -91,7 +91,7 @@ impl<'a> Builder<'a> {
             // unsupported source as an opaque, source-salted boundary before
             // walking any child; otherwise a lazy call can collapse with a
             // hoisted eager call when the key is present.
-            return self.source_salted_opaque(expr, SWIFT_UNPROVEN_DEFAULT_SUBSCRIPT_TAG);
+            return self.source_salted_opaque(expr, SWIFT_UNPROVEN_DEFAULT_SUBSCRIPT_TAG, env);
         }
         let kids = self.il.children(expr).to_vec();
         let a: Vec<ValueId> = kids.iter().map(|&k| self.eval(k, env)).collect();

@@ -134,10 +134,10 @@ impl<'a> Builder<'a> {
             return None;
         };
         let inner = self.nodes[value as usize].args[0];
-        (op == Op::Not as u32
-            && (self.vty(inner) == ValueDomain::Boolean
-                || self.opaque_comparison_result_is_boolean(inner)))
-        .then_some(inner)
+        (op == Op::Not as u32 && self.is_boolean_value(inner)).then_some(inner)
+    }
+    pub(super) fn is_boolean_value(&self, value: ValueId) -> bool {
+        self.vty(value) == ValueDomain::Boolean || self.opaque_comparison_result_is_boolean(value)
     }
     fn opaque_comparison_result_is_boolean(&self, value: ValueId) -> bool {
         let ValOp::Opaque(tag) = self.nodes[value as usize].op else {

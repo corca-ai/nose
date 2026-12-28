@@ -377,29 +377,14 @@ fn subtree_has(
     root: NodeId,
     pred: impl Fn(&nose_il::Il, NodeId) -> bool,
 ) -> bool {
-    visit_subtree_until(il, root, |node| pred(il, node))
+    il.below(root).any(|node| pred(il, node))
 }
 
 fn visit_subtree(il: &nose_il::Il, root: NodeId, mut visit: impl FnMut(NodeId)) {
-    visit_subtree_until(il, root, |node| {
+    il.below(root).any(|node| {
         visit(node);
         false
     });
-}
-
-fn visit_subtree_until(
-    il: &nose_il::Il,
-    root: NodeId,
-    mut stop: impl FnMut(NodeId) -> bool,
-) -> bool {
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if stop(node) {
-            return true;
-        }
-        stack.extend(il.children(node).iter().copied());
-    }
-    false
 }
 
 fn push_unique(labels: &mut Vec<&'static str>, label: &'static str) {

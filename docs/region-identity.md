@@ -20,7 +20,8 @@ fragment selectors preserve frontend byte spans. Syntax copy-paste and connected
 include entire selected lines, preserving CRLF and final newlines. For copy-paste
 runs, the module container is excluded from the source selector: its whole-file
 span is not evidence that every byte in the file was matched. Existing navigation
-spans remain unchanged and can be wider than the selected source region.
+spans remain unchanged and can be wider than the selected source region. Family size fields
+and size filters count the lines of the run, not of the navigation span.
 The source digest always covers the original containing buffer, including for
 embedded Vue/Svelte/HTML regions; masked frontend buffers are not original sources.
 Invalid or absent spans produce unavailable identity, never a clamped selection.
@@ -48,8 +49,9 @@ are excluded. Keys can be shared by different occurrences and different
 families, including graphs whose equal-content vertices cannot be distinguished.
 They are content/evidence classes, not graph-isomorphism or lineage identifiers.
 
-Existing family/member IDs, baseline matching, structured ignores, and SARIF
-identities retain their contracts. A changed member multiplicity changes the
+Family and member IDs name occurrences: they bind the file path and which of several equal
+places is meant, which these keys leave out. Baseline matching, structured ignores, and SARIF
+use the IDs or their own digests, not these keys. A changed member multiplicity changes the
 review key; replacing a member with indistinguishable content/evidence need not.
 Test/production scope is a separate review condition, not a path hidden in the key.
 Consumers must check the actual target relation and their scope policy before

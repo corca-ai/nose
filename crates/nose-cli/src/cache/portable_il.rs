@@ -5,14 +5,12 @@
 
 use super::digest::{ContentDigest, StableSha256};
 use anyhow::{bail, Context, Result};
-use nose_il::{
-    symbol_index, EvidenceAnchor, EvidenceKind, EvidenceRecord, FileId, Il, Interner, Payload, Span,
-};
+use nose_il::{symbol_index, EvidenceAnchor, EvidenceRecord, FileId, Il, Interner, Payload, Span};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
-const PORTABLE_IL_SCHEMA: u32 = 4;
+const PORTABLE_IL_SCHEMA: u32 = 9;
 const MAX_PORTABLE_IL_BYTES: usize = 512 * 1024 * 1024;
 // Portable IL is written on the foreground query path. Level 1 retains most of
 // the space saving for syntax trees while avoiding a large cold-cache CPU tax.
@@ -39,7 +37,7 @@ pub(super) fn source_digest(lang: nose_il::Lang, source: &[u8]) -> ContentDigest
 /// Full semantic/reporting identity of an IL, excluding only checkout-local path
 /// and process-local FileId/interner ids. Evidence records are hashed in full.
 pub(super) fn semantic_digest(il: &Il, interner: &Interner) -> ContentDigest {
-    let mut hasher = StableSha256::new(b"nose.portable-il.semantic.v1");
+    let mut hasher = StableSha256::new(b"nose.portable-il.semantic.v2");
     il.meta.lang.hash(&mut hasher);
     il.root.hash(&mut hasher);
     hash_len(&mut hasher, il.nodes.len());
@@ -82,6 +80,9 @@ pub(super) fn semantic_digest(il: &Il, interner: &Interner) -> ContentDigest {
     for record in &il.evidence {
         canonical_evidence(record, FileId(0)).hash(&mut hasher);
     }
+    il.unread.hash(&mut hasher);
+    il.global_names.hash(&mut hasher);
+    il.name_scopes.hash(&mut hasher);
     hasher.finish_digest()
 }
 
@@ -236,59 +237,69 @@ fn validate_symbol_ids(il: &Il, symbols: usize) -> Result<()> {
     Ok(())
 }
 
+/// Give the file's own spans the id `file`. Nodes copied from an imported literal keep
+/// ids of their own, so that the importer's scopes and lines still do not apply to them.
 fn rebind_file(il: &mut Il, file: FileId, path: String) {
-    il.edit().file = file;
-    il.edit().meta.path = path;
-    for node in &mut il.edit().nodes {
-        node.span.file = file;
+    let own = il.file;
+    let mut origins = Vec::new();
+    let mut rebind = |mut span: Span| {
+        span.file = if span.file == own {
+            file
+        } else {
+            let known = origins.iter().position(|&origin| origin == span.file);
+            let index = known.unwrap_or_else(|| {
+                origins.push(span.file);
+                origins.len() - 1
+            });
+            FileId(u32::MAX - index as u32)
+        };
+        span
+    };
+    let contents = il.edit();
+    contents.file = file;
+    contents.meta.path = path;
+    for node in &mut contents.nodes {
+        node.span = rebind(node.span);
     }
-    for record in &mut il.edit().evidence {
-        *record = canonical_evidence(record, file);
+    for record in &mut contents.evidence {
+        record.anchor = rebind_anchor(record.anchor, &mut rebind);
+        record.kind = record.kind.map_spans(&mut rebind);
     }
 }
 
 fn canonical_evidence(record: &EvidenceRecord, file: FileId) -> EvidenceRecord {
+    let mut in_file = |mut span: Span| {
+        span.file = file;
+        span
+    };
     let mut record = record.clone();
-    record.anchor = rebind_anchor(record.anchor, file);
-    record.kind = rebind_kind(record.kind, file);
+    record.anchor = rebind_anchor(record.anchor, &mut in_file);
+    record.kind = record.kind.map_spans(&mut in_file);
     record
 }
 
-fn span_file(mut span: Span, file: FileId) -> Span {
-    span.file = file;
-    span
-}
-
-fn rebind_anchor(anchor: EvidenceAnchor, file: FileId) -> EvidenceAnchor {
+fn rebind_anchor(anchor: EvidenceAnchor, rebind: &mut impl FnMut(Span) -> Span) -> EvidenceAnchor {
     match anchor {
-        EvidenceAnchor::SourceSpan(span) => EvidenceAnchor::SourceSpan(span_file(span, file)),
+        EvidenceAnchor::SourceSpan(span) => EvidenceAnchor::SourceSpan(rebind(span)),
         EvidenceAnchor::Node { span, kind } => EvidenceAnchor::Node {
-            span: span_file(span, file),
+            span: rebind(span),
             kind,
         },
-        EvidenceAnchor::Param { span } => EvidenceAnchor::Param {
-            span: span_file(span, file),
-        },
+        EvidenceAnchor::Param { span } => EvidenceAnchor::Param { span: rebind(span) },
         EvidenceAnchor::Binding { span, local_hash } => EvidenceAnchor::Binding {
-            span: span_file(span, file),
+            span: rebind(span),
             local_hash,
         },
-        EvidenceAnchor::Sequence { span } => EvidenceAnchor::Sequence {
-            span: span_file(span, file),
-        },
+        EvidenceAnchor::Sequence { span } => EvidenceAnchor::Sequence { span: rebind(span) },
     }
-}
-
-fn rebind_kind(kind: EvidenceKind, file: FileId) -> EvidenceKind {
-    kind.map_spans(|span| span_file(span, file))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use nose_il::{
-        BoundOrderGuardActivation, Corpus, EvidenceId, EvidenceProvenance, EvidenceStatus,
-        GuardEvidenceKind, Lang,
+        BoundOrderGuardActivation, Corpus, EvidenceId, EvidenceKind, EvidenceProvenance,
+        EvidenceStatus, GuardEvidenceKind, Lang,
     };
 
     fn lower(file: FileId, path: &str, interner: &Interner) -> Il {
@@ -397,6 +408,22 @@ mod tests {
             semantic_digest(&original, &source_interner),
             semantic_digest(&restored, &target_interner)
         );
+    }
+
+    #[test]
+    fn round_trip_keeps_the_origins_of_imported_nodes_apart() {
+        let interner = Interner::new();
+        let mut original = lower(FileId(7), "a.py", &interner);
+        let last = original.nodes.len() - 1;
+        original.edit().nodes[last].span.file = FileId(3);
+        original.edit().nodes[last - 1].span.file = FileId(5);
+        let encoded = encode(&original, &interner).unwrap();
+        // The importer now has an id that a provider had before.
+        let restored = decode(&encoded, &interner, FileId(3), "a.py".to_owned()).unwrap();
+        let file = |index: usize| restored.nodes[index].span.file;
+        assert!((0..last - 1).all(|index| file(index) == FileId(3)));
+        assert!(file(last) != FileId(3) && file(last - 1) != FileId(3));
+        assert_ne!(file(last), file(last - 1));
     }
 
     fn report_json(corpus: &Corpus) -> Vec<u8> {

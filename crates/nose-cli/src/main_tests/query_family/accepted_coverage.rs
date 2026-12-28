@@ -140,27 +140,41 @@ fn overlapping_slices_do_not_fold_transitively() {
 }
 
 #[test]
-fn syntax_only_chain_keeps_direct_suppression_provenance() {
+fn a_syntax_only_chain_does_not_fold_transitively_either() {
     let a = fam_at(&[("t/a.go", 1, 30), ("t/b.go", 1, 30)]);
     let b = fam_at(&[("t/a.go", 13, 42), ("t/b.go", 13, 42)]);
     let c = fam_at(&[("t/a.go", 25, 54), ("t/b.go", 25, 54)]);
-    let ranked = [&a, &b, &c];
-    let groups = OpportunityGroups::from_ranked(&ranked);
+    let groups = OpportunityGroups::from_ranked(&[&a, &b, &c]);
 
-    assert_eq!(
-        groups.primary_of.get(&baseline::family_id(&c)),
-        Some(&baseline::family_id(&b)),
-        "c points to the family it directly overlaps, not transitive root a"
+    assert_eq!(groups.slices(&a), Some(&[baseline::family_id(&b)][..]));
+    assert!(
+        !groups.is_slice(&c),
+        "b is folded, so nothing visible would show the places of c"
     );
-    assert_eq!(
-        groups.slices(&a),
-        Some(&[baseline::family_id(&b)][..]),
-        "a does not manufacture a direct a-c relation"
-    );
-    assert_eq!(
-        groups.slices(&b),
-        Some(&[baseline::family_id(&c)][..]),
-        "the direct b-c suppression edge remains navigable"
+}
+
+#[test]
+fn a_family_folds_only_under_one_that_has_most_of_its_places() {
+    let a = fam_at(&[("t/a.go", 1, 30), ("t/b.go", 1, 30)]);
+    let half = fam_at(&[
+        ("t/a.go", 5, 20),
+        ("t/b.go", 5, 20),
+        ("t/c.go", 5, 20),
+        ("t/d.go", 5, 20),
+    ]);
+    let fewer = fam_at(&[
+        ("t/a.go", 8, 25),
+        ("t/b.go", 8, 25),
+        ("t/e.go", 5, 20),
+        ("t/f.go", 5, 20),
+        ("t/g.go", 5, 20),
+    ]);
+    let groups = OpportunityGroups::from_ranked(&[&a, &half, &fewer]);
+
+    assert!(groups.is_slice(&half));
+    assert!(
+        !groups.is_slice(&fewer),
+        "three of five places are nowhere else"
     );
 }
 
@@ -183,16 +197,18 @@ fn partial_overlap_does_not_hide_a_wider_family() {
 }
 
 #[test]
-fn syntax_only_partial_overlap_keeps_existing_fold_policy() {
-    let a = fam_at(&[("t/a.go", 1, 30), ("t/b.go", 1, 30)]);
-    let b = fam_at(&[("t/a.go", 16, 80), ("t/b.go", 16, 80)]);
-    let ranked = [&a, &b];
-    let groups = OpportunityGroups::from_ranked(&ranked);
-
+fn a_helper_does_not_hide_a_copy_around_it() {
+    let helper = fam_at(&[("t/a.go", 1, 10), ("t/b.go", 1, 10), ("t/c.go", 1, 10)]);
+    let around = fam_at(&[("t/a.go", 1, 100), ("t/b.go", 1, 100)]);
+    let groups = OpportunityGroups::from_ranked(&[&helper, &around]);
     assert!(
-        groups.is_slice(&b),
-        "a syntax-only overlap carries no accepted endpoint obligation"
+        !groups.is_slice(&around),
+        "90 of 100 lines are nowhere else"
     );
+
+    let most = fam_at(&[("t/a.go", 1, 50), ("t/b.go", 1, 50)]);
+    let groups = OpportunityGroups::from_ranked(&[&most, &around]);
+    assert!(groups.is_slice(&around));
 }
 
 #[test]
@@ -241,7 +257,7 @@ fn accepted_graph_ignores_sites_without_a_direct_edge() {
 
 #[test]
 fn existing_root_suppresses_a_pair_redundant_carrier() {
-    let a = fam_at(&[("t/a.go", 1, 30), ("t/b.go", 1, 30)]);
+    let a = fam_at(&[("t/a.go", 1, 49), ("t/b.go", 1, 49)]);
     let existing = fam_at(&[("t/a.go", 50, 80), ("t/z.go", 1, 30)]);
     let mut carrier = fam_at(&[("t/a.go", 16, 80), ("t/b.go", 16, 80)]);
     carrier.accepted_coverage.push(accepted_pair(vec![

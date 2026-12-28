@@ -1,0 +1,1581 @@
+=== same: same fields
+struct T { size: i32, step: i32 }
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+---
+struct T { step: i32, size: i32, more: u8 }
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+=== other: another field type
+struct T { size: i32, step: i32 }
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+---
+struct T { step: i32, size: W, more: u8 }
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+=== other: unknown struct
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+---
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+=== other: bounds
+struct T<U> { size: U, step: i32 }
+impl<U: X> T<U> {
+ fn aa(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+---
+struct T<U> { size: U, step: i32 }
+impl<U: Y> T<U> {
+ fn bb(&self, by: i32) -> i32 {
+ let next = self.size + by * self.step;
+ if next > 10 { return next - self.step; }
+ next
+ }
+}
+=== other: other method
+struct T { size: i32 }
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+ fn go(&self, a: i32) -> i32 { a + 1 }
+}
+---
+struct T { size: i32 }
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+ fn go(&self, a: i32) -> i32 { a + 2 }
+}
+=== same: same method
+struct T { size: i32 }
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+ fn go(&self, a: i32) -> i32 { a + 1 }
+}
+---
+struct T { size: i32 }
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+ fn go(&self, a: i32) -> i32 { a + 1 }
+}
+=== other: method of an unknown trait
+struct T { size: i32 }
+impl T {
+ fn aa(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+}
+---
+struct T { size: i32 }
+impl T {
+ fn bb(&self, by: i32) -> i32 {
+ self.size + self.go(by) * 3
+ }
+}
+=== other: other helper
+fn helper(x: i32) -> i32 { x + 1 }
+fn aa(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+---
+fn helper(x: i32) -> i32 { x + 2 }
+fn bb(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+=== same: same helper
+fn helper(x: i32) -> i32 { x + 1 }
+fn aa(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+---
+fn helper(x: i32) -> i32 { x + 1 }
+fn bb(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+=== other: globs
+use crate::a::*;
+fn aa(by: i32) -> i32 {
+ let v = Some(by * 3);
+ wrap(v, by)
+}
+---
+use crate::b::*;
+fn bb(by: i32) -> i32 {
+ let v = Some(by * 3);
+ wrap(v, by)
+}
+=== other: helper of another module
+mod m {
+ fn helper(x: i32) -> i32 { x + 1 }
+fn aa(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+}
+fn helper(x: i32) -> i32 { x + 9 }
+---
+mod m {
+ use super::*;
+fn bb(by: i32) -> i32 {
+ let next = helper(by) + 3;
+ if next > 10 { return next - by; }
+ next
+}
+}
+fn helper(x: i32) -> i32 { x + 9 }
+=== other: constants
+const M: i32 = 4;
+fn aa(by: i32) -> i32 {
+ go(M, by) + M * by
+}
+---
+const M: i32 = 5;
+fn bb(by: i32) -> i32 {
+ go(M, by) + M * by
+}
+=== other: enums
+enum E { Big(i32) }
+fn aa(by: i32) -> i32 {
+ let v = E::Big(by * 3);
+ Some(v).map_or(1, |x| 4)
+}
+---
+enum E { Big(i64) }
+fn bb(by: i32) -> i32 {
+ let v = E::Big(by * 3);
+ Some(v).map_or(1, |x| 4)
+}
+=== other: associated functions
+struct E; impl E { fn make(a: i32) -> i32 { a } }
+fn aa(by: i32) -> i32 {
+ E::make(by * 3) + 4 * by
+}
+---
+struct E; impl E { fn make(a: i32) -> i32 { a + 1 } }
+fn bb(by: i32) -> i32 {
+ E::make(by * 3) + 4 * by
+}
+=== other: associated function from elsewhere
+struct E;
+fn aa(by: i32) -> i32 {
+ E::make(by * 3) + 4 * by
+}
+---
+struct E;
+fn bb(by: i32) -> i32 {
+ E::make(by * 3) + 4 * by
+}
+=== other: own vec!
+macro_rules! vec { () => { 1 } }
+fn aa(by: i32) -> i32 {
+ let v = Some(by * 3);
+ vec!(v, by)
+}
+---
+fn bb(by: i32) -> i32 {
+ let v = Some(by * 3);
+ vec!(v, by)
+}
+=== other: own Some
+fn Some(a: i32) -> i32 { a }
+fn aa(by: i32) -> i32 {
+ let v = Some(by * 3);
+ Ok(v).unwrap()
+}
+---
+fn bb(by: i32) -> i32 {
+ let v = Some(by * 3);
+ Ok(v).unwrap()
+}
+=== other: static mut
+static mut N: i32 = 3;
+fn aa(by: i32) -> i32 {
+ unsafe { go(N) }; by * 3 + 4
+}
+---
+static mut N: i32 = 3;
+fn bb(by: i32) -> i32 {
+ unsafe { go(N) }; by * 3 + 4
+}
+=== same: tuple field
+struct T(i32, u8);
+impl T {
+fn aa(&self, by: i32) -> i32 {
+ let n = self.0 + by * 3;
+ if n > 10 { return n - self.0; }
+ n
+}
+}
+---
+struct T(i32, u16);
+impl T {
+fn bb(&self, by: i32) -> i32 {
+ let n = self.0 + by * 3;
+ if n > 10 { return n - self.0; }
+ n
+}
+}
+=== other: another tuple field
+struct T(i32, u8);
+impl T {
+fn aa(&self, by: i32) -> i32 {
+ let n = self.0 + by * 3;
+ if n > 10 { return n - self.0; }
+ n
+}
+}
+---
+struct T(W, u8);
+impl T {
+fn bb(&self, by: i32) -> i32 {
+ let n = self.0 + by * 3;
+ if n > 10 { return n - self.0; }
+ n
+}
+}
+=== same: method in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(by.is_empty());
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(by.is_empty());
+ n
+}
+=== other: other method in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(by.is_empty());
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(by.is_ascii());
+ n
+}
+=== other: types with arguments in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(Vec::<u8>::a(by));
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(Box::<u8>::a(by));
+ n
+}
+=== same: path in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::bar(by));
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::bar(by));
+ n
+}
+=== other: other path in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::bar(by));
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::baz(by));
+ n
+}
+=== other: receiver in a macro
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo(by).bar());
+ n
+}
+---
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo(by.bar()));
+ n
+}
+=== other: modules of two files
+mod foo;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::bar(by));
+ n
+}
+---
+mod foo;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ assert!(foo::bar(by));
+ n
+}
+=== other: imported modules
+use a::foo;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ foo::bar(by);
+ n
+}
+---
+use b::foo;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ foo::bar(by);
+ n
+}
+=== other: function of a module
+mod go;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+---
+mod go;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+=== other: crate or glob
+use a::*;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+---
+use b::*;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+=== other: renamed crates
+extern crate a as go;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+---
+extern crate b as go;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+
+ n
+}
+=== other: constant in a format
+const LIM: i32 = 3;
+fn aa(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{LIM}");
+ n
+}
+---
+const LIM: i32 = 4;
+fn bb(by: &str) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{LIM}");
+ n
+}
+=== other: names in a format
+fn aa(by: &str, x: i32, y: i32) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x} of {}", y);
+ n
+}
+---
+fn bb(by: &str, y: i32, x: i32) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x} of {}", x);
+ n
+}
+=== other: parameters in a format
+fn aa(by: &str, x: i32, y: i32) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x}");
+ n
+}
+---
+fn bb(by: &str, y: i32, x: i32) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x}");
+ n
+}
+=== same: same format
+fn aa(by: &str, x: i32, y: usize) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x} of {:>y$}", 3);
+ n
+}
+---
+fn bb(by: &str, x: i32, y: usize) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{x} of {:>y$}", 3);
+ n
+}
+=== other: width in a format
+fn aa(by: &str, x: usize, y: usize) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{:>y$}", 3);
+ n
+}
+---
+fn bb(by: &str, y: usize, x: usize) -> i32 {
+ let n = go::size(by) * 3;
+ println!("{:>y$}", 3);
+ n
+}
+=== different: imports of an attribute
+use a::d;
+#[d]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+use b::d;
+#[d]
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+=== different: arguments of an attribute
+#[retry(3)]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+#[retry(4)]
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+=== same: attributes of the language
+#[inline]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+#[must_use]
+// text
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+=== same: an attribute
+use a::d;
+#[d]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+use a::d;
+#[d]
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+=== same: an attribute of the language under a condition
+#[cfg_attr(all(a, b), inline(always), cold)]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+=== different: another attribute under a condition
+#[cfg_attr(all(a, b), inline(always), retry)]
+fn aa(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+---
+
+fn bb(by: i32) -> i32 {
+    let n = by * 3;
+    if n > 10 {
+        return n - by;
+    }
+    n
+}
+=== other: a name that all of a crate may have
+use one::*;
+
+pub fn aa(x: u32, y: u32) -> u32 {
+    show(x);
+    helper(x, y) + 1
+}
+---
+use one::*;
+
+pub fn bb(x: u32, y: u32) -> u32 {
+    show(x);
+    helper(x, y) + 1
+}
+=== other: a name from all of another crate
+use one::*;
+
+pub fn aa(x: u32, y: u32) -> u32 {
+    show(x);
+    helper(x, y) + 1
+}
+---
+use two::*;
+
+pub fn bb(x: u32, y: u32) -> u32 {
+    show(x);
+    helper(x, y) + 1
+}
+=== same: a type that is made alike
+struct Code { n: u32 }
+
+impl From<u32> for Code {
+    fn from(n: u32) -> Self { Code { n: n + 1 } }
+}
+
+pub fn aa(x: u32, t: &mut Vec<Code>) {
+    let code: Code = x.into();
+    t.push(code);
+}
+---
+struct Code { n: u32 }
+
+impl From<u32> for Code {
+    fn from(n: u32) -> Self { Code { n: n + 1 } }
+}
+
+pub fn bb(x: u32, t: &mut Vec<Code>) {
+    let code: Code = x.into();
+    t.push(code);
+}
+=== other: a type that is made in another way
+struct Code { n: u32 }
+
+impl From<u32> for Code {
+    fn from(n: u32) -> Self { Code { n: n + 1 } }
+}
+
+pub fn aa(x: u32, t: &mut Vec<Code>) {
+    let code: Code = x.into();
+    t.push(code);
+}
+---
+struct Code { n: u32 }
+
+impl From<u32> for Code {
+    fn from(n: u32) -> Self { Code { n: n + 2 } }
+}
+
+pub fn bb(x: u32, t: &mut Vec<Code>) {
+    let code: Code = x.into();
+    t.push(code);
+}
+=== other: a path that starts with an import
+use std::fs::File;
+
+pub fn aa(x: &str, t: &mut Log) -> Out {
+    t.go(x);
+    done(File::open(x), 3)
+}
+---
+use tokio::fs::File;
+
+pub fn bb(x: &str, t: &mut Log) -> Out {
+    t.go(x);
+    done(File::open(x), 3)
+}
+=== same: a long function that is called
+struct Item { name: String, text: String, size: u32 }
+
+pub fn aa(t: &mut Log, x: u32) -> u32 {
+    t.go(x);
+    t.all(items());
+    x + 1
+}
+
+fn items() -> Vec<Item> {
+    vec![
+        Item { name: "a0".into(), text: "b0".into(), size: 0 },
+        Item { name: "a1".into(), text: "b1".into(), size: 1 },
+        Item { name: "a2".into(), text: "b2".into(), size: 2 },
+        Item { name: "a3".into(), text: "b3".into(), size: 3 },
+        Item { name: "a4".into(), text: "b4".into(), size: 4 },
+        Item { name: "a5".into(), text: "b5".into(), size: 5 },
+        Item { name: "a6".into(), text: "b6".into(), size: 6 },
+        Item { name: "a7".into(), text: "b7".into(), size: 7 },
+        Item { name: "a8".into(), text: "b8".into(), size: 8 },
+        Item { name: "a9".into(), text: "b9".into(), size: 9 },
+        Item { name: "a10".into(), text: "b10".into(), size: 10 },
+        Item { name: "a11".into(), text: "b11".into(), size: 11 },
+        Item { name: "a12".into(), text: "b12".into(), size: 12 },
+        Item { name: "a13".into(), text: "b13".into(), size: 13 },
+        Item { name: "a14".into(), text: "b14".into(), size: 14 },
+        Item { name: "a15".into(), text: "b15".into(), size: 15 },
+        Item { name: "a16".into(), text: "b16".into(), size: 16 },
+        Item { name: "a17".into(), text: "b17".into(), size: 17 },
+        Item { name: "a18".into(), text: "b18".into(), size: 18 },
+        Item { name: "a19".into(), text: "b19".into(), size: 19 },
+        Item { name: "a20".into(), text: "b20".into(), size: 20 },
+        Item { name: "a21".into(), text: "b21".into(), size: 21 },
+        Item { name: "a22".into(), text: "b22".into(), size: 22 },
+        Item { name: "a23".into(), text: "b23".into(), size: 23 },
+        Item { name: "a24".into(), text: "b24".into(), size: 24 },
+        Item { name: "a25".into(), text: "b25".into(), size: 25 },
+        Item { name: "a26".into(), text: "b26".into(), size: 26 },
+        Item { name: "a27".into(), text: "b27".into(), size: 27 },
+        Item { name: "a28".into(), text: "b28".into(), size: 28 },
+        Item { name: "a29".into(), text: "b29".into(), size: 29 },
+        Item { name: "a30".into(), text: "b30".into(), size: 30 },
+        Item { name: "a31".into(), text: "b31".into(), size: 31 },
+        Item { name: "a32".into(), text: "b32".into(), size: 32 },
+        Item { name: "a33".into(), text: "b33".into(), size: 33 },
+        Item { name: "a34".into(), text: "b34".into(), size: 34 },
+        Item { name: "a35".into(), text: "b35".into(), size: 35 },
+        Item { name: "a36".into(), text: "b36".into(), size: 36 },
+        Item { name: "a37".into(), text: "b37".into(), size: 37 },
+        Item { name: "a38".into(), text: "b38".into(), size: 38 },
+        Item { name: "a39".into(), text: "b39".into(), size: 39 },
+        Item { name: "a40".into(), text: "b40".into(), size: 40 },
+        Item { name: "a41".into(), text: "b41".into(), size: 41 },
+        Item { name: "a42".into(), text: "b42".into(), size: 42 },
+        Item { name: "a43".into(), text: "b43".into(), size: 43 },
+        Item { name: "a44".into(), text: "b44".into(), size: 44 },
+        Item { name: "a45".into(), text: "b45".into(), size: 45 },
+        Item { name: "a46".into(), text: "b46".into(), size: 46 },
+        Item { name: "a47".into(), text: "b47".into(), size: 47 },
+        Item { name: "a48".into(), text: "b48".into(), size: 48 },
+        Item { name: "a49".into(), text: "b49".into(), size: 49 },
+        Item { name: "a50".into(), text: "b50".into(), size: 50 },
+        Item { name: "a51".into(), text: "b51".into(), size: 51 },
+        Item { name: "a52".into(), text: "b52".into(), size: 52 },
+        Item { name: "a53".into(), text: "b53".into(), size: 53 },
+        Item { name: "a54".into(), text: "b54".into(), size: 54 },
+        Item { name: "a55".into(), text: "b55".into(), size: 55 },
+        Item { name: "a56".into(), text: "b56".into(), size: 56 },
+        Item { name: "a57".into(), text: "b57".into(), size: 57 },
+        Item { name: "a58".into(), text: "b58".into(), size: 58 },
+        Item { name: "a59".into(), text: "b59".into(), size: 59 },
+    ]
+}
+---
+struct Item { name: String, text: String, size: u32 }
+
+pub fn bb(t: &mut Log, x: u32) -> u32 {
+    t.go(x);
+    t.all(items());
+    x + 1
+}
+
+fn items() -> Vec<Item> {
+    vec![
+        Item { name: "a0".into(), text: "b0".into(), size: 0 },
+        Item { name: "a1".into(), text: "b1".into(), size: 1 },
+        Item { name: "a2".into(), text: "b2".into(), size: 2 },
+        Item { name: "a3".into(), text: "b3".into(), size: 3 },
+        Item { name: "a4".into(), text: "b4".into(), size: 4 },
+        Item { name: "a5".into(), text: "b5".into(), size: 5 },
+        Item { name: "a6".into(), text: "b6".into(), size: 6 },
+        Item { name: "a7".into(), text: "b7".into(), size: 7 },
+        Item { name: "a8".into(), text: "b8".into(), size: 8 },
+        Item { name: "a9".into(), text: "b9".into(), size: 9 },
+        Item { name: "a10".into(), text: "b10".into(), size: 10 },
+        Item { name: "a11".into(), text: "b11".into(), size: 11 },
+        Item { name: "a12".into(), text: "b12".into(), size: 12 },
+        Item { name: "a13".into(), text: "b13".into(), size: 13 },
+        Item { name: "a14".into(), text: "b14".into(), size: 14 },
+        Item { name: "a15".into(), text: "b15".into(), size: 15 },
+        Item { name: "a16".into(), text: "b16".into(), size: 16 },
+        Item { name: "a17".into(), text: "b17".into(), size: 17 },
+        Item { name: "a18".into(), text: "b18".into(), size: 18 },
+        Item { name: "a19".into(), text: "b19".into(), size: 19 },
+        Item { name: "a20".into(), text: "b20".into(), size: 20 },
+        Item { name: "a21".into(), text: "b21".into(), size: 21 },
+        Item { name: "a22".into(), text: "b22".into(), size: 22 },
+        Item { name: "a23".into(), text: "b23".into(), size: 23 },
+        Item { name: "a24".into(), text: "b24".into(), size: 24 },
+        Item { name: "a25".into(), text: "b25".into(), size: 25 },
+        Item { name: "a26".into(), text: "b26".into(), size: 26 },
+        Item { name: "a27".into(), text: "b27".into(), size: 27 },
+        Item { name: "a28".into(), text: "b28".into(), size: 28 },
+        Item { name: "a29".into(), text: "b29".into(), size: 29 },
+        Item { name: "a30".into(), text: "b30".into(), size: 30 },
+        Item { name: "a31".into(), text: "b31".into(), size: 31 },
+        Item { name: "a32".into(), text: "b32".into(), size: 32 },
+        Item { name: "a33".into(), text: "b33".into(), size: 33 },
+        Item { name: "a34".into(), text: "b34".into(), size: 34 },
+        Item { name: "a35".into(), text: "b35".into(), size: 35 },
+        Item { name: "a36".into(), text: "b36".into(), size: 36 },
+        Item { name: "a37".into(), text: "b37".into(), size: 37 },
+        Item { name: "a38".into(), text: "b38".into(), size: 38 },
+        Item { name: "a39".into(), text: "b39".into(), size: 39 },
+        Item { name: "a40".into(), text: "b40".into(), size: 40 },
+        Item { name: "a41".into(), text: "b41".into(), size: 41 },
+        Item { name: "a42".into(), text: "b42".into(), size: 42 },
+        Item { name: "a43".into(), text: "b43".into(), size: 43 },
+        Item { name: "a44".into(), text: "b44".into(), size: 44 },
+        Item { name: "a45".into(), text: "b45".into(), size: 45 },
+        Item { name: "a46".into(), text: "b46".into(), size: 46 },
+        Item { name: "a47".into(), text: "b47".into(), size: 47 },
+        Item { name: "a48".into(), text: "b48".into(), size: 48 },
+        Item { name: "a49".into(), text: "b49".into(), size: 49 },
+        Item { name: "a50".into(), text: "b50".into(), size: 50 },
+        Item { name: "a51".into(), text: "b51".into(), size: 51 },
+        Item { name: "a52".into(), text: "b52".into(), size: 52 },
+        Item { name: "a53".into(), text: "b53".into(), size: 53 },
+        Item { name: "a54".into(), text: "b54".into(), size: 54 },
+        Item { name: "a55".into(), text: "b55".into(), size: 55 },
+        Item { name: "a56".into(), text: "b56".into(), size: 56 },
+        Item { name: "a57".into(), text: "b57".into(), size: 57 },
+        Item { name: "a58".into(), text: "b58".into(), size: 58 },
+        Item { name: "a59".into(), text: "b59".into(), size: 59 },
+    ]
+}
+=== other: a long function that is called
+struct Item { name: String, text: String, size: u32 }
+
+pub fn aa(t: &mut Log, x: u32) -> u32 {
+    t.go(x);
+    t.all(items());
+    x + 1
+}
+
+fn items() -> Vec<Item> {
+    vec![
+        Item { name: "a0".into(), text: "b0".into(), size: 0 },
+        Item { name: "a1".into(), text: "b1".into(), size: 1 },
+        Item { name: "a2".into(), text: "b2".into(), size: 2 },
+        Item { name: "a3".into(), text: "b3".into(), size: 3 },
+        Item { name: "a4".into(), text: "b4".into(), size: 4 },
+        Item { name: "a5".into(), text: "b5".into(), size: 5 },
+        Item { name: "a6".into(), text: "b6".into(), size: 6 },
+        Item { name: "a7".into(), text: "b7".into(), size: 7 },
+        Item { name: "a8".into(), text: "b8".into(), size: 8 },
+        Item { name: "a9".into(), text: "b9".into(), size: 9 },
+        Item { name: "a10".into(), text: "b10".into(), size: 10 },
+        Item { name: "a11".into(), text: "b11".into(), size: 11 },
+        Item { name: "a12".into(), text: "b12".into(), size: 12 },
+        Item { name: "a13".into(), text: "b13".into(), size: 13 },
+        Item { name: "a14".into(), text: "b14".into(), size: 14 },
+        Item { name: "a15".into(), text: "b15".into(), size: 15 },
+        Item { name: "a16".into(), text: "b16".into(), size: 16 },
+        Item { name: "a17".into(), text: "b17".into(), size: 17 },
+        Item { name: "a18".into(), text: "b18".into(), size: 18 },
+        Item { name: "a19".into(), text: "b19".into(), size: 19 },
+        Item { name: "a20".into(), text: "b20".into(), size: 20 },
+        Item { name: "a21".into(), text: "b21".into(), size: 21 },
+        Item { name: "a22".into(), text: "b22".into(), size: 22 },
+        Item { name: "a23".into(), text: "b23".into(), size: 23 },
+        Item { name: "a24".into(), text: "b24".into(), size: 24 },
+        Item { name: "a25".into(), text: "b25".into(), size: 25 },
+        Item { name: "a26".into(), text: "b26".into(), size: 26 },
+        Item { name: "a27".into(), text: "b27".into(), size: 27 },
+        Item { name: "a28".into(), text: "b28".into(), size: 28 },
+        Item { name: "a29".into(), text: "b29".into(), size: 29 },
+        Item { name: "a30".into(), text: "b30".into(), size: 30 },
+        Item { name: "a31".into(), text: "b31".into(), size: 31 },
+        Item { name: "a32".into(), text: "b32".into(), size: 32 },
+        Item { name: "a33".into(), text: "b33".into(), size: 33 },
+        Item { name: "a34".into(), text: "b34".into(), size: 34 },
+        Item { name: "a35".into(), text: "b35".into(), size: 35 },
+        Item { name: "a36".into(), text: "b36".into(), size: 36 },
+        Item { name: "a37".into(), text: "b37".into(), size: 37 },
+        Item { name: "a38".into(), text: "b38".into(), size: 38 },
+        Item { name: "a39".into(), text: "b39".into(), size: 39 },
+        Item { name: "a40".into(), text: "b40".into(), size: 40 },
+        Item { name: "a41".into(), text: "b41".into(), size: 41 },
+        Item { name: "a42".into(), text: "b42".into(), size: 42 },
+        Item { name: "a43".into(), text: "b43".into(), size: 43 },
+        Item { name: "a44".into(), text: "b44".into(), size: 44 },
+        Item { name: "a45".into(), text: "b45".into(), size: 45 },
+        Item { name: "a46".into(), text: "b46".into(), size: 46 },
+        Item { name: "a47".into(), text: "b47".into(), size: 47 },
+        Item { name: "a48".into(), text: "b48".into(), size: 48 },
+        Item { name: "a49".into(), text: "b49".into(), size: 49 },
+        Item { name: "a50".into(), text: "b50".into(), size: 50 },
+        Item { name: "a51".into(), text: "b51".into(), size: 51 },
+        Item { name: "a52".into(), text: "b52".into(), size: 52 },
+        Item { name: "a53".into(), text: "b53".into(), size: 53 },
+        Item { name: "a54".into(), text: "b54".into(), size: 54 },
+        Item { name: "a55".into(), text: "b55".into(), size: 55 },
+        Item { name: "a56".into(), text: "b56".into(), size: 56 },
+        Item { name: "a57".into(), text: "b57".into(), size: 57 },
+        Item { name: "a58".into(), text: "b58".into(), size: 58 },
+        Item { name: "a59".into(), text: "b59".into(), size: 59 },
+    ]
+}
+---
+struct Item { name: String, text: String, size: u32 }
+
+pub fn bb(t: &mut Log, x: u32) -> u32 {
+    t.go(x);
+    t.all(items());
+    x + 1
+}
+
+fn items() -> Vec<Item> {
+    vec![
+        Item { name: "a0".into(), text: "b0".into(), size: 0 },
+        Item { name: "a1".into(), text: "b1".into(), size: 1 },
+        Item { name: "a2".into(), text: "b2".into(), size: 2 },
+        Item { name: "a3".into(), text: "b3".into(), size: 3 },
+        Item { name: "a4".into(), text: "b4".into(), size: 4 },
+        Item { name: "a5".into(), text: "b5".into(), size: 5 },
+        Item { name: "a6".into(), text: "b6".into(), size: 6 },
+        Item { name: "a7".into(), text: "b7".into(), size: 7 },
+        Item { name: "a8".into(), text: "b8".into(), size: 8 },
+        Item { name: "a9".into(), text: "b9".into(), size: 9 },
+        Item { name: "a10".into(), text: "b10".into(), size: 10 },
+        Item { name: "a11".into(), text: "b11".into(), size: 11 },
+        Item { name: "a12".into(), text: "b12".into(), size: 12 },
+        Item { name: "a13".into(), text: "b13".into(), size: 13 },
+        Item { name: "a14".into(), text: "b14".into(), size: 14 },
+        Item { name: "a15".into(), text: "b15".into(), size: 15 },
+        Item { name: "a16".into(), text: "b16".into(), size: 16 },
+        Item { name: "a17".into(), text: "b17".into(), size: 17 },
+        Item { name: "a18".into(), text: "b18".into(), size: 18 },
+        Item { name: "a19".into(), text: "b19".into(), size: 19 },
+        Item { name: "a20".into(), text: "b20".into(), size: 20 },
+        Item { name: "a21".into(), text: "b21".into(), size: 21 },
+        Item { name: "a22".into(), text: "b22".into(), size: 22 },
+        Item { name: "a23".into(), text: "b23".into(), size: 23 },
+        Item { name: "a24".into(), text: "b24".into(), size: 24 },
+        Item { name: "a25".into(), text: "b25".into(), size: 25 },
+        Item { name: "a26".into(), text: "b26".into(), size: 26 },
+        Item { name: "a27".into(), text: "b27".into(), size: 27 },
+        Item { name: "a28".into(), text: "b28".into(), size: 28 },
+        Item { name: "a29".into(), text: "b29".into(), size: 29 },
+        Item { name: "a30".into(), text: "c30".into(), size: 30 },
+        Item { name: "a31".into(), text: "b31".into(), size: 31 },
+        Item { name: "a32".into(), text: "b32".into(), size: 32 },
+        Item { name: "a33".into(), text: "b33".into(), size: 33 },
+        Item { name: "a34".into(), text: "b34".into(), size: 34 },
+        Item { name: "a35".into(), text: "b35".into(), size: 35 },
+        Item { name: "a36".into(), text: "b36".into(), size: 36 },
+        Item { name: "a37".into(), text: "b37".into(), size: 37 },
+        Item { name: "a38".into(), text: "b38".into(), size: 38 },
+        Item { name: "a39".into(), text: "b39".into(), size: 39 },
+        Item { name: "a40".into(), text: "b40".into(), size: 40 },
+        Item { name: "a41".into(), text: "b41".into(), size: 41 },
+        Item { name: "a42".into(), text: "b42".into(), size: 42 },
+        Item { name: "a43".into(), text: "b43".into(), size: 43 },
+        Item { name: "a44".into(), text: "b44".into(), size: 44 },
+        Item { name: "a45".into(), text: "b45".into(), size: 45 },
+        Item { name: "a46".into(), text: "b46".into(), size: 46 },
+        Item { name: "a47".into(), text: "b47".into(), size: 47 },
+        Item { name: "a48".into(), text: "b48".into(), size: 48 },
+        Item { name: "a49".into(), text: "b49".into(), size: 49 },
+        Item { name: "a50".into(), text: "b50".into(), size: 50 },
+        Item { name: "a51".into(), text: "b51".into(), size: 51 },
+        Item { name: "a52".into(), text: "b52".into(), size: 52 },
+        Item { name: "a53".into(), text: "b53".into(), size: 53 },
+        Item { name: "a54".into(), text: "b54".into(), size: 54 },
+        Item { name: "a55".into(), text: "b55".into(), size: 55 },
+        Item { name: "a56".into(), text: "b56".into(), size: 56 },
+        Item { name: "a57".into(), text: "b57".into(), size: 57 },
+        Item { name: "a58".into(), text: "b58".into(), size: 58 },
+        Item { name: "a59".into(), text: "b59".into(), size: 59 },
+    ]
+}
+=== other: order of effects, `let y = p?`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let n = 10 / d;
+let y = p?;
+Some(n + y) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let y = p?;
+let n = 10 / d;
+Some(n + y) }
+=== other: order of effects, `let y = p?`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let n = xs[0];
+let y = p?;
+Some(n + y) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let y = p?;
+let n = xs[0];
+Some(n + y) }
+=== same: order of effects, `let a = p?`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let y = p?;
+let n = 10 / d;
+Some(n + y) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let a = p?;
+let b = 10 / d;
+Some(b + a) }
+=== other: order of effects, `Some(10 / d + p?) }`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let y = p?;
+let n = 10 / d;
+Some(n + y) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+Some(10 / d + p?) }
+=== other: order of effects, `Some(p? + 10 / d) }`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+Some(10 / d + p?) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+Some(p? + 10 / d) }
+=== same: order of effects, `Some(10 / d + p?) }`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let n = 10 / d;
+let y = p?;
+Some(n + y) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+Some(10 / d + p?) }
+=== other: code that sees names, `go(b)`
+pub fn aa(a: i32) -> i32 {
+go(a);
+dbg!(a) }
+pub fn bb(b: i32) -> i32 {
+go(b);
+dbg!(b) }
+=== other: code that sees names, `go(b)`
+pub fn aa(a: i32) -> &'static str {
+go(a);
+stringify!(a) }
+pub fn bb(b: i32) -> &'static str {
+go(b);
+stringify!(b) }
+=== other: value at that time, `macro_rules! k { () => { 2 } }`
+macro_rules! k { () => { 1 } }
+pub fn aa(a: i32) -> i32 {
+let b = go(a, k!());
+log(b);
+b }
+macro_rules! k { () => { 2 } }
+pub fn bb(a: i32) -> i32 {
+let b = go(a, k!());
+log(b);
+b }
+=== other: scope of a name, `let ys = xs.map(|b| b.go(1))`
+pub fn aa(xs: X) -> i32 {
+let ys = xs.map(|a| a.go(1));
+foo!(a, ys) }
+pub fn bb(xs: X) -> i32 {
+let ys = xs.map(|b| b.go(1));
+foo!(b, ys) }
+=== same: scope of a name, `let ys = xs.map(|b| b.go(1))`
+pub fn aa(xs: X, z: i32) -> i32 {
+let ys = xs.map(|a| a.go(1));
+foo!(z, ys) }
+pub fn bb(xs: X, z: i32) -> i32 {
+let ys = xs.map(|b| b.go(1));
+foo!(z, ys) }
+=== other: defined outside, `xs.iter().for_each(|x| n += x)`
+pub fn aa(xs: &[i32], mut n: i32) -> i32 {
+xs.iter().for_each(move |x| n += x);
+n }
+pub fn bb(xs: &[i32], mut n: i32) -> i32 {
+xs.iter().for_each(|x| n += x);
+n }
+=== other: defined outside, `let mut c = || { n += 1`
+pub fn aa(mut n: i32) -> i32 {
+let mut c = move || { n += 1;
+n };
+c();
+n }
+pub fn bb(mut n: i32) -> i32 {
+let mut c = || { n += 1;
+n };
+c();
+n }
+=== other: defined outside, `fn h() -> i32 { 200 }`, in two directories
+fn h() -> u8 { 200 }
+pub fn aa(n: i32) -> i32 {
+h().wrapping_add(100) as i32 + n }
+---
+fn h() -> i32 { 200 }
+pub fn bb(n: i32) -> i32 {
+h().wrapping_add(100) as i32 + n }
+=== other: defined outside, `const K: i32 = 200`, in two directories
+const K: u8 = 200;
+pub fn aa(n: i32) -> i32 {
+K.wrapping_add(100) as i32 + n }
+---
+const K: i32 = 200;
+pub fn bb(n: i32) -> i32 {
+K.wrapping_add(100) as i32 + n }
+=== other: scope of a name, `let y = if x > 3 {`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: i32) -> i32 {
+    let y = if x > 3 {
+        let a = g(x);
+        a * a + 2
+    } else {
+        9
+    };
+    y * 7 + a
+}
+
+fn bb(x: i32) -> i32 {
+    let y = if x > 3 {
+        let b = g(x);
+        b * b + 2
+    } else {
+        9
+    };
+    y * 7 + b
+}
+=== other: scope of a name, `let mut y = 4`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: Option<i32>) -> i32 {
+    let mut y = 4;
+    if let Some(a) = x {
+        y = a * a + 2;
+    }
+    y * 7 + a
+}
+
+fn bb(x: Option<i32>) -> i32 {
+    let mut y = 4;
+    if let Some(b) = x {
+        y = b * b + 2;
+    }
+    y * 7 + b
+}
+=== other: scope of a name, `let y = match x {`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: Option<i32>) -> i32 {
+    let y = match x {
+        Some(a) => a * a + 2,
+        None => 4,
+    };
+    y * 7 + a
+}
+
+fn bb(x: Option<i32>) -> i32 {
+    let y = match x {
+        Some(b) => b * b + 2,
+        None => 4,
+    };
+    y * 7 + b
+}
+=== same: scope of a name, `let y = if x > 3 {`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: i32) -> i32 {
+    let y = if x > 3 {
+        let a = g(x);
+        a * a + 2
+    } else {
+        9
+    };
+    y * 7 + a
+}
+
+fn bb(x: i32) -> i32 {
+    let y = if x > 3 {
+        let b = g(x);
+        b * b + 2
+    } else {
+        9
+    };
+    y * 7 + a
+}
+=== same: scope of a name, `let mut y = 4`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: Option<i32>) -> i32 {
+    let mut y = 4;
+    if let Some(a) = x {
+        y = a * a + 2;
+    }
+    y * 7 + a
+}
+
+fn bb(x: Option<i32>) -> i32 {
+    let mut y = 4;
+    if let Some(b) = x {
+        y = b * b + 2;
+    }
+    y * 7 + a
+}
+=== same: scope of a name, `let y = match x {`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: Option<i32>) -> i32 {
+    let y = match x {
+        Some(a) => a * a + 2,
+        None => 4,
+    };
+    y * 7 + a
+}
+
+fn bb(x: Option<i32>) -> i32 {
+    let y = match x {
+        Some(b) => b * b + 2,
+        None => 4,
+    };
+    y * 7 + a
+}
+=== other: read by an inner function, `let x = 2`
+fn aa(p: i32) -> i32 {
+  let x = 1;
+  fn inner(f: i32) -> i32 { memo(f); f }
+  inner(x) + memo(p)
+}
+fn bb(p: i32) -> i32 {
+  let x = 2;
+  fn inner(f: i32) -> i32 { memo(f); f }
+  inner(x) + memo(p)
+}
+=== other: read by an inner function, `let x = 2`
+fn aa(p: i32) -> i32 {
+  let x = 1;
+  let g = |f| { memo(f, x); f };
+  go(g, p)
+}
+fn bb(p: i32) -> i32 {
+  let x = 2;
+  let g = |f| { memo(f, x); f };
+  go(g, p)
+}
+=== other: a variable and what it hides, `let min = min(a, b)`
+use std::cmp::{max, min};
+pub fn aa(a: i32, b: i32) -> i32 {
+  let max = max(a, b);
+  log(max, a);
+  max
+}
+pub fn bb(a: i32, b: i32) -> i32 {
+  let min = min(a, b);
+  log(min, a);
+  min
+}
+=== other: a variable and what it hides, `let mut min = min(a, b)`
+use std::cmp::{max, min};
+pub fn aa(a: i32, b: i32) -> i32 {
+  let mut max = max(a, b);
+  max += b;
+  log(max, a);
+  max
+}
+pub fn bb(a: i32, b: i32) -> i32 {
+  let mut min = min(a, b);
+  min += b;
+  log(min, a);
+  min
+}
+=== other: a variable and what it hides, `if let Some(seek) = seek(a, b) {`
+pub fn aa(a: i32, b: i32) -> i32 {
+  if let Some(find) = find(a, b) {
+    log(find, a);
+    return find;
+  }
+  a
+}
+pub fn bb(a: i32, b: i32) -> i32 {
+  if let Some(seek) = seek(a, b) {
+    log(seek, a);
+    return seek;
+  }
+  a
+}
+=== other: a variable and what it hides, `let r = min(a, b)`
+static KK: i32 = 1;
+pub fn aa(a: i32, b: i32) -> i32 {
+  let r = max(a, b);
+  let max = b;
+  log(max, a);
+  max + r
+}
+pub fn bb(a: i32, b: i32) -> i32 {
+  let r = min(a, b);
+  let min = b;
+  log(min, a);
+  min + r
+}
+=== same: the body of a helper and its call
+pub fn aa(x: i64, y: i64) -> i64 {
+    let total = x + y;
+    total * total + 1
+}
+---
+fn square_plus_one(value: i64) -> i64 {
+    value * value + 1
+}
+
+pub fn bb(x: i64, y: i64) -> i64 {
+    let total = x + y;
+    square_plus_one(total)
+}
+=== other: refcell final
+use std::cell::RefCell;
+pub fn aa(c: &RefCell<Vec<i32>>, n: i32) -> usize {
+    {
+        let mut v = c.borrow_mut();
+        v.push(n);
+    }
+    let w = c.borrow();
+    w.len() * 2
+}
+---
+use std::cell::RefCell;
+pub fn bb(c: &RefCell<Vec<i32>>, n: i32) -> usize {
+    let mut v = c.borrow_mut();
+    v.push(n);
+    let w = c.borrow();
+    w.len() * 2
+}
+=== other: known types mutex
+use std::sync::Mutex;
+pub fn aa(m: &Mutex<i32>, out: &mut Vec<i32>) {
+    {
+        let mut g = m.lock().unwrap();
+        *g += 1;
+    }
+    out.push(*m.lock().unwrap());
+}
+---
+use std::sync::Mutex;
+pub fn bb(m: &Mutex<i32>, out: &mut Vec<i32>) {
+    let mut g = m.lock().unwrap();
+    *g += 1;
+    out.push(*m.lock().unwrap());
+}
+=== other: known types mutex result
+use std::sync::Mutex;
+pub fn aa(m: &Mutex<i32>) -> i32 {
+    let a = {
+        let g = m.lock().unwrap();
+        *g + 1
+    };
+    let h = m.lock().unwrap();
+    a * *h
+}
+---
+use std::sync::Mutex;
+pub fn bb(m: &Mutex<i32>) -> i32 {
+    let g = m.lock().unwrap();
+    let a = *g + 1;
+    let h = m.lock().unwrap();
+    a * *h
+}
+=== other: own guard
+use std::cell::RefCell;
+struct T<'a>(&'a RefCell<Vec<i32>>, i32);
+impl Drop for T<'_> { fn drop(&mut self) { self.0.borrow_mut().push(self.1); } }
+fn enter(l: &RefCell<Vec<i32>>, n: i32) -> T<'_> { T(l, n) }
+pub fn aa(log: &RefCell<Vec<i32>>) {
+    { let _g = enter(log, 1); }
+    log.borrow_mut().push(2);
+}
+---
+use std::cell::RefCell;
+struct T<'a>(&'a RefCell<Vec<i32>>, i32);
+impl Drop for T<'_> { fn drop(&mut self) { self.0.borrow_mut().push(self.1); } }
+fn enter(l: &RefCell<Vec<i32>>, n: i32) -> T<'_> { T(l, n) }
+pub fn bb(log: &RefCell<Vec<i32>>) {
+    let _g = enter(log, 1);
+    log.borrow_mut().push(2);
+}
+=== other: loop guard 1
+fn aa(a: &A, xs: &[B]) {
+    for x in xs {
+        let _g = a.lock();
+        x.go();
+    }
+}
+---
+fn bb(a: &A, xs: &[B]) {
+    for x in xs {
+        { let _g = a.lock(); }
+        x.go();
+    }
+}
+=== other: loop guard 2
+fn aa(a: &A, xs: &[B]) {
+    for x in xs {
+        let _g = a.lock();
+        x.go();
+    }
+}
+---
+fn bb(a: &A, xs: &[B]) {
+    for x in xs {
+        let _ = a.lock();
+        x.go();
+    }
+}
+=== other: match temp
+fn aa(a: &A, b: &B) -> i32 {
+    match a.lock().get() { x => b.go(x) }
+}
+---
+fn bb(a: &A, b: &B) -> i32 {
+    let x = a.lock().get();
+    b.go(x)
+}
+=== other: if let temp 1
+fn aa(a: &A, b: &B) -> i32 {
+    if let Some(x) = a.lock().get() {
+        return b.go(x);
+    }
+    0
+}
+---
+fn bb(a: &A, b: &B) -> i32 {
+    let t = a.lock().get();
+    if let Some(x) = t {
+        return b.go(x);
+    }
+    0
+}
+=== other: if let temp 2
+fn aa(a: &A, b: &B) -> i32 {
+    if let Some(x) = a.lock().get() {
+        return b.go(x);
+    }
+    0
+}
+---
+fn bb(a: &A, b: &B) -> i32 {
+    let g = a.lock();
+    if let Some(x) = g.get() {
+        return b.go(x);
+    }
+    0
+}
+=== other: if cond temp
+fn aa(a: &A, b: &B) -> i32 {
+    if a.lock().ok() {
+        return b.go();
+    }
+    0
+}
+---
+fn bb(a: &A, b: &B) -> i32 {
+    let g = a.lock();
+    if g.ok() {
+        return b.go();
+    }
+    0
+}
+=== other: expression temp
+fn aa(a: &A, b: &B) -> i32 {
+    b.go(a.lock().get())
+}
+---
+fn bb(a: &A, b: &B) -> i32 {
+    let x = a.lock().get();
+    b.go(x)
+}
+=== other: suffix wrap
+pub fn aa(v: &[u32]) -> u32 {
+    let x = 200u8;
+    v[0] + x.wrapping_add(100) as u32
+}
+---
+pub fn bb(v: &[u32]) -> u32 {
+    let x = 200u32;
+    v[0] + x.wrapping_add(100) as u32
+}
+=== other: suffix wire
+pub fn aa(out: &mut Vec<u8>, s: &[u8]) {
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(s);
+}
+---
+pub fn bb(out: &mut Vec<u8>, s: &[u8]) {
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(s);
+}
+=== other: suffix wire plain
+pub fn aa(out: &mut Vec<u8>, s: &[u8]) {
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(s);
+}
+---
+pub fn bb(out: &mut Vec<u8>, s: &[u8]) {
+    out.extend_from_slice(&1.to_le_bytes());
+    out.extend_from_slice(s);
+}
+=== other: suffix div
+pub fn aa(v: &[u32]) -> bool {
+    let x = 0u8;
+    v.len() > 2 && !x == 255
+}
+---
+pub fn bb(v: &[u32]) -> bool {
+    let x = 0u16;
+    v.len() > 2 && !x == 255
+}
+=== other: shift suffix
+pub fn aa(a: u32) -> u64 {
+    (1u32 << a) as u64
+}
+---
+pub fn bb(a: u32) -> u64 {
+    (1u64 << a) as u64
+}
+=== other: suffix
+fn aa(a: &mut Vec<u8>) {
+    a.extend(1u16.to_be_bytes());
+}
+---
+fn bb(a: &mut Vec<u8>) {
+    a.extend(1u32.to_be_bytes());
+}
+=== other: idx store
+fn aa(p: &mut P, xs: &mut [i32]) {
+    let u = p.y;
+    xs[u] = p.h(0);
+}
+---
+fn bb(p: &mut P, xs: &mut [i32]) {
+    xs[p.y] = p.h(0);
+}
+=== other: div order5
+fn aa(p: &P, b: i32) -> i32 {
+  let u = p.g(0);
+  let t = 2 / b / u;
+  p.g(2) - t
+}
+---
+fn bb(p: &P, b: i32) -> i32 {
+  let t = 2 / b / p.g(0);
+  p.g(2) - t
+}
+=== other: let underscore 1
+pub fn aa(a: &Gate, x: &Gate) -> i32 {
+    let _ = a.lock();
+    x.go()
+}
+---
+pub fn bb(a: &Gate, x: &Gate) -> i32 {
+    let _g = a.lock();
+    x.go()
+}
+=== other: let underscore 2
+pub fn aa(a: &Gate, x: &Gate) -> i32 {
+    let _ = a.lock();
+    x.go()
+}
+---
+pub fn bb(a: &Gate, x: &Gate) -> i32 {
+    a.lock();
+    x.go()
+}
+=== other: array copy
+pub fn aa(a: [i32; 4], b: i32) -> i32 {
+    let mut q = a;
+    q[0] = b;
+    a[0] * 2 + q[1]
+}
+---
+pub fn bb(mut a: [i32; 4], b: i32) -> i32 {
+    a[0] = b;
+    a[0] * 2 + a[1]
+}

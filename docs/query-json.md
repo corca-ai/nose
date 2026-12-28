@@ -354,11 +354,14 @@ Composition rules for v8:
 `metrics` carries the raw `RefactorFamily` features before query's view-specific display fields
 such as `shared`, `rep_lines`, and `removable` are computed: `mean_sem`, `members`, `modules`,
 `files`, `languages`, `mean_score`, `mean_lines`, `shared_weight`, `params`, `scope`, `value`,
-`dup_lines`, and `shared_lines`.
+`dup_lines`, and `shared_lines`. For a `copy-paste` family, `mean_lines` and `dup_lines` count
+the lines of the matched token run. `locations[]` keeps the navigation range, which can be wider:
+it covers a whole file or function when the run contains that container's header.
 
 `surface` uses the default-surface curation policy. `generated` includes families wholly
-in generated/distributed output, self-declared generated HTML documents, and CSS
-source-plus-compiled/minified build pipelines. Bounded generator provenance includes source
+in generated/distributed output, self-declared generated HTML documents, CSS
+source-plus-compiled/minified build pipelines, and families whose every copy has a
+[conventional vendored or generated path](usage.md#the-default-surface). Bounded generator provenance includes source
 headers; complete HTML documents with a non-empty `meta[name=generator][content]`; and
 source-coherent Jazzy HTML whose first 64 KiB carries both a Jazzy asset and an Apple/Dash
 symbol anchor. Missing or partial provenance fails open: a default family may still contain

@@ -19,7 +19,7 @@ impl<'a> Builder<'a> {
         let (callee, seq) = (node.args[0], node.args[1]);
         matches!(
             self.nodes[seq as usize].op,
-            ValOp::Seq(SEQ_VALUE_COLLECTION)
+            ValOp::Seq(SEQ_VALUE_COLLECTION | SEQ_VALUE_SET)
         )
         .then_some((callee, seq))
     }
@@ -304,9 +304,12 @@ impl<'a> Builder<'a> {
     ) -> Option<ValueId> {
         if matches!(
             self.nodes[value as usize].op,
-            ValOp::Seq(SEQ_VALUE_COLLECTION)
+            ValOp::Seq(SEQ_VALUE_COLLECTION | SEQ_VALUE_SET)
         ) {
             return Some(value);
+        }
+        if !self.may_be_library_call(value) {
+            return None;
         }
         self.proven_free_name_collection_factory(value)
             .or_else(|| self.proven_java_collection_factory_value(value))

@@ -80,7 +80,7 @@ fn html_child_order_is_significant() {
 
 /// Exact DOM fingerprint of the OUTERMOST markup element in `src`, lowered as `lang`
 /// (works for `.vue`/`.svelte` markup AND JSX/TSX, whose markup lives in the JS region).
-fn markup_fp(i: &Interner, path: &str, lang: Lang, src: &str) -> Vec<u64> {
+pub(super) fn markup_fp(i: &Interner, path: &str, lang: Lang, src: &str) -> Vec<u64> {
     fn outer(n: &nose_il::Il, node: NodeId) -> Option<NodeId> {
         if n.node(node).kind == nose_il::NodeKind::HtmlElement {
             return Some(node);

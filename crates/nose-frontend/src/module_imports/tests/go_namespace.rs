@@ -29,26 +29,26 @@ fn go_provider_and_importer(
 }
 
 #[test]
-fn go_namespace_member_snapshot_replaces_imported_map_field() {
+fn go_namespace_member_snapshot_replaces_imported_constant() {
     let interner = Interner::new();
-    let provider_src = "package tables\nvar Lookup = map[string]int{\"red\": 1, \"blue\": 2}\n";
-    let importer_src = "package consumer\nimport \"tables\"\nfunc lookup(key string) int { return tables.Lookup[key] }\n";
+    let provider_src = "package tables\nconst Lookup = \"red\"\n";
+    let importer_src = "package consumer\nimport \"tables\"\nfunc lookup(key string) bool { return key == tables.Lookup }\n";
     let (provider, importer) = go_provider_and_importer(provider_src, importer_src, &interner);
 
     let importer = resolve_importer(provider, importer, &interner);
     assert_eq!(snapshot_count(&importer), 1);
-    let index = importer
+    let comparison = importer
         .nodes
         .iter()
         .enumerate()
         .find_map(|(idx, node)| {
-            (node.kind == NodeKind::Index).then_some(nose_il::NodeId(idx as u32))
+            (node.kind == NodeKind::BinOp).then_some(nose_il::NodeId(idx as u32))
         })
-        .expect("consumer map lookup index");
-    let map_operand = importer.children(index)[0];
-    assert_eq!(importer.kind(map_operand), NodeKind::Seq);
+        .expect("consumer comparison");
+    let constant = importer.children(comparison)[1];
+    assert_eq!(importer.kind(constant), NodeKind::Lit);
     assert_eq!(
-        importer.node(map_operand).span.file,
+        importer.node(constant).span.file,
         FileId(0),
         "namespace member replacement should point at provider-owned snapshot"
     );
@@ -59,7 +59,7 @@ fn go_namespace_member_snapshot_replaces_imported_map_field() {
                 EvidenceKind::Import(ImportEvidenceKind::ImportedLiteralSnapshot {
                     module_hash,
                     exported_hash,
-                    root_kind: NodeKind::Seq,
+                    root_kind: NodeKind::Lit,
                 }) if module_hash == stable_symbol_hash("tables")
                     && exported_hash == stable_symbol_hash("Lookup")
             )
@@ -69,24 +69,24 @@ fn go_namespace_member_snapshot_replaces_imported_map_field() {
 }
 
 #[test]
-fn go_namespace_member_snapshot_rejects_mutated_provider_binding() {
+fn go_namespace_member_snapshot_rejects_package_variables() {
     let interner = Interner::new();
-    let provider_src = "package tables\nvar Lookup = map[string]int{\"red\": 1}\nfunc init() { Lookup[\"blue\"] = 2 }\n";
+    let provider_src = "package tables\nvar Lookup = map[string]int{\"red\": 1}\n";
     let importer_src = "package consumer\nimport \"tables\"\nfunc lookup(key string) int { return tables.Lookup[key] }\n";
     let (provider, importer) = go_provider_and_importer(provider_src, importer_src, &interner);
 
     assert_eq!(
         resolve_snapshot_count(provider, importer, &interner),
         0,
-        "provider-side map mutation must close namespace member provenance"
+        "any file of the provider package can store to a package variable"
     );
 }
 
 #[test]
 fn go_namespace_member_snapshot_rejects_consumer_namespace_shadow() {
     let interner = Interner::new();
-    let provider_src = "package tables\nvar Lookup = map[string]int{\"red\": 1}\n";
-    let importer_src = "package consumer\nimport \"tables\"\nfunc lookup(tables any, key string) int { return tables.Lookup[key] }\n";
+    let provider_src = "package tables\nconst Lookup = \"red\"\n";
+    let importer_src = "package consumer\nimport \"tables\"\nfunc lookup(tables any, key string) bool { return key == tables.Lookup }\n";
     let (provider, importer) = go_provider_and_importer(provider_src, importer_src, &interner);
 
     assert_eq!(
@@ -99,7 +99,7 @@ fn go_namespace_member_snapshot_rejects_consumer_namespace_shadow() {
 #[test]
 fn go_namespace_import_without_member_use_does_not_snapshot_export() {
     let interner = Interner::new();
-    let provider_src = "package tables\nvar Lookup = map[string]int{\"red\": 1}\n";
+    let provider_src = "package tables\nconst Lookup = \"red\"\n";
     let importer_src = "package consumer\nimport \"tables\"\nfunc lookup() int { return 0 }\n";
     let (provider, importer) = go_provider_and_importer(provider_src, importer_src, &interner);
     let importer = resolve_importer(provider, importer, &interner);
@@ -116,8 +116,8 @@ fn go_namespace_import_without_member_use_does_not_snapshot_export() {
 #[test]
 fn go_namespace_dependency_summary_keeps_mixed_unresolved_members_fail_safe() {
     let interner = Interner::new();
-    let provider_src = "package tables\nvar Lookup = map[string]int{\"red\": 1}\n";
-    let importer_src = "package consumer\nimport \"tables\"\nfunc value(key string) int { return tables.Lookup[key] + tables.Missing[key] }\n";
+    let provider_src = "package tables\nconst Lookup = \"red\"\n";
+    let importer_src = "package consumer\nimport \"tables\"\nfunc value(key string) bool { return key == tables.Lookup || key == tables.Missing }\n";
     let (provider, importer) = go_provider_and_importer(provider_src, importer_src, &interner);
 
     let summary = super::super::resolution_dependency_summary(&[provider, importer], &interner);

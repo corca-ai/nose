@@ -43,8 +43,7 @@ pub(crate) fn recognize_loop_effect(
     }
     // Loop variables bound by the for-each pattern. An effect's dependence on *these* cids is
     // what makes it iteration-dependent.
-    let mut iter_cids = FxHashSet::default();
-    collect_var_cids(il, kids[0], &mut iter_cids);
+    let iter_cids: FxHashSet<u32> = il.variables_in(kids[0]).collect();
     if iter_cids.is_empty() {
         return None;
     }
@@ -424,13 +423,3 @@ fn index_assignment_parts(il: &Il, node: NodeId) -> Option<(NodeId, Option<NodeI
 }
 
 // ---- generic AST utilities (substrate-level, shareable) -----------------------------------
-
-/// Collect every canonical id read as a `Var` in the subtree.
-fn collect_var_cids(il: &Il, node: NodeId, out: &mut FxHashSet<u32>) {
-    if let (NodeKind::Var, Payload::Cid(cid)) = (il.kind(node), il.node(node).payload) {
-        out.insert(cid);
-    }
-    for &child in il.children(node) {
-        collect_var_cids(il, child, out);
-    }
-}

@@ -397,6 +397,32 @@ fn fail_on_new_fails_for_changed_family_and_passes_when_clean() {
         stderr.contains("--fail-on new"),
         "stderr should name the explicit gate: {stderr}"
     );
+    assert!(
+        !stderr.contains("wrote this baseline"),
+        "the same version wrote it: {stderr}"
+    );
+
+    let mut older: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&bl).unwrap()).unwrap();
+    assert_eq!(older["nose_version"], env!("CARGO_PKG_VERSION"));
+    for (version, name) in [
+        (serde_json::Value::Null, "an older version of nose"),
+        ("0.1.0".into(), "nose 0.1.0"),
+    ] {
+        older["nose_version"] = version;
+        fs::write(&bl, older.to_string()).unwrap();
+        let out = Command::new(bin())
+            .args(["query", p, "--min-size", "12"])
+            .args(["--baseline", bls, "--fail-on", "new"])
+            .output()
+            .expect("run against an older baseline");
+        assert!(!out.status.success(), "the note does not open the gate");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains(&format!("{name} wrote this baseline")),
+            "the message should say that nose itself changed: {stderr}"
+        );
+    }
 
     let _ = fs::remove_file(&bl);
     let _ = fs::remove_dir_all(&dir);

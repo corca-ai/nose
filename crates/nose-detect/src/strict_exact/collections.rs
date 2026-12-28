@@ -294,7 +294,10 @@ fn strict_exact_typed_receiver_safe(
     receiver: NodeId,
     requirement: DomainRequirement,
 ) -> bool {
+    // The type tells what a call does, but not which value an outer name stands for.
     facts.receiver_satisfies_domain(receiver, requirement)
+        && (facts.is_known_table(il, interner, receiver)
+            || strict_exact_safe_tree(il, interner, facts, receiver))
         && !receiver_mutated_before_use(il, interner, receiver)
 }
 

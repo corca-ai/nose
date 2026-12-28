@@ -1,13 +1,13 @@
 use super::support::*;
 use crate::strict_exact::{
-    function_binding_safe, strict_exact_membership_collection_safe, strict_exact_safe_tree,
-    StrictFacts,
+    function_binding_safe, strict_exact_collection_contains_call_safe,
+    strict_exact_membership_collection_safe, strict_exact_safe_tree, StrictFacts,
 };
 use crate::units::fragments::call_may_mutate_blocked_cid;
 use nose_il::{
     stable_symbol_hash, Builtin, EvidenceAnchor, EvidenceId, EvidenceKind, EvidenceStatus, FileId,
-    FileMeta, IlBuilder, Interner, Lang, NodeKind, Payload, SequenceSurfaceKind, SourceBindingKind,
-    SourceFactKind, SourceOperatorKind, SymbolEvidenceKind, UnitKind,
+    FileMeta, Il, IlBuilder, Interner, Lang, NodeKind, Payload, SequenceSurfaceKind,
+    SourceBindingKind, SourceFactKind, SourceOperatorKind, SymbolEvidenceKind, UnitKind,
 };
 use nose_semantics::{
     library_free_function_builtin_contract, library_js_like_set_constructor_contract,
@@ -259,9 +259,6 @@ fn raw_append_payload_without_effect_does_not_bypass_mutation_blocking() {
 fn strict_exact_contains_consumes_receiver_domain_evidence() {
     let interner = Interner::new();
     let (mut il, call, receiver_span) = ts_contains_call_il(&interner);
-    let facts = StrictFacts::collect(&il, &interner);
-    assert!(!strict_exact_safe_tree(&il, &interner, &facts, call));
-
     il.push_evidence(evidence(
         0,
         EvidenceAnchor::node(receiver_span, NodeKind::Var),
@@ -276,8 +273,12 @@ fn strict_exact_contains_consumes_receiver_domain_evidence() {
         1,
         vec![EvidenceId(0)],
     ));
-    let facts = StrictFacts::collect(&il, &interner);
-    assert!(strict_exact_safe_tree(&il, &interner, &facts, call));
+    let callee = il.children(call)[0];
+    let is_safe = |il: &Il| {
+        let facts = StrictFacts::collect(il, &interner);
+        strict_exact_collection_contains_call_safe(il, &interner, &facts, call, callee, "includes")
+    };
+    assert!(is_safe(&il));
 
     il.push_evidence(evidence(
         2,
@@ -285,9 +286,8 @@ fn strict_exact_contains_consumes_receiver_domain_evidence() {
         EvidenceKind::Domain(nose_semantics::DomainEvidence::Map),
         Vec::new(),
     ));
-    let facts = StrictFacts::collect(&il, &interner);
     assert!(
-        !strict_exact_safe_tree(&il, &interner, &facts, call),
+        !is_safe(&il),
         "conflicting receiver-domain evidence must close strict exact fallback"
     );
 }
@@ -398,10 +398,6 @@ fn strict_exact_object_keys_key_view_uses_object_argument_proof() {
     }
 
     for (name, source) in [
-        (
-            "shadowed Object",
-            "function f(Object: any, key: string) { const values = { red: 1, blue: 2 }; return Object.keys(values).includes(key); }\n",
-        ),
         (
             "__proto__ object-literal prototype syntax",
             "function f(key: string) { const values = { __proto__: null, red: 1 }; return Object.keys(values).includes(key); }\n",

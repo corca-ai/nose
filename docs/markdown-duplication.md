@@ -29,10 +29,13 @@ whose ancestor happens to be named `target` or `vendor` is still analyzed.
 Discovery and read failures are errors, rather than an empty Markdown report.
 Each Markdown family carries:
 
-- a **relation tier** (`exact` / `near-high` / `near-med` / `near-low` / `partial`) + score,
+- a **relation tier** (`exact` / `near-high` / `near-med` / `near-low` / `partial`) + score.
+  `exact` means the same text, code, and link targets; only the spelling of the markup may
+  differ (bullet and emphasis characters, heading depth, table padding, line wrapping),
 - a **span witness** — the exact duplicated line range in each file (local alignment),
 - **orthogonal evidence** exposed in JSON: `commonness` (how ubiquitous the shared content is —
-  high ⇒ likely boilerplate), `removable` (lines saved if single-sourced), `files`, `members`.
+  high ⇒ likely boilerplate), `removable` (lines saved if single-sourced: the length of the
+  shortest member for each further copy), `files`, `members`.
 
 ## How to interpret a finding
 
@@ -54,9 +57,19 @@ matches, then identifies the duplicated line span in each file. The
 the matching pipeline, corpora, and measurements.
 Accepted pairs are assigned to their final component once before family statistics
 are computed; each family does not rescan the entire accepted-pair collection.
-Identical normalized sections are connected independently of the fuzzy search's
-high-frequency bucket caps, using linear-sized spanning edges. Adding copies
-cannot remove their family. Length admission uses the same script-aware tokens
+The fuzzy search does not compare every pair in a bucket with many members, but it
+connects them with linear-sized spanning edges, and identical normalized sections are
+connected independently of the buckets. Adding copies cannot remove their family,
+whether they are identical or nearly so.
+A short section inside a much longer one needs two shared lines in a row. One shared line is
+enough only if it is a paragraph of at least eight words that makes up half of the short
+section, not a list entry. Such a match joins sections that have no other match and does not
+chain them: two sections that quote different lines of a third one stay apart.
+A `#` line inside a fenced block is code, not a heading. Code between backtick fences
+and inline code do not count towards similarity, but do count for `exact`.
+Text is compared in overlapping runs of five characters, or three where a run touches a
+no-space script, so a passage compares the same way whatever the language around it.
+Length admission uses the same script-aware tokens
 as verification, including per-character tokens for no-space scripts; short
 prose still has to satisfy the normal substance floors.
 

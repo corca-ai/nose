@@ -1,5 +1,5 @@
 use super::*;
-use crate::evidence::{binding_lhs_matches_local_hash, free_name_reference_matches_binding_domain};
+use crate::evidence::{binding_lhs_matches_local_hash, unique_binding_lhs_for_var_reference};
 
 pub(in crate::library_api) fn domain_or_sequence_dependency_ids(
     il: &Il,
@@ -111,54 +111,9 @@ pub(in crate::library_api) fn unique_binding_lhs_for_var_reference_cached(
     if let Some(&cached) = cache.binding_lhs_by_reference.get(&node) {
         return cached;
     }
-    let resolution = unique_binding_lhs_for_var_reference_with_cache(il, interner, node, cache);
+    let resolution = unique_binding_lhs_for_var_reference(il, interner, node);
     cache.binding_lhs_by_reference.insert(node, resolution);
     resolution
-}
-
-pub(in crate::library_api) fn unique_binding_lhs_for_var_reference_with_cache(
-    il: &Il,
-    interner: &Interner,
-    node: NodeId,
-    cache: &mut LibraryApiDependencyCache,
-) -> EvidenceResolution<NodeId> {
-    let scope = nearest_scope_cached(il, node, cache);
-    let reference_is_free_name = matches!(il.node(node).payload, Payload::Name(_));
-    let mut found = None;
-    // Same scope-bucketed candidate set as `evidence::unique_binding_lhs_for_var_reference`.
-    let module_level: &[NodeId] = if reference_is_free_name && scope.is_some() {
-        il.assigns_in_scope(None)
-    } else {
-        &[]
-    };
-    for &assign in il.assigns_in_scope(scope).iter().chain(module_level) {
-        if !assignment_is_visible_at_reference(il, assign, node) {
-            continue;
-        }
-        let Some(&lhs) = il.children(assign).first() else {
-            continue;
-        };
-        if !var_references_same_binding(il, lhs, node)
-            && !free_name_reference_matches_binding_domain(il, interner, lhs, node)
-        {
-            continue;
-        }
-        match found {
-            None => found = Some(lhs),
-            Some(existing) if existing == lhs => {}
-            Some(_) => return EvidenceResolution::Ambiguous,
-        }
-    }
-    found.map_or(EvidenceResolution::Missing, EvidenceResolution::Found)
-}
-
-pub(in crate::library_api) fn nearest_scope_cached(
-    il: &Il,
-    node: NodeId,
-    _cache: &mut LibraryApiDependencyCache,
-) -> Option<NodeId> {
-    // `Il::nearest_scope` is already a whole-arena lazy index; no per-call cache needed.
-    nearest_scope(il, node)
 }
 
 pub(in crate::library_api) fn receiver_param_span_cached(

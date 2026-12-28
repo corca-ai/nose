@@ -8,7 +8,7 @@
 
 use crate::{model::ConnectedWitness, LineSpan};
 use nose_il::{Il, Interner, NodeId, NodeKind};
-use nose_normalize::node_tag_valued;
+use nose_normalize::shape_tag_valued;
 use std::collections::BTreeMap;
 
 const MAX_TOKENS: usize = 2_000;
@@ -93,18 +93,22 @@ pub(crate) fn mapped_tokens(il: &Il, interner: &Interner, preorder: &[NodeId]) -
     if preorder.is_empty() || preorder.len() > MAX_TOKENS {
         return Vec::new();
     }
-    let mut positions = vec![usize::MAX; il.nodes.len()];
-    for (position, node) in preorder.iter().enumerate() {
-        positions[node.0 as usize] = position;
+    // The nodes of a unit have numbers close together, and the file may be far larger.
+    let ids = preorder.iter().map(|node| node.0 as usize);
+    let first = ids.clone().min().unwrap_or(0);
+    let mut positions = vec![usize::MAX; ids.clone().max().unwrap_or(0) + 1 - first];
+    for (position, id) in ids.enumerate() {
+        positions[id - first] = position;
     }
     let mut subtree_lens = vec![1usize; preorder.len()];
     for (position, &node) in preorder.iter().enumerate().rev() {
         let mut len = 1usize;
-        for &child in il.children(node) {
-            let child_position = positions[child.0 as usize];
-            if child_position == usize::MAX {
+        for child in crate::units::shape_children(il, interner, node) {
+            let child_position = (child.0 as usize).checked_sub(first);
+            let child_position = child_position.and_then(|id| positions.get(id));
+            let Some(&child_position) = child_position.filter(|&&it| it != usize::MAX) else {
                 return Vec::new();
-            }
+            };
             len = match len.checked_add(subtree_lens[child_position]) {
                 Some(len) => len,
                 None => return Vec::new(),
@@ -118,7 +122,7 @@ pub(crate) fn mapped_tokens(il: &Il, interner: &Interner, preorder: &[NodeId]) -
         .map(|(position, &node)| {
             let node = il.node(node);
             MappedToken::new(
-                node_tag_valued(node.kind, node.payload, interner),
+                shape_tag_valued(node.kind, node.payload, interner),
                 node.kind,
                 node.child_len as usize,
                 subtree_lens[position],
@@ -224,18 +228,21 @@ fn observable_boundary(tokens: &[MappedToken], root: usize) -> bool {
     }
 }
 
+/// `(left, right, parent kind, child position)`; the parent role prevents a direct
+/// free-function callee from becoming a parameter hole. A method/constructor receiver may
+/// still vary below an exactly named `Field` (e.g. `Basic.new` vs `Readline.new`).
+type PendingPair = (usize, usize, Option<u64>, usize);
+
 fn match_tree(
     left: &[MappedToken],
-    left_root: usize,
     right: &[MappedToken],
-    right_root: usize,
+    (left_root, right_root): (usize, usize),
     state: &mut MatchState,
     allow_named_role_holes: bool,
+    stack: &mut Vec<PendingPair>,
 ) -> bool {
-    // `(left, right, parent kind, child position)`; the parent role prevents a direct
-    // free-function callee from becoming a parameter hole. A method/constructor receiver may
-    // still vary below an exactly named `Field` (e.g. `Basic.new` vs `Readline.new`).
-    let mut stack = vec![(left_root, right_root, None, 0usize)];
+    stack.clear();
+    stack.push((left_root, right_root, None, 0));
     while let Some((left_index, right_index, parent_kind, child_position)) = stack.pop() {
         let (Some(&left_token), Some(&right_token)) =
             (left.get(left_index), right.get(right_index))
@@ -355,38 +362,65 @@ fn better(left: ConnectedWitness, right: ConnectedWitness) -> ConnectedWitness {
     }
 }
 
+/// A `Block` that is large enough to hold a witness, with its statements.
+struct Statements {
+    block: usize,
+    roots: Vec<usize>,
+    /// How many nodes each statement and those after it have.
+    rest: Vec<u32>,
+}
+
+fn statement_lists(tokens: &[MappedToken]) -> Vec<Statements> {
+    let blocks = tokens.iter().enumerate().filter(|(_, token)| {
+        token.kind() == kind(NodeKind::Block)
+            && token.subtree_len() >= MIN_COMPLETE_EXIT_NODES as usize
+    });
+    let lists = blocks.filter_map(|(block, _)| {
+        let roots = child_roots(tokens, block)?;
+        let mut rest = vec![0; roots.len()];
+        let mut nodes = 0;
+        for (rest, &root) in rest.iter_mut().zip(&roots).rev() {
+            nodes += tokens[root].subtree_len() as u32;
+            *rest = nodes;
+        }
+        Some(Statements { block, roots, rest })
+    });
+    lists.collect()
+}
+
 pub(crate) fn connected_witness(
     left: &[MappedToken],
     right: &[MappedToken],
     left_constraint: LineSpan,
     right_constraint: LineSpan,
 ) -> Option<ConnectedWitness> {
-    if left.is_empty() || right.is_empty() {
+    let left_lists = statement_lists(left);
+    if left_lists.is_empty() {
         return None;
     }
-    let left_blocks = left
-        .iter()
-        .enumerate()
-        .filter_map(|(index, token)| (token.kind() == kind(NodeKind::Block)).then_some(index));
-    let right_blocks = right
-        .iter()
-        .enumerate()
-        .filter_map(|(index, token)| (token.kind() == kind(NodeKind::Block)).then_some(index))
-        .collect::<Vec<_>>();
-    let mut best = None;
+    let right_lists = statement_lists(right);
+    let mut best: Option<ConnectedWitness> = None;
+    let mut stack = Vec::new();
+    // A mapping has at most the nodes of the smaller side. Below this it cannot become `best`.
+    let needed = |best: &Option<ConnectedWitness>| {
+        best.as_ref().map_or(MIN_COMPLETE_EXIT_NODES, |found| {
+            found.mapped_nodes.max(MIN_COMPLETE_EXIT_NODES)
+        })
+    };
 
-    for left_block in left_blocks {
-        let Some(left_children) = child_roots(left, left_block) else {
-            continue;
-        };
-        for &right_block in &right_blocks {
-            let Some(right_children) = child_roots(right, right_block) else {
+    for left_list in &left_lists {
+        let left_block = left_list.block;
+        for right_list in &right_lists {
+            let right_block = right_list.block;
+            let nodes = |tokens: &[MappedToken], root: usize| tokens[root].subtree_len() as u32;
+            if nodes(left, left_block).min(nodes(right, right_block)) < needed(&best) {
                 continue;
-            };
+            }
 
             // A whole block is the strongest boundary: both entry and exit are explicit.
             let mut whole = MatchState::default();
-            if match_tree(left, left_block, right, right_block, &mut whole, false) {
+            let roots = (left_block, right_block);
+            if match_tree(left, right, roots, &mut whole, false, &mut stack) {
                 if let Some(found) = candidate(
                     (left[left_block].start_line(), left[left_block].end_line()),
                     (
@@ -404,22 +438,27 @@ pub(crate) fn connected_witness(
 
             // Otherwise find one contiguous, order-preserving statement window under the two
             // blocks. No gaps are skipped: disconnected A-B-C mass cannot become a witness.
-            for left_offset in 0..left_children.len() {
-                for right_offset in 0..right_children.len() {
+            for left_offset in 0..left_list.roots.len() {
+                for right_offset in 0..right_list.roots.len() {
+                    if left_list.rest[left_offset].min(right_list.rest[right_offset])
+                        < needed(&best)
+                    {
+                        // The statements further right have even fewer nodes.
+                        break;
+                    }
                     let mut state = MatchState::default();
-                    let mut step = 0usize;
                     let mut left_span = (u32::MAX, 0);
                     let mut right_span = (u32::MAX, 0);
-                    while left_offset + step < left_children.len()
-                        && right_offset + step < right_children.len()
+                    let left_roots = &left_list.roots[left_offset..];
+                    let right_roots = &right_list.roots[right_offset..];
+                    for (step, (&left_root, &right_root)) in
+                        left_roots.iter().zip(right_roots).enumerate()
                     {
-                        let left_root = left_children[left_offset + step];
-                        let right_root = right_children[right_offset + step];
-                        let mut extended = state.clone();
-                        if !match_tree(left, left_root, right, right_root, &mut extended, false) {
+                        // A failed match ends the window, so its partial state is never used.
+                        let roots = (left_root, right_root);
+                        if !match_tree(left, right, roots, &mut state, false, &mut stack) {
                             break;
                         }
-                        state = extended;
                         left_span.0 = left_span.0.min(left[left_root].start_line());
                         left_span.1 = left_span.1.max(left[left_root].end_line());
                         right_span.0 = right_span.0.min(right[right_root].start_line());
@@ -430,12 +469,10 @@ pub(crate) fn connected_witness(
                             &state,
                             left_constraint,
                             right_constraint,
-                            left_offset + step + 1 == left_children.len()
-                                && right_offset + step + 1 == right_children.len(),
+                            step + 1 == left_roots.len() && step + 1 == right_roots.len(),
                         ) {
                             best = Some(best.map_or(found, |current| better(current, found)));
                         }
-                        step += 1;
                     }
                 }
             }
@@ -512,6 +549,7 @@ pub(crate) fn same_unit_witness(tokens: &[MappedToken]) -> Option<ConnectedWitne
     pairs.truncate(MAX_SAME_UNIT_ROOT_PAIRS);
 
     let mut found = Vec::new();
+    let mut stack = Vec::new();
     for (_, raw_left, raw_right) in pairs {
         let (left_root, right_root) =
             if tokens[raw_left].start_line() <= tokens[raw_right].start_line() {
@@ -520,7 +558,8 @@ pub(crate) fn same_unit_witness(tokens: &[MappedToken]) -> Option<ConnectedWitne
                 (raw_right, raw_left)
             };
         let mut state = MatchState::default();
-        let matched = match_tree(tokens, left_root, tokens, right_root, &mut state, true);
+        let roots = (left_root, right_root);
+        let matched = match_tree(tokens, tokens, roots, &mut state, true, &mut stack);
         if !matched || (state.holes.is_empty() && state.observable == 0) {
             continue;
         }

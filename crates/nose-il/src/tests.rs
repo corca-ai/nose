@@ -21,6 +21,28 @@ fn well_formed_il_validates() {
 }
 
 #[test]
+fn defined_names_are_kept_per_file_and_follow_arena_edits() {
+    let interner = Interner::new();
+    let (first, second) = (interner.intern("first"), interner.intern("{ a, b }"));
+    let mut il = leaf_il();
+    let root = il.root;
+    let file = il.node(root).span.file;
+    assert!(il.defined_names(&interner, file).is_none());
+    il.nodes[root.0 as usize].kind = NodeKind::Param;
+    il.nodes[root.0 as usize].payload = Payload::Name(first);
+    let names = il.defined_names(&interner, file).expect("one definition");
+    assert!(names.contains(first) && !names.contains(second));
+    assert!(names.patterns().is_empty());
+    assert!(il.defined_names(&interner, FileId(file.0 + 1)).is_none());
+    let contents = il.edit();
+    contents.nodes[root.0 as usize].payload = Payload::Cid(0);
+    contents.cid_names = vec![second];
+    let names = il.defined_names(&interner, file).expect("one definition");
+    assert!(names.contains(second) && !names.contains(first));
+    assert_eq!(names.patterns(), [second]);
+}
+
+#[test]
 fn editing_a_cached_arena_refreshes_span_and_binding_queries() {
     let mut il = leaf_il();
     let old = il.node(il.root).span;
@@ -247,6 +269,45 @@ fn equal_span_scope_chain_preserves_width_then_id_preference() {
 }
 
 #[test]
+fn assignments_are_found_by_scope_and_name() {
+    let interner = Interner::new();
+    let (x, y) = (interner.intern("x"), interner.intern("y"));
+    let mut b = IlBuilder::new(FileId(0));
+    let at = |start: u32| Span::new(FileId(0), start, start + 1, 1, 1);
+    let mut assign = |kind: NodeKind, payload: Payload, start: u32| {
+        let target = b.add(kind, payload, at(start), &[]);
+        b.add(NodeKind::Assign, Payload::None, at(start), &[target])
+    };
+    let outer_x = assign(NodeKind::Var, Payload::Name(x), 5);
+    let inner_x = assign(NodeKind::Var, Payload::Name(x), 21);
+    // After renaming: cid 1 was `x`, cid 0 was `y`.
+    let renamed_x = assign(NodeKind::Var, Payload::Cid(1), 23);
+    let inner_y = assign(NodeKind::Var, Payload::Cid(0), 25);
+    let element = assign(NodeKind::Index, Payload::None, 27);
+    let span = Span::new(FileId(0), 20, 40, 1, 1);
+    let func = b.add(
+        NodeKind::Func,
+        Payload::None,
+        span,
+        &[inner_x, renamed_x, inner_y, element],
+    );
+    let span = Span::new(FileId(0), 0, 90, 1, 1);
+    let root = b.add(NodeKind::Module, Payload::None, span, &[outer_x, func]);
+    let meta = FileMeta {
+        path: "t".into(),
+        lang: Lang::JavaScript,
+    };
+    let il = b.finish(root, meta, Vec::new(), vec![y, x]);
+
+    let found = |scope, name| il.assigns_binding_name(scope, name).collect::<Vec<_>>();
+    assert_eq!(found(Some(func), Some(x)), [inner_x, renamed_x, element]);
+    assert_eq!(found(Some(func), Some(y)), [inner_y, element]);
+    assert_eq!(found(Some(func), None), [element]);
+    assert_eq!(found(None, Some(x)), [outer_x]);
+    assert_eq!(found(None, Some(y)), []);
+}
+
+#[test]
 fn scope_binding_index_covers_params_destructuring_and_foreach_patterns() {
     let interner = Interner::new();
     let param_name = interner.intern("param");
@@ -415,7 +476,7 @@ fn builtin_evidence_emitter_keeps_legacy_wire_name() {
 }
 
 /// `clear()` + re-push rewrites the indexed prefix without shrinking below
-/// the indexed length — the staleness sentinel must trigger a rebuild, not
+/// the indexed length — the edit must drop the index, not
 /// serve buckets for records that no longer exist.
 #[test]
 fn evidence_index_survives_clear_and_repush() {

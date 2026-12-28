@@ -1,5 +1,4 @@
 use super::*;
-use crate::tree_sitter_ext::child_at;
 
 pub(super) fn lower_block_lambda(lo: &mut Lowering, node: TsNode) -> NodeId {
     lower_block_lambda_with_unit(lo, node, None)
@@ -24,14 +23,11 @@ pub(super) fn lower_block_lambda_with_unit(
 
 fn lower_block_params(lo: &mut Lowering, params: TsNode, out: &mut Vec<NodeId>) {
     let mut has_block_locals = false;
-    for index in 0..params.child_count() {
-        let Some(param) = child_at(params, index) else {
-            continue;
-        };
+    for param in params.children() {
         if !param.is_named() {
             continue;
         }
-        if params.field_name_for_child(index as u32) == Some("locals") {
+        if param.field_name() == Some("locals") {
             has_block_locals = true;
         } else {
             out.push(lower_param_node(lo, param));
@@ -119,7 +115,14 @@ pub(super) fn lower_call(lo: &mut Lowering, node: TsNode) -> NodeId {
 
     let callee = match recv {
         Some(r) => {
-            let base = lower_expr(lo, r);
+            let mut base = lower_expr(lo, r);
+            if node
+                .child_by_field_name("operator")
+                .is_some_and(|operator| lo.text(operator) == "&.")
+            {
+                // Calls nothing when the receiver is nil.
+                base = lo.tagged_operand("&.", span, base);
+            }
             lo.add(
                 NodeKind::Field,
                 method.map(Payload::Name).unwrap_or(Payload::None),

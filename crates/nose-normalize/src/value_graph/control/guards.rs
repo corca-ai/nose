@@ -9,6 +9,7 @@ impl<'a> Builder<'a> {
         let path_base = self.path.len();
         let bound_order_base = self.bound_order_facts.len();
         for s in self.il.children(block).to_vec() {
+            let exits = self.iteration_exit_count();
             self.process_stmt(s, env);
             // GUARD-CLAUSE normalization: an `if c { …terminates… }` with no else means
             // the REST of the block is reached only when `!c`. Narrow the path by `!c`
@@ -16,24 +17,22 @@ impl<'a> Builder<'a> {
             // produces the same guarded sinks as the if-else form (`if c {return a} else
             // {return b}`) — converging the two writings of the same function (e.g. sympy
             // `symmetric_residue` vs `gf_int`). Cascades for stacked guards.
-            if let Some((cond_node, ncond)) = self.guard_clause_negation(s, env) {
-                self.record_bound_order_fact_for_condition(
-                    cond_node,
-                    BoundOrderGuardActivation::WhenFalse,
-                    env,
-                );
-                self.path.push(ncond);
+            if let Some((cond_node, activation, cond)) = self.guard_clause_negation(s, env) {
+                self.record_bound_order_fact_for_condition(cond_node, activation, env);
+                self.path.push(cond);
                 continue;
             }
-            // Statements after an UNCONDITIONAL terminator (a `return`/`throw` at this
-            // block level — only when no guard narrowing is in effect) are unreachable
-            // dead code; the interpreter takes the first return, so the value graph must
+            // A `break` or `continue` deeper inside `s` skips the rest of the block too.
+            if !self.narrow_path_past_exits(exits) {
+                break;
+            }
+            // Statements after an UNCONDITIONAL terminator (a `return`/`throw`, or a statement
+            // with one on every path) are unreachable dead code; the interpreter takes the first return, so the value graph must
             // too (else C `#if return 1 #else return 0`, both preproc branches lowered
             // live, emits two order-independent return sinks → a branch-swapped twin
             // collapses to the same multiset while behaving differently — a false merge).
-            if self.path.len() == path_base
-                && matches!(self.il.kind(s), NodeKind::Return | NodeKind::Throw)
-            {
+            if self.branch_exits(s) {
+                self.process_hoisted_functions(block, s, env);
                 break;
             }
         }
@@ -41,24 +40,49 @@ impl<'a> Builder<'a> {
         self.path.truncate(path_base);
     }
 
-    /// If `s` is a guard clause — `if c { …unconditionally exits… }` with no else — return
-    /// `!c` (the condition under which control falls through to the rest of the block).
+    /// JavaScript functions declared after the `return` that calls them.
+    fn process_hoisted_functions(
+        &mut self,
+        block: NodeId,
+        exit: NodeId,
+        env: &mut FxHashMap<u32, ValueId>,
+    ) {
+        if !self.is_js_like_lang() {
+            return;
+        }
+        let statements = self.il.children(block).iter().copied();
+        let after = statements.skip_while(|&s| s != exit);
+        let functions: Vec<NodeId> = after
+            .filter(|&s| self.il.kind(s) == NodeKind::Func)
+            .collect();
+        for function in functions {
+            self.process_stmt(function, env);
+        }
+    }
+
+    /// If `s` is a guard clause — an `if` with one arm that unconditionally exits — return
+    /// `!c`, or `c` when the exit is in the `else` (the condition under which control falls through to the rest of the block).
     /// Used to narrow the path so guard-clause and if-else writings of a function converge.
     pub(in crate::value_graph) fn guard_clause_negation(
         &mut self,
         s: NodeId,
         env: &FxHashMap<u32, ValueId>,
-    ) -> Option<(NodeId, ValueId)> {
+    ) -> Option<(NodeId, BoundOrderGuardActivation, ValueId)> {
         if self.il.kind(s) != NodeKind::If {
             return None;
         }
         let kids = self.il.children(s).to_vec();
-        if kids.len() != 2 || !self.branch_exits(kids[1]) {
-            return None; // has an else, or the then-branch can fall through
+        let then_exits = kids.get(1).is_some_and(|&arm| self.branch_exits(arm));
+        let else_exits = kids.get(2).is_some_and(|&arm| self.branch_exits(arm));
+        if then_exits == else_exits {
+            return None;
         }
-        let cond = self.eval(kids[0], env);
-        let ncond = self.mk(ValOp::Un(Op::Not as u32), vec![cond]);
-        Some((kids[0], ncond))
+        let cond = self.condition_value(kids[0], env);
+        if else_exits {
+            return Some((kids[0], BoundOrderGuardActivation::WhenTrue, cond));
+        }
+        let ncond = self.negated_condition(cond);
+        Some((kids[0], BoundOrderGuardActivation::WhenFalse, ncond))
     }
 
     pub(in crate::value_graph) fn record_bound_order_fact_for_condition(
@@ -183,33 +207,23 @@ impl<'a> Builder<'a> {
                     NodeKind::Return | NodeKind::Throw | NodeKind::Break | NodeKind::Continue
                 )
             }),
-            NodeKind::Block => self
-                .il
-                .children(node)
-                .last()
-                .is_some_and(|&c| self.branch_exits(c)),
+            NodeKind::Block => self.il.children(node).iter().any(|&c| self.branch_exits(c)),
             NodeKind::If => {
                 let k = self.il.children(node);
                 k.len() >= 3 && self.branch_exits(k[1]) && self.branch_exits(k[2])
             }
+            // `[body, handler, finally]`
+            NodeKind::Try => match self.il.children(node) {
+                [_, _, finally] if self.branch_exits(*finally) => true,
+                [body, handler, ..] => self.branch_exits(*body) && self.branch_exits(*handler),
+                _ => false,
+            },
             _ => false,
         }
     }
 
     pub(in crate::value_graph) fn branch_returns(&self, node: NodeId) -> bool {
-        match self.il.kind(node) {
-            NodeKind::Return => true,
-            NodeKind::Block => self
-                .il
-                .children(node)
-                .last()
-                .is_some_and(|&c| self.branch_returns(c)),
-            NodeKind::If => {
-                let k = self.il.children(node);
-                k.len() >= 3 && self.branch_returns(k[1]) && self.branch_returns(k[2])
-            }
-            _ => false,
-        }
+        branch_returns(self.il, node)
     }
 
     /// Does this returning branch provably evaluate WITHOUT raising? Conservative:
@@ -239,14 +253,27 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Whether `handler` runs for some exceptions only (`except KeyError`). What the body raises
+    /// then decides the outcome, so a body that surely raises cannot be left out.
+    pub(in crate::value_graph) fn handler_tests_exception(&self, handler: NodeId) -> bool {
+        let first = self.il.children(handler).first();
+        first.is_some_and(|&first| match self.il.kind(handler) {
+            NodeKind::Block => self.handler_tests_exception(first),
+            NodeKind::If => nose_semantics::is_caught_type_test(self.il, self.interner, first),
+            _ => false,
+        })
+    }
+
     pub(in crate::value_graph) fn is_effect_free_throw_body(&self, node: NodeId) -> bool {
         match self.il.kind(node) {
-            NodeKind::Throw => true,
-            NodeKind::ExprStmt => self
+            NodeKind::Throw => self
                 .il
                 .children(node)
-                .first()
-                .is_some_and(|&expr| self.il.kind(expr) == NodeKind::Throw),
+                .iter()
+                .all(|&error| self.only_makes_error(error)),
+            NodeKind::ExprStmt => self.il.children(node).first().is_some_and(|&expr| {
+                self.il.kind(expr) == NodeKind::Throw && self.is_effect_free_throw_body(expr)
+            }),
             NodeKind::Block => {
                 let Some((&last, prefix)) = self.il.children(node).split_last() else {
                     return false;
@@ -257,6 +284,22 @@ impl<'a> Builder<'a> {
                         .all(|&stmt| self.is_effect_free_throw_prefix(stmt))
             }
             _ => false,
+        }
+    }
+
+    /// `ValueError("no key")`, by convention of a class, or an error made before.
+    fn only_makes_error(&self, error: NodeId) -> bool {
+        let is_pure = |node: &NodeId| crate::is_pure(self.il, *node);
+        let kids = self.il.children(error);
+        match (self.il.kind(error), kids.split_first()) {
+            (NodeKind::Call, Some((&class, operands))) => {
+                let name = match self.il.node(class).payload {
+                    Payload::Name(name) => self.interner.resolve(name),
+                    _ => "",
+                };
+                name.starts_with(|c: char| c.is_uppercase()) && operands.iter().all(is_pure)
+            }
+            _ => is_pure(&error),
         }
     }
 
@@ -275,5 +318,18 @@ impl<'a> Builder<'a> {
             NodeKind::Seq => self.il.children(node).is_empty(),
             _ => false,
         }
+    }
+}
+
+/// Whether every path through `node` ends in a return.
+pub(in crate::value_graph) fn branch_returns(il: &Il, node: NodeId) -> bool {
+    let kids = il.children(node);
+    match il.kind(node) {
+        NodeKind::Return => true,
+        NodeKind::Block => kids.iter().any(|&kid| branch_returns(il, kid)),
+        NodeKind::If => {
+            kids.len() >= 3 && branch_returns(il, kids[1]) && branch_returns(il, kids[2])
+        }
+        _ => false,
     }
 }

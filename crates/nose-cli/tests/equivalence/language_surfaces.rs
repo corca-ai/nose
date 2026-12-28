@@ -306,16 +306,21 @@ fn lambda_converges_with_js_arrow() {
 }
 
 #[test]
-fn optional_chaining_converges_with_plain_access() {
-    // `a?.b?.c` is null-safe sugar over `a.b.c`; for structural matching they're the
-    // same field-access chain.
+fn optional_chaining_stays_distinct_from_plain_access() {
+    // `a?.b` is `undefined` for a nullish `a`, where `a.b` throws.
     let i = Interner::new();
     let opt = "function f(a){\n  return a?.b?.c;\n}\n";
+    let opt_twin = "function h(z){\n  return z?.b?.c;\n}\n";
     let plain = "function g(a){\n  return a.b.c;\n}\n";
     assert_eq!(
         unit_hash(&i, opt, Lang::JavaScript),
+        unit_hash(&i, opt_twin, Lang::JavaScript),
+        "a?.b?.c == z?.b?.c"
+    );
+    assert_ne!(
+        unit_hash(&i, opt, Lang::JavaScript),
         unit_hash(&i, plain, Lang::JavaScript),
-        "a?.b?.c == a.b.c"
+        "a?.b?.c != a.b.c"
     );
 }
 

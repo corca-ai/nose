@@ -45,6 +45,17 @@ fn discover_paths_ignores_direct_unsupported_file() {
 }
 
 #[test]
+fn a_blank_exclude_glob_excludes_nothing() {
+    let dir = temp_dir("blank_exclude");
+    fs::write(dir.join("keep.py"), "x = 1\n").unwrap();
+    fs::write(dir.join("drop.py"), "x = 1\n").unwrap();
+    let exclude = ["", " ", "drop.py"].map(String::from);
+    let paths = discover_paths(&dir, &exclude);
+    assert!(matches!(paths.as_slice(), [(path, _)] if path.ends_with("keep.py")));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn discover_unique_paths_keeps_hard_links_distinct() {
     let dir = temp_dir("hard_links");
     let original = dir.join("original.py");

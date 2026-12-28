@@ -1,0 +1,465 @@
+=== different: a condition whose branch sets a dead variable
+def f(xs, ys, a, b, t):
+    if t.q(a):
+        n = 0
+    t.p(b)
+    return b
+def g(xs, ys, a, b, t):
+    t.p(b)
+    return b
+=== different: a call in a dead accumulator
+def f(xs, ys, a, b, t):
+    n = 0
+    while t.w(0):
+        n = n + t.g(a)
+    return b
+def g(xs, ys, a, b, t):
+    n = 0
+    while t.w(0):
+        n = a
+    return b
+=== different: the place of a loop that only tests
+def f(xs, ys, a, b, t):
+    t.p(a)
+    while t.w(0):
+        pass
+    return b
+def g(xs, ys, a, b, t):
+    while t.w(0):
+        pass
+    t.p(a)
+    return b
+=== different: the place of a condition
+def f(xs, ys, a, b, t):
+    if a > b:
+        if t.q(1):
+            s = 1
+        t.p(a)
+    return b
+def g(xs, ys, a, b, t):
+    if a > b:
+        t.p(a)
+        if t.q(1):
+            s = 1
+    return b
+=== different: what a dead result started with
+def f(xs, ys, a, b, t):
+    n = 5
+    for y in ys:
+        n = t.g(n)
+    return b
+def g(xs, ys, a, b, t):
+    n = 7
+    for y in ys:
+        n = t.g(n)
+    return b
+=== different: a call before or after a break
+def f(xs, ys, a, b, t):
+    s = 2
+    for x in xs:
+        s = t.g(a)
+        break
+    t.p(b)
+    return b
+def g(xs, ys, a, b, t):
+    for x in xs:
+        break
+    s = t.g(a)
+    t.p(b)
+    return b
+=== same: a condition as a statement and as an expression
+def f(xs, ys, a, b, t):
+    if t.q(a):
+        n = a
+    else:
+        n = b
+    return n
+def g(xs, ys, a, b, t):
+    n = a if t.q(a) else b
+    return n
+=== same: a dead variable in a loop
+def f(xs, ys, a, b, t):
+    n = 0
+    for y in ys:
+        n = 2 + n
+        t.p(y, a)
+    return b
+def g(xs, ys, a, b, t):
+    for y in ys:
+        t.p(y, a)
+    return b
+=== different: a return in the inner or the outer loop
+def f(xs, ys, a, b, t):
+    while t.w(0):
+        while t.w(1):
+            t.r(a)
+            return 0
+    return b
+def g(xs, ys, a, b, t):
+    while t.w(0):
+        while t.w(1):
+            t.r(a)
+        return 0
+    return b
+=== different: a return with an element or after the loop
+def f(xs, ys, a, b, t):
+    for x in xs:
+        t.p(a)
+        return b
+    return a
+def g(xs, ys, a, b, t):
+    for x in xs:
+        t.p(a)
+    return b
+=== different: a loop that can leave and an effect
+def f(xs, ys, a, b, t):
+    for x in ys:
+        return t.f
+    t.r(a)
+    return b
+def g(xs, ys, a, b, t):
+    t.r(a)
+    for x in ys:
+        return t.f
+    return b
+=== different: one loop or two
+def f(xs, ys, a, b, t):
+    for x in xs:
+        t.p(x)
+        t.r(x)
+    return b
+def g(xs, ys, a, b, t):
+    for x in xs:
+        t.p(x)
+    for x in xs:
+        t.r(x)
+    return b
+=== different: which loop has the last effect
+def f(xs, ys, a, b, t):
+    for y in xs:
+        t.r(y)
+    for x in xs:
+        t.r(a)
+        t.r(x)
+    return b
+def g(xs, ys, a, b, t):
+    for x in xs:
+        t.r(x)
+        t.r(a)
+    for y in xs:
+        t.r(y)
+    return b
+=== different: a while inside or after a loop
+def f(xs, ys, a, b, t):
+    s = a
+    for y in xs:
+        s = t.g(a)
+        while t.w(0):
+            n = a
+    return s
+def g(xs, ys, a, b, t):
+    s = a
+    for y in xs:
+        s = t.g(a)
+    while t.w(0):
+        n = a
+    return s
+=== different: code after a try that always leaves
+def f(xs, ys, a, b, t):
+    t.p(a)
+    try:
+        t.r(b)
+    finally:
+        raise t.e
+    return b
+def g(xs, ys, a, b, t):
+    try:
+        t.r(b)
+    finally:
+        raise t.e
+    t.p(a)
+    return b
+=== same: an else that leaves
+def f(xs, ys, a, b, t):
+    if a > b:
+        t.p(a)
+    else:
+        return a
+    t.r(b)
+    return b
+def g(xs, ys, a, b, t):
+    if not a > b:
+        return a
+    t.p(a)
+    t.r(b)
+    return b
+=== same: code after two returns
+def f(xs, ys, a, b, t):
+    if a > b:
+        return t.g(a)
+    else:
+        return t.h(b)
+    t.p(a)
+def g(xs, ys, a, b, t):
+    if a > b:
+        return t.g(a)
+    return t.h(b)
+=== different: effects of both elements
+def f(xs, ys, a, b, t):
+    for x in xs:
+        for y in ys:
+            t.p(x, y)
+def g(xs, ys, a, b, t):
+    for y in ys:
+        for x in xs:
+            t.p(x, y)
+=== different: effects of one element
+def f(xs, ys, a, b, t):
+    for x in xs:
+        for y in ys:
+            t.p(x)
+def g(xs, ys, a, b, t):
+    for y in ys:
+        for x in xs:
+            t.p(x)
+=== different: the first that fits
+def f(xs, ys, a, b, t):
+    for x in xs:
+        for y in ys:
+            if x > y:
+                return x
+    return a
+def g(xs, ys, a, b, t):
+    for y in ys:
+        for x in xs:
+            if x > y:
+                return x
+    return a
+=== different: the last that fits
+def f(xs, ys, a, b, t):
+    s = a
+    for x in xs:
+        for y in ys:
+            if x > y:
+                s = x
+    return s
+def g(xs, ys, a, b, t):
+    s = a
+    for y in ys:
+        for x in xs:
+            if x > y:
+                s = x
+    return s
+=== different: joined text
+def f(xs, ys, a, b, t):
+    s = ""
+    for x in xs:
+        for y in ys:
+            s = s + x + y
+    return s
+def g(xs, ys, a, b, t):
+    s = ""
+    for y in ys:
+        for x in xs:
+            s = s + x + y
+    return s
+=== different: stores
+def f(xs, ys, a, b, t):
+    for x in xs:
+        for y in ys:
+            a[x + y] = x
+def g(xs, ys, a, b, t):
+    for y in ys:
+        for x in xs:
+            a[x + y] = x
+=== same: a sum
+def f(xs, ys, a, b, t):
+    s = 0
+    for x in xs:
+        for y in ys:
+            s += x * y
+    return s
+def g(xs, ys, a, b, t):
+    s = 0
+    for y in ys:
+        for x in xs:
+            s += x * y
+    return s
+=== same: whether one fits
+def f(xs, ys, a, b, t):
+    for x in xs:
+        for y in ys:
+            if x > y:
+                return True
+    return False
+def g(xs, ys, a, b, t):
+    for y in ys:
+        for x in xs:
+            if x > y:
+                return True
+    return False
+=== same: a list
+def f(xs, ys, a, b, t):
+    s = []
+    for x in xs:
+        for y in ys:
+            s.append((x, y))
+    return s
+def g(xs, ys, a, b, t):
+    return [(x, y) for x in xs for y in ys]
+=== different: in a loop
+def f(xs, ys, a, b, t):
+    s = 0
+    for y in ys:
+        t.r(a)
+        s = t.f + s
+        t.f = a
+    return s
+def g(xs, ys, a, b, t):
+    s = 0
+    for y in ys:
+        t.r(a)
+        t.f = a
+        s = t.f + s
+    return s
+=== different: in a branch
+def f(xs, ys, a, b, t):
+    s = 0
+    if b:
+        s = t.f
+        t.f = a
+    n = s
+    return n
+def g(xs, ys, a, b, t):
+    s = 0
+    if b:
+        t.f = a
+        s = t.f
+    n = s
+    return n
+=== different: before a test of the object
+def f(xs, ys, a, b, t):
+    n = t.f
+    if not t:
+        return a
+    return n
+def g(xs, ys, a, b, t):
+    if not t:
+        return a
+    n = t.f
+    return n
+=== different: an outer variable read before or after a call
+def f(xs, ys, a, b, t):
+    v = limit
+    t.p(a)
+    return v
+def g(xs, ys, a, b, t):
+    t.p(a)
+    return limit
+=== same: an outer variable read with nothing in between
+def f(xs, ys, a, b, t):
+    v = limit
+    return v + a
+def g(xs, ys, a, b, t):
+    return limit + a
+=== different: a division before or after a call
+def f(xs, ys, a, b, t):
+    x = a / b
+    t.p(a)
+    return x
+def g(xs, ys, a, b, t):
+    t.p(a)
+    return a / b
+=== different: a call before or after an attribute that may be missing
+def f(xs, ys, a, b, t):
+    x = a.n
+    t.p(b)
+    return x
+def g(xs, ys, a, b, t):
+    t.p(b)
+    return a.n
+=== different: what finally reads after a handler that returns
+def f(xs, ys, a, b, t):
+    n = 0
+    try:
+        t.p(a)
+    except KeyError:
+        n = 1
+        return b
+    finally:
+        t.p(n)
+    return a
+def g(xs, ys, a, b, t):
+    n = 0
+    try:
+        t.p(a)
+    except KeyError:
+        n = 2
+        return b
+    finally:
+        t.p(n)
+    return a
+=== different: text printed before or after a call
+def f(xs, ys, a, b, t):
+    print(a)
+    t.p(a)
+    return b
+def g(xs, ys, a, b, t):
+    t.p(a)
+    print(a)
+    return b
+=== different: a call that only one operand reaches
+def f(xs, ys, a, b, t):
+    return a and t.g(b)
+def g(xs, ys, a, b, t):
+    return t.g(b) and a
+=== different: the order of two stores that can fail
+def f(xs, ys, a, b, t):
+    a.x = b
+    b.y = a
+def g(xs, ys, a, b, t):
+    b.y = a
+    a.x = b
+=== different: a sum of an inner while
+def f(xs, ys, a, b, t):
+    n = 0
+    for x in xs:
+        while t.w(n):
+            n = n + x
+    return n
+def g(xs, ys, a, b, t):
+    n = 0
+    for x in xs:
+        if t.w(n):
+            n = n + x
+    return n
+=== different: a call in the operands of a comparison
+def f(xs, ys, a, b, t):
+    return t.g(a) < t.h(b)
+def g(xs, ys, a, b, t):
+    return t.h(b) > t.g(a)
+=== same: a comparison turned around
+def f(xs, ys, a, b, t):
+    return a < b
+def g(xs, ys, a, b, t):
+    return b > a
+=== different: a loop with an effect and a read before it
+def f(xs, ys, a, b, t):
+    v = t.x
+    for x in xs:
+        t.p(x)
+    return v
+def g(xs, ys, a, b, t):
+    for x in xs:
+        t.p(x)
+    return t.x
+=== same: conditions in one or in two tests
+def f(xs, ys, a, b, t):
+    if a > 1:
+        if b > 1:
+            t.p(a)
+    return b
+def g(xs, ys, a, b, t):
+    if a > 1 and b > 1:
+        t.p(a)
+    return b

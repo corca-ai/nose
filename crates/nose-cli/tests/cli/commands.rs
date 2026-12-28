@@ -17,6 +17,34 @@ fn verify_json_exposes_deterministic_soundness_cohort_fields() {
 }
 
 #[test]
+fn verify_runs_code_around_a_type_conversion() {
+    let project = TempProject::new("verify-type-conversion");
+    project.write("a.c", "long next(int x) { return (long)x + 1; }\n");
+    project.write(
+        "A.java",
+        "class A { static long next(int x) { return (long) x + 1; } }\n",
+    );
+    project.write("a.rs", "fn next(x: i32) -> i64 { x as i64 + 1 }\n");
+    project.write(
+        "a.go",
+        "package a\nfunc bytes(x string) []byte { return []byte(x) }\n",
+    );
+    let output = run_raw(&["verify", project.path().to_str().unwrap(), "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&output).expect("verify JSON");
+    let units = report["units"].as_array().unwrap();
+    let languages: std::collections::BTreeSet<&str> = units
+        .iter()
+        .filter(|unit| unit["symbolic"] == false)
+        .map(|unit| unit["file"].as_str().unwrap().rsplit('.').next().unwrap())
+        .collect();
+    assert_eq!(
+        languages.into_iter().collect::<Vec<_>>(),
+        ["c", "go", "java", "rs"],
+        "{output}"
+    );
+}
+
+#[test]
 fn verify_never_hosts_contextual_swift_string_literal_bindings_as_exact_strings() {
     let project = TempProject::new("verify-swift-contextual-string-literals");
     project.write(
@@ -173,8 +201,16 @@ mod capabilities_robustness;
 mod config_packs;
 #[path = "commands/ignores_sarif.rs"]
 mod ignores_sarif;
+#[path = "commands/moved_lines.rs"]
+mod moved_lines;
+#[path = "commands/path_provenance.rs"]
+mod path_provenance;
 #[path = "commands/proposal_query.rs"]
 mod proposal_query;
+#[path = "commands/query_gate_integrity.rs"]
+mod query_gate_integrity;
+#[path = "commands/query_navigation_targets.rs"]
+mod query_navigation_targets;
 #[path = "commands/query_reinvented.rs"]
 mod query_reinvented;
 #[path = "commands/query_roots.rs"]

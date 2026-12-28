@@ -1,5 +1,4 @@
 use super::*;
-use crate::tree_sitter_ext::child_at;
 
 pub(super) fn lower_items(lo: &mut Lowering, node: TsNode) -> NodeId {
     crate::lower::collect_into(lo, node, NodeKind::Module, lower_item)
@@ -165,6 +164,17 @@ pub(super) fn record_typealias_shadow(lo: &mut Lowering, node: TsNode) {
     }
 }
 pub(super) fn lower_function(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
+    let source = lo.src;
+    let name_use =
+        |node: TsNode, child: TsNode, field: Option<&str>| name_use(source, node, child, field);
+    let rules = crate::lower::NameRules {
+        may_bind: None,
+        name_use,
+        scope_of: declared_scope,
+    };
+    crate::lower::with_scoped_names(lo, node, &rules, |lo| lower_callable(lo, node, method))
+}
+fn lower_callable(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
     let span = lo.span(node);
     let name = swift_decl_name(lo, node);
     let protocol_modifiers = swift_function_protocol_modifiers(node);
@@ -218,10 +228,7 @@ fn swift_function_protocol_modifiers(node: TsNode) -> SwiftFunctionProtocolModif
         is_async: false,
         is_throwing: false,
     };
-    for index in 0..node.child_count() {
-        let Some(child) = child_at(node, index) else {
-            continue;
-        };
+    for child in node.children() {
         match child.kind() {
             "async" => modifiers.is_async = true,
             "throws" | "rethrows" | "throws_clause" => modifiers.is_throwing = true,
@@ -442,7 +449,7 @@ pub(super) fn lower_param(
     let name = parameter_binding_name(param);
     let payload = name
         .filter(|n| lo.text(*n) != "_")
-        .map(|n| Payload::Name(lo.sym(lo.text(n))))
+        .map(|n| Payload::Name(lo.sym(&lo.scoped_name(n))))
         .unwrap_or(Payload::None);
     let type_node = param.child_by_field_name("type");
     let has_parameter_modifiers = Lowering::named_children(param)
@@ -518,9 +525,8 @@ fn swift_dictionary_parameter_evidence(
     None
 }
 pub(super) fn parameter_binding_name(param: TsNode) -> Option<TsNode> {
-    let mut cursor = param.walk();
     let named: Vec<TsNode> = param
-        .children_by_field_name("name", &mut cursor)
+        .children_by_field_name("name")
         .filter(|child| matches!(child.kind(), "simple_identifier" | "self_expression"))
         .collect();
     named.last().copied().or_else(|| {
@@ -535,7 +541,7 @@ pub(super) fn lower_function_body(lo: &mut Lowering, node: TsNode) -> NodeId {
         .into_iter()
         .find(|child| child.kind() == "statements")
         .unwrap_or(node);
-    let children = Lowering::named_children(statements);
+    let children = value_children(statements);
     let last_index = children.len().saturating_sub(1);
     let mut stmts = Vec::new();
     for (idx, child) in children.into_iter().enumerate() {

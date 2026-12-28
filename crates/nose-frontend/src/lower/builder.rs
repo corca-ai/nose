@@ -105,23 +105,41 @@ impl<'a> Lowering<'a> {
     pub(crate) fn int_lit(&mut self, text: &str, span: Span) -> NodeId {
         // Strip digit-group underscores (`1_000_000`, common in Rust/Python/etc.).
         let t = text.trim().replace('_', "");
-        match t.parse::<i64>() {
+        // `089` is decimal in JS and an error elsewhere, so a failed octal reads as decimal.
+        let octal = self
+            .is_legacy_octal(&t)
+            .then(|| i64::from_str_radix(&t, 8).ok())
+            .flatten();
+        let known = octal.or_else(|| number_types::radix_value(&t));
+        match known.map_or_else(|| t.parse::<i64>(), Ok) {
             Ok(v) => self.b.add(NodeKind::Lit, Payload::LitInt(v), span, &[]),
             // A float-shaped numeric (`.`/`e` exponent) keeps a value hash so `3.14` ≠
-            // `2.71` (JS has one `number` kind, so its floats arrive here). Hex/binary/
-            // suffixed integers that don't parse stay the abstract `Int` class (unchanged).
+            // `2.71` (JS has one `number` kind, so its floats arrive here). Large hex/binary
+            // and suffixed integers that don't parse stay the abstract `Int` class (unchanged).
             _ if t.contains(['.', 'e', 'E']) && !t.starts_with("0x") => self.float_lit(text, span),
-            _ => self
-                .b
-                .add(NodeKind::Lit, Payload::Lit(LitClass::Int), span, &[]),
+            _ => self.abstract_int(span),
         }
+    }
+
+    fn abstract_int(&mut self, span: Span) -> NodeId {
+        self.b
+            .add(NodeKind::Lit, Payload::Lit(LitClass::Int), span, &[])
+    }
+
+    /// Whether a digit string such as `010` is written in the C-family leading-zero octal form.
+    fn is_legacy_octal(&self, digits: &str) -> bool {
+        let octal_language = !matches!(self.lang, Lang::Python | Lang::Rust | Lang::Swift);
+        octal_language
+            && digits.len() > 1
+            && digits.starts_with('0')
+            && digits.bytes().all(|b| b.is_ascii_digit())
     }
 
     /// Lower a float literal, retaining a hash of its source text so float constants are
     /// behavior-DISTINCT in the value graph (`3.14` ≠ `2.71`). The structural tag stays the
     /// abstract `Float` class (see `node_tag`), so shape similarity is unaffected.
     pub(crate) fn float_lit(&mut self, text: &str, span: Span) -> NodeId {
-        let h = stable_symbol_hash(text.trim().trim_end_matches(['f', 'F', 'd', 'D']));
+        let h = stable_symbol_hash(text.trim());
         self.b.add(NodeKind::Lit, Payload::LitFloat(h), span, &[])
     }
 
@@ -140,13 +158,28 @@ impl<'a> Lowering<'a> {
             // Prefixes and escapes require language-specific decoding. Preserve
             // exact source and fail closed rather than treating token spelling
             // as a runtime string value (which can alias a quoted token).
-            _ => self.raw(&format!("string_literal:{:?}:{text}", self.lang), span, &[]),
+            _ => {
+                let text = text.replace("\r\n", "\n");
+                self.raw(&format!("string_literal:{:?}:{text}", self.lang), span, &[])
+            }
         }
+    }
+
+    /// A character such as `'a'`, which is a number or a type of its own and not the string `"a"`.
+    pub(crate) fn char_lit(&mut self, text: &str, span: Span) -> NodeId {
+        if text.starts_with('\'') && !text.contains('\\') {
+            return self.str_content(&format!("\u{1}{text}"), span);
+        }
+        self.str_lit(text, span)
     }
 
     /// Already delimited content (template fragments, symbols, generated keys).
     pub(crate) fn str_content(&mut self, content: &str, span: Span) -> NodeId {
-        let h = stable_symbol_hash(content);
+        // Where the lines of the file end in CRLF, those of the value end in LF.
+        let h = match content.contains("\r\n") {
+            true => stable_symbol_hash(&content.replace("\r\n", "\n")),
+            false => stable_symbol_hash(content),
+        };
         self.b.add(NodeKind::Lit, Payload::LitStr(h), span, &[])
     }
 
@@ -158,6 +191,60 @@ impl<'a> Lowering<'a> {
             .add(NodeKind::Raw, Payload::Name(sym), span, children)
     }
 
+    /// Keep a unary operator that the IL has no node for (a cast, `?.`, `instanceof T`, a spread
+    /// argument) as a named projection of its operand. The leading `\` cannot occur in a source
+    /// field name, so the projection never equals a real field read. Unlike [`Self::raw`], equal
+    /// code still matches exactly.
+    pub(crate) fn tagged_operand(&mut self, tag: &str, span: Span, operand: NodeId) -> NodeId {
+        let name = self.sym(&format!("\\{tag}"));
+        // Straight to the builder: this is no field read, so it carries no place evidence.
+        self.b
+            .add(NodeKind::Field, Payload::Name(name), span, &[operand])
+    }
+
+    /// `place`, the operand of the reference `node`. `&x` lets the function that gets it change `x`,
+    /// now or, if it is stored first, later. For a part of a variable, a reference lowers to the
+    /// place itself.
+    pub(crate) fn reference(&mut self, node: TsNode, place: NodeId) -> NodeId {
+        if self.b.kind(place) != NodeKind::Var {
+            return place;
+        }
+        let span = self.span(node);
+        self.tagged_operand(nose_semantics::REFERENCE_MARKER, span, place)
+    }
+
+    /// A variable for the value that `pattern` takes apart. No source name starts with `\`. The
+    /// name comes from the pattern, so equal code has equal names wherever it stands, and a nested
+    /// pattern does not overwrite the value of the outer one.
+    pub(crate) fn matched_var(&mut self, pattern: TsNode, span: Span) -> NodeId {
+        let name = self.matched_name(pattern);
+        self.add(NodeKind::Var, Payload::Name(name), span, &[])
+    }
+
+    /// The name of [`Self::matched_var`].
+    pub(crate) fn matched_name(&mut self, pattern: TsNode) -> Symbol {
+        let name = format!("\\matched {}", self.type_spelling(pattern));
+        self.sym(&name)
+    }
+
+    /// A type spelled in a cast or type test, without comments and layout.
+    pub(crate) fn type_spelling(&self, node: TsNode) -> String {
+        let mut leaves = Vec::new();
+        let mut stack = vec![node];
+        while let Some(node) = stack.pop() {
+            if is_comment(node) {
+                continue;
+            }
+            if node.is_leaf() {
+                leaves.push(self.text(node));
+                continue;
+            }
+            let children: Vec<TsNode> = node.children().collect();
+            stack.extend(children.into_iter().rev());
+        }
+        leaves.join(" ")
+    }
+
     /// Preserve an async `await` boundary until a protocol/demand contract proves
     /// it can be erased safely.
     pub(crate) fn await_boundary(&mut self, span: Span, value: NodeId) -> NodeId {
@@ -166,9 +253,14 @@ impl<'a> Lowering<'a> {
 
     /// Preserve a generator `yield` boundary until a protocol/demand contract
     /// proves it can be interpreted safely.
-    pub(crate) fn yield_boundary(&mut self, span: Span, value: Option<NodeId>) -> NodeId {
+    pub(crate) fn yield_boundary(&mut self, node: TsNode, value: Option<NodeId>) -> NodeId {
         let children: Vec<NodeId> = value.into_iter().collect();
-        self.protocol_boundary(span, SourceProtocolKind::Yield, "yield", &children)
+        // `yield from xs` and `yield* xs` hand over each element, not `xs`.
+        let from_all = ["from", "*"]
+            .iter()
+            .any(|word| has_direct_token(node, word));
+        let word = if from_all { "yield_from" } else { "yield" };
+        self.protocol_boundary(self.span(node), SourceProtocolKind::Yield, word, &children)
     }
 
     /// Preserve a language protocol boundary until a contract proves it can be
@@ -210,14 +302,16 @@ impl<'a> Lowering<'a> {
         });
     }
 
-    /// Collect a CST node's named children into a `Vec` (decouples from the
-    /// tree cursor so the borrow checker stays happy during recursion). Comments
-    /// are skipped everywhere — they are never semantic and would otherwise land
+    /// The innermost node of a kind around `node`.
+    pub(crate) fn enclosing<'n>(&self, node: TsNode<'n>, kind: &str) -> Option<TsNode<'n>> {
+        let is_kind = |outer: &TsNode| outer.kind() == kind;
+        node.parents().find(is_kind)
+    }
+
+    /// Collect a CST node's named children into a `Vec`. Comments are skipped everywhere — they are never semantic and would otherwise land
     /// as `Raw` noise.
     pub(crate) fn named_children(n: TsNode<'a>) -> Vec<TsNode<'a>> {
-        let mut cur = n.walk();
-        n.named_children(&mut cur)
-            .filter(|c| !is_trivia(c.kind()))
-            .collect()
+        let children = n.named_children();
+        children.filter(|&child| !is_comment(child)).collect()
     }
 }

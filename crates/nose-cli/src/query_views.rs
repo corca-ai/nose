@@ -1,4 +1,5 @@
 mod base_json;
+mod base_markdown;
 mod base_navigation;
 mod list_encoding;
 pub(super) use base_navigation::{actions as base_actions, BaseViewOptions};
@@ -120,20 +121,28 @@ pub(super) fn render_query_base(
         );
         return;
     }
-    print_query_prelude();
-    if flagged.is_empty() {
-        println!(
+    let headline = if flagged.is_empty() {
+        format!(
             "no divergent edits vs `{base_ref}` ({changed_files} {} changed).",
             plural(changed_files, "file", "files")
-        );
+        )
+    } else {
+        format!(
+            "{} divergent {} vs `{base_ref}` ({changed_files} {} changed; {strict} strict, {fire_eligible} legacy fire-eligible):",
+            flagged.len(),
+            plural(flagged.len(), "family", "families"),
+            plural(changed_files, "file", "files"),
+        )
+    };
+    if options.format == crate::query_options::ReportFormat::Markdown {
+        base_markdown::render(flagged, &headline, limit, options.actions);
         return;
     }
-    println!(
-        "{} divergent {} vs `{base_ref}` ({changed_files} {} changed; {strict} strict, {fire_eligible} legacy fire-eligible):",
-        flagged.len(),
-        plural(flagged.len(), "family", "families"),
-        plural(changed_files, "file", "files"),
-    );
+    print_query_prelude();
+    println!("{headline}");
+    if flagged.is_empty() {
+        return;
+    }
     let site = |s: &divergence::Site| {
         let name = s
             .name
@@ -143,17 +152,7 @@ pub(super) fn render_query_base(
         format!("{}:{}-{}{name}", s.file, s.start_line, s.end_line)
     };
     for d in flagged.iter().take(limit) {
-        let decision = d.policy_decision();
-        let propagation = match (decision.tier, d.lane, decision.taxonomy_hint) {
-            (divergence::DivergenceTier::Strict, _, _) => "strict (likely missed propagation)",
-            (divergence::DivergenceTier::Review, _, "no_propagation_needed") => {
-                "review (shared logic not touched)"
-            }
-            (divergence::DivergenceTier::Review, _, _) => "review (shared logic unproven)",
-            (_, divergence::DivergenceLane::NewCopy, _) => "report-only (new current-tree copy)",
-            (_, _, "test_scaffolding") => "report-only (test/mixed scope)",
-            _ => "report-only (advisory)",
-        };
+        let propagation = propagation_label(d);
         let lane = divergence::lane_value(d.lane);
         println!(
             "  {}  {} · {} · {lane} · {propagation}",
@@ -201,6 +200,20 @@ pub(super) fn render_query_base(
             action["label"].as_str().unwrap(),
             action["command"].as_str().unwrap()
         );
+    }
+}
+
+fn propagation_label(d: &divergence::Divergence) -> &'static str {
+    let decision = d.policy_decision();
+    match (decision.tier, d.lane, decision.taxonomy_hint) {
+        (divergence::DivergenceTier::Strict, _, _) => "strict (likely missed propagation)",
+        (divergence::DivergenceTier::Review, _, "no_propagation_needed") => {
+            "review (shared logic not touched)"
+        }
+        (divergence::DivergenceTier::Review, _, _) => "review (shared logic unproven)",
+        (_, divergence::DivergenceLane::NewCopy, _) => "report-only (new current-tree copy)",
+        (_, _, "test_scaffolding") => "report-only (test/mixed scope)",
+        _ => "report-only (advisory)",
     }
 }
 

@@ -44,7 +44,7 @@ pub(super) fn lower_comprehension(lo: &mut Lowering, node: TsNode) -> NodeId {
     if let Some(kind) = python_comprehension_kind(node.kind()) {
         lo.record_source_fact(span, SourceFactKind::Comprehension(kind));
     }
-    let body_node = node.named_child(0);
+    let body_node = first_semantic_named_child(node);
 
     let for_clauses = semantic_named_children(node)
         .into_iter()
@@ -57,7 +57,10 @@ pub(super) fn lower_comprehension(lo: &mut Lowering, node: TsNode) -> NodeId {
     let clause = semantic_named_children(node)
         .into_iter()
         .find(|c| c.kind() == "for_in_clause");
-    let pattern = clause.and_then(|c| c.child_by_field_name("left").or_else(|| c.named_child(0)));
+    let pattern = clause.and_then(|c| {
+        c.child_by_field_name("left")
+            .or_else(|| first_semantic_named_child(c))
+    });
     let mut collection = clause
         .and_then(|c| c.child_by_field_name("right").or_else(|| c.named_child(1)))
         .map(|r| lower_expr(lo, r))
@@ -141,7 +144,7 @@ pub(super) fn lower_multi_clause_comprehension(
     for (idx, (forc, ifs)) in groups.iter().rev().enumerate() {
         let pattern = forc
             .child_by_field_name("left")
-            .or_else(|| forc.named_child(0));
+            .or_else(|| first_semantic_named_child(*forc));
         let mut collection = forc
             .child_by_field_name("right")
             .or_else(|| forc.named_child(1))

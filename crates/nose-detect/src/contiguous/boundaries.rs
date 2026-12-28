@@ -54,3 +54,28 @@ pub(super) fn enclosing(
     enclosing.refresh_unit_key();
     Some(enclosing)
 }
+
+/// Is a run test code? One that crosses declarations is when every declaration it
+/// touches is, which `attach_enclosing_units` also decides for structural units.
+pub(super) fn in_tests(
+    containers: &[Container],
+    test_spans: &[(u32, u32)],
+    (start, end): (u32, u32),
+) -> bool {
+    let tested = |start: u32, end: u32| {
+        test_spans
+            .iter()
+            .any(|&(from, to)| from <= start && end <= to)
+    };
+    if tested(start, end) {
+        return true;
+    }
+    if test_spans.is_empty() || containers.iter().any(|c| c.start <= start && end <= c.end) {
+        return false;
+    }
+    let mut touched = containers
+        .iter()
+        .filter(|c| c.start <= end && start <= c.end)
+        .peekable();
+    touched.peek().is_some() && touched.all(|c| tested(c.start, c.end))
+}

@@ -3,6 +3,7 @@
 //! proof-obligation: normalize.value_graph.free_monoid
 // proof-claim: nose.claim.normalize.value_graph.free_monoid
 
+use super::imported_names::imported_name;
 use super::*;
 
 impl<'a> Builder<'a> {
@@ -72,7 +73,7 @@ impl<'a> Builder<'a> {
     ///   commutes (`3 * "ab"` == `"ab" * 3`), and JS/TS/Java/Go/C `*` is always numeric — so
     ///   only Ruby `*` needs gating, and only when an operand could be a string/sequence
     ///   (series 9). Reordering a numeric `*` is always sound.
-    /// - `& | ^` Err on a non-numeric operand in every order, so they always commute.
+    /// - `& | ^` commute unless they can combine collections in order.
     pub(super) fn ac_chain_commutes(
         &mut self,
         op: u32,
@@ -87,7 +88,7 @@ impl<'a> Builder<'a> {
                 .mul_is_sequence_repetition()
                 || operands.iter().all(|&v| self.proven_non_concat(v))
         } else {
-            true
+            self.bitwise_chain_commutes(op, operands)
         }
     }
 
@@ -249,10 +250,10 @@ impl<'a> Builder<'a> {
     /// COMMUTATIVITY actually needs (concat is the only non-commutative `+`, #283-C). This
     /// is WEAKER than `proven_numeric`: it admits values that are numeric-OR-error but never
     /// a string/list, so a sound reorder is not lost just because an operand's numeric-ness
-    /// is unprovable. The key fact: among the modeled ops only `Add` (string concat) and
-    /// `Mul` (string repetition, `"ab"*3`) can yield a string/list; every other op
-    /// (`Sub`/`Div`/`Mod`/`Pow`/bitwise/shift/comparison and all unary) ERRORS on a
-    /// string/list operand, so its result is never one. Fails closed: an untyped param,
+    /// is unprovable. The key fact: in most languages only `Add` (string concat) and `Mul`
+    /// (string repetition, `"ab"*3`) can yield a string/list; every other op ERRORS on a
+    /// string/list operand, so its result is never one. `never_yields_collection` knows the
+    /// exceptions (`fmt % x`). Fails closed: an untyped param,
     /// index, field, call, or `Phi` could be a string, so it is NOT proven non-concat.
     pub(super) fn proven_non_concat(&mut self, v: ValueId) -> bool {
         if let Some(&proven) = self.non_concat_cache.get(&v) {
@@ -272,7 +273,9 @@ impl<'a> Builder<'a> {
             ValOp::Clamp => true,
             // Every unary op (`Neg`/`~`/`!`/`abs`/int32-narrow) errors or returns a
             // bool/number on a string operand — never a string.
-            ValOp::Un(_) => true,
+            ValOp::Un(o) => {
+                op_from_code(o).is_none_or(|op| self.never_yields_collection(op, &args))
+            }
             ValOp::Bin(o) => {
                 if let Some(op) = op_from_code(o) {
                     match op {
@@ -280,17 +283,17 @@ impl<'a> Builder<'a> {
                         // is — so non-concat iff every operand is. `Mul(x, x)` is special:
                         // `str * str` errors (you cannot repeat by a string), so a squared
                         // value is never a string regardless of `x`.
+                        // JavaScript and Java have no repetition.
                         Op::Add => args.iter().all(|&a| self.proven_non_concat(a)),
                         Op::Mul => {
-                            (args.len() == 2 && args[0] == args[1])
+                            self.plus_has_mixed_string_coercion()
+                                || (args.len() == 2 && args[0] == args[1])
                                 || args.iter().all(|&a| self.proven_non_concat(a))
                         }
                         // Short-circuit `&&`/`||` yield an operand's VALUE, so non-concat iff
                         // both operands are.
                         Op::And | Op::Or => args.iter().all(|&a| self.proven_non_concat(a)),
-                        // Everything else (`Sub`/`Div`/`Mod`/`Pow`/`FloorDiv`/`FloorMod`/
-                        // bitwise/shift/comparisons) errors on a string/list → never one.
-                        _ => true,
+                        _ => self.never_yields_collection(op, &args),
                     }
                 } else {
                     // MIN/MAX of the modeled ternary are numeric; other synthesized codes
@@ -367,50 +370,10 @@ impl<'a> Builder<'a> {
     /// Content hash of an IL subtree (surface kind + payload + children), cached for the
     /// whole graph. Used to key unlowered constructs by *what they are* rather than by
     /// position — so two behaviorally-different `Raw` nodes stay DISTINCT.
-    pub(super) fn subtree_hash(&mut self, expr: NodeId) -> u64 {
-        if let Some(shared) = self.shared_subtree_hashes {
-            return shared
-                .get_or_init(|| crate::subtree_hashes(self.il, self.interner))
-                .get(expr.0 as usize)
-                .copied()
-                .unwrap_or(0);
-        }
-        self.subtree_hash
-            .get_or_insert_with(|| crate::subtree_hashes(self.il, self.interner))
-            .get(expr.0 as usize)
-            .copied()
-            .unwrap_or(0)
-    }
-
-    pub(super) fn valued_subtree_hash(&mut self, expr: NodeId) -> u64 {
-        let (il, interner) = (self.il, self.interner);
-        let hashes = match self.shared_valued_subtree_hashes {
-            Some(shared) => shared.get_or_init(|| valued_subtree_hashes(il, interner)),
-            None => self
-                .valued_subtree_hash
-                .get_or_insert_with(|| valued_subtree_hashes(il, interner)),
-        };
+    pub(super) fn subtree_hash(&self, expr: NodeId) -> u64 {
+        let hashes = &self.node_facts().subtree_hashes;
+        let hashes = hashes.get_or_init(|| crate::subtree_hashes(self.il, self.interner));
         hashes.get(expr.0 as usize).copied().unwrap_or(0)
-    }
-
-    pub(super) fn source_salted_hash(&mut self, expr: NodeId, tag: u64) -> u64 {
-        let span = self.il.node(expr).span;
-        let mut h = combine(tag, self.valued_subtree_hash(expr));
-        self.source_salt_used = true;
-        if let Some(ids) = &mut self.review_source_ids {
-            let next = ids.len() as u64;
-            return combine(h, *ids.entry(span).or_insert(next));
-        }
-        h = combine(h, span.file.0 as u64);
-        h = combine(h, span.start_byte as u64);
-        h = combine(h, span.end_byte as u64);
-        h = combine(h, span.start_line as u64);
-        combine(h, span.end_line as u64)
-    }
-
-    pub(super) fn source_salted_opaque(&mut self, expr: NodeId, tag: u64) -> ValueId {
-        let salt = self.source_salted_hash(expr, tag);
-        self.mk(ValOp::Opaque(salt), vec![])
     }
 
     pub(super) fn admitted_builtin_call(&self, node: NodeId, builtin: Builtin) -> bool {
@@ -431,6 +394,14 @@ impl<'a> Builder<'a> {
                 (self.il.node(k).payload, self.domain_evidence_for_param(k))
             {
                 self.param_domain.insert(cid, domain);
+            }
+            let element = nose_semantics::array_element_domain_for_param(self.il, k);
+            if element.is_some_and(|element| element.is_integer_or_number() || element.is_boolean())
+            {
+                if let Payload::Cid(cid) = self.il.node(k).payload {
+                    let array = self.mk(ValOp::Input(cid), vec![]);
+                    self.number_arrays.insert(array);
+                }
             }
         }
     }
@@ -566,7 +537,9 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn free_name_key(&self, sym: Symbol) -> u32 {
-        0x8000_0000u32 | (self.interner.symbol_hash(sym) as u32)
+        let imported = imported_name(self.il, self.interner, sym);
+        let hash = imported.unwrap_or_else(|| self.interner.symbol_hash(sym));
+        0x8000_0000u32 | (hash as u32)
     }
 
     pub(super) fn is_free_name_value(&self, value: ValueId, name: &str) -> bool {
@@ -575,18 +548,4 @@ impl<'a> Builder<'a> {
             ValOp::Input(key) if key == self.free_name_input_key(name)
         )
     }
-}
-
-fn valued_subtree_hashes(il: &Il, interner: &Interner) -> Vec<u64> {
-    let mut hashes = vec![0u64; il.nodes.len()];
-    for i in 0..il.nodes.len() {
-        let id = NodeId(i as u32);
-        let node = il.node(id);
-        let mut h = crate::node_tag_valued(node.kind, node.payload, interner);
-        for &child in il.children(id) {
-            h = combine(h, hashes[child.0 as usize]);
-        }
-        hashes[i] = h;
-    }
-    hashes
 }

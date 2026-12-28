@@ -189,7 +189,7 @@ pub(crate) enum Cmd {
         /// Print the effective analysis settings and their config source, then exit.
         #[arg(long, conflicts_with = "watch")]
         show_config: bool,
-        /// CI gate — exit non-zero when default-surface families are reported: `any`, or
+        /// CI gate — exit with 1 (2 is an error) when default-surface families are reported: `any`, or
         /// `new` (only new/changed vs `--baseline`).
         #[arg(long, value_name = "WHAT")]
         fail_on: Option<FailOn>,
@@ -337,6 +337,7 @@ pub(crate) enum Cmd {
         #[arg(long)]
         json: bool,
         /// CI soundness gate: exit non-zero if the false-merge count EXCEEDS this budget.
+        /// Units that could not be compared are counted in the report but do not fail the gate.
         /// Use `--max-violations 0` on real code (the SOUND invariant); on the synthetic
         /// Type-4 corpus use the characterized baseline (its residual is oracle-fidelity
         /// artifacts — see experiments §A2), so a new real false merge from a future canon

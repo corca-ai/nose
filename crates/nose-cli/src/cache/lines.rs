@@ -31,7 +31,6 @@ struct LineIndexManifest {
 
 pub(crate) struct CachedLineIndex {
     pub(crate) document_frequency: FxHashMap<String, u32>,
-    pub(crate) files: FxHashMap<String, Option<Vec<String>>>,
     pub(crate) changed_lines: FxHashSet<String>,
     pub(crate) file_count: usize,
     pub(crate) complete: bool,
@@ -177,10 +176,6 @@ fn finish_index(
             .zip(document_frequency)
             .filter(|(_, frequency)| *frequency > 0)
             .collect(),
-        // Source slices are needed only for families that cannot reuse their
-        // analysis. FileLineCache reads those few files lazily; duplicating every
-        // source line in both persistent state and the query heap dominated leaf RSS.
-        files: FxHashMap::default(),
         changed_lines,
         file_count,
         complete: true,
@@ -206,7 +201,6 @@ fn reuse_unchanged_index(
         (
             CachedLineIndex {
                 document_frequency: FxHashMap::default(),
-                files: FxHashMap::default(),
                 changed_lines: FxHashSet::default(),
                 file_count: current.files.len(),
                 complete: false,
@@ -372,6 +366,7 @@ mod tests {
         let mut sources = vec![
             CachedSourceFile {
                 skip_reason: None,
+                consulted: Vec::new(),
                 path: a.to_string_lossy().into_owned(),
                 logical_path: "0:a.py".to_owned(),
                 digest: [1; 32],
@@ -380,6 +375,7 @@ mod tests {
             },
             CachedSourceFile {
                 skip_reason: None,
+                consulted: Vec::new(),
                 path: b.to_string_lossy().into_owned(),
                 logical_path: "0:b.py".to_owned(),
                 digest: [2; 32],

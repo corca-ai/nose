@@ -3,7 +3,7 @@ mod context;
 mod loop_effect;
 mod sequence;
 
-use super::tree::subtree_spans_within;
+use super::tree::{parent_of, subtree_spans_within};
 use super::UnitRoot;
 use crate::fragment::FragmentKind;
 pub(in crate::units) use assignment::strict_exact_self_field_fragment_safe;
@@ -16,81 +16,105 @@ use nose_il::{Il, Interner, NodeId, NodeKind, UnitKind, UnitOrigin};
 use sequence::empty_or_single_direct_exact_statement_block;
 
 /// Collect sub-function blocks and exact statement fragments in one DFS.
-pub(super) fn collect_extra_unit_roots(
-    il: &Il,
+pub(super) fn collect_extra_unit_roots<'a>(
+    il: &'a Il,
     root: NodeId,
     parents: &[Option<NodeId>],
     interner: &Interner,
-    out: &mut Vec<UnitRoot>,
+    out: &mut Vec<UnitRoot<'a>>,
 ) {
-    let mut block_roots = Vec::new();
-    let mut exact_roots = Vec::new();
-    collect_extra_unit_root_candidates(
+    let mut candidates = ExtraUnitRoots {
         il,
-        root,
         parents,
         interner,
-        true,
-        &mut block_roots,
-        &mut exact_roots,
-    );
-    out.extend(block_roots);
-    for (root, kind) in exact_roots {
-        push_or_upgrade_exact_fragment_root(out, root, kind);
+        blocks: Vec::new(),
+        exact: Vec::new(),
+    };
+    candidates.collect(root, &[], true);
+    out.extend(candidates.blocks);
+    for (root, header, kind) in candidates.exact {
+        push_or_upgrade_exact_fragment_root(out, root, header, kind);
     }
 }
 
-fn collect_extra_unit_root_candidates(
-    il: &Il,
-    node: NodeId,
-    parents: &[Option<NodeId>],
-    interner: &Interner,
-    exact_enabled: bool,
-    block_roots: &mut Vec<UnitRoot>,
-    exact_roots: &mut Vec<(NodeId, FragmentKind)>,
-) {
-    let is_statement_if = il.kind(node) == NodeKind::If
-        && il
-            .children(node)
-            .iter()
-            .skip(1)
-            .any(|&child| il.kind(child) == NodeKind::Block);
-    if matches!(il.kind(node), NodeKind::Loop | NodeKind::Try) || is_statement_if {
-        block_roots.push(UnitRoot {
-            root: node,
-            kind: UnitKind::Block,
-            name: None,
-            origin: UnitOrigin::unknown(),
-            fragment_kind: None,
-        });
-    }
-    if exact_enabled && exact_fragment_candidate_node(il, node) {
-        if let Some(contract) =
-            crate::fragment::recognize::recognize_contract(il, node, parents, interner)
-        {
-            let kind = contract.kind;
-            // The contract path is the production authority. Keep the old predicate
-            // matrix as a debug-only differential guard while it remains in-tree.
-            debug_assert!(
-                exact_statement_fragment_root(il, node, parents, interner)
-                    .is_some_and(|predicate_kind| predicate_kind == kind),
-                "predicate path must agree with contract-first fragment production for {kind:?}"
-            );
-            exact_roots.push((node, kind));
+struct ExtraUnitRoots<'a, 'b> {
+    il: &'a Il,
+    parents: &'b [Option<NodeId>],
+    interner: &'b Interner,
+    blocks: Vec<UnitRoot<'a>>,
+    exact: Vec<(NodeId, &'a [NodeId], FragmentKind)>,
+}
+
+impl<'a> ExtraUnitRoots<'a, '_> {
+    fn collect(&mut self, node: NodeId, header: &'a [NodeId], exact_enabled: bool) {
+        let (il, interner) = (self.il, self.interner);
+        let kids = il.children(node);
+        let is_statement_if = il.kind(node) == NodeKind::If
+            && kids
+                .iter()
+                .skip(1)
+                .any(|&child| il.kind(child) == NodeKind::Block)
+            && !nose_semantics::is_caught_type_test(il, interner, kids[0]);
+        if matches!(il.kind(node), NodeKind::Loop | NodeKind::Try) || is_statement_if {
+            self.blocks.push(UnitRoot {
+                root: self.with_wrapper(node),
+                header,
+                kind: UnitKind::Block,
+                name: None,
+                origin: UnitOrigin::unknown(),
+                fragment_kind: None,
+            });
+        }
+        if exact_enabled && exact_fragment_candidate_node(il, node) {
+            if let Some(contract) =
+                crate::fragment::recognize::recognize_contract(il, node, self.parents, interner)
+            {
+                let kind = contract.kind;
+                // The contract path is the production authority. Keep the old predicate
+                // matrix as a debug-only differential guard while it remains in-tree.
+                debug_assert!(
+                    exact_statement_fragment_root(il, node, self.parents, interner)
+                        .is_some_and(|predicate_kind| predicate_kind == kind),
+                    "predicate path must agree with contract-first fragment production for {kind:?}"
+                );
+                self.exact.push((node, header, kind));
+            }
+        }
+        let exact_enabled = exact_enabled && il.kind(node) != NodeKind::Lambda;
+        for (at, &child) in kids.iter().enumerate() {
+            self.collect(child, header_of(il, &kids[..at], child), exact_enabled);
         }
     }
-    let child_exact_enabled = exact_enabled && il.kind(node) != NodeKind::Lambda;
-    for &c in il.children(node) {
-        collect_extra_unit_root_candidates(
-            il,
-            c,
-            parents,
-            interner,
-            child_exact_enabled,
-            block_roots,
-            exact_roots,
-        );
+
+    /// `async for` lowers to a `Raw` node with the loop as its only child. A unit that started at
+    /// the loop would equal the plain `for`.
+    fn with_wrapper(&self, node: NodeId) -> NodeId {
+        match parent_of(self.parents, node) {
+            Some(parent)
+                if self.il.kind(parent) == NodeKind::Raw && self.il.children(parent) == [node] =>
+            {
+                parent
+            }
+            _ => node,
+        }
     }
+}
+
+/// The statements that lowering hoisted out of the loop, `if` or `try` that they are written in.
+/// Two regions of one source text differ when these differ, so they count as a part of `node`.
+fn header_of<'a>(il: &Il, before: &'a [NodeId], node: NodeId) -> &'a [NodeId] {
+    if !matches!(il.kind(node), NodeKind::Loop | NodeKind::If | NodeKind::Try) {
+        return &[];
+    }
+    let span = il.node(node).span;
+    let inside = |&&statement: &&NodeId| {
+        let at = il.node(statement).span;
+        at.file == span.file
+            && span.start_byte <= at.start_byte
+            && at.end_byte <= span.end_byte
+            && at.start_byte < at.end_byte
+    };
+    &before[before.len() - before.iter().rev().take_while(inside).count()..]
 }
 
 fn exact_fragment_candidate_node(il: &Il, node: NodeId) -> bool {
@@ -106,12 +130,18 @@ fn exact_fragment_candidate_node(il: &Il, node: NodeId) -> bool {
     )
 }
 
-fn push_or_upgrade_exact_fragment_root(out: &mut Vec<UnitRoot>, root: NodeId, kind: FragmentKind) {
+fn push_or_upgrade_exact_fragment_root<'a>(
+    out: &mut Vec<UnitRoot<'a>>,
+    root: NodeId,
+    header: &'a [NodeId],
+    kind: FragmentKind,
+) {
     if let Some(existing) = out.iter_mut().find(|candidate| candidate.root == root) {
         existing.fragment_kind = Some(kind);
     } else {
         out.push(UnitRoot {
             root,
+            header,
             kind: UnitKind::Block,
             name: None,
             origin: UnitOrigin::unknown(),

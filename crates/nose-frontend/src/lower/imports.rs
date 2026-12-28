@@ -5,8 +5,7 @@ use super::*;
 /// nested occurrence in the operand (e.g. the inner `i--` of `a[i--]++`), which a
 /// substring search over the node's whole text would wrongly match.
 pub(crate) fn has_direct_token(node: TsNode, kind: &str) -> bool {
-    let mut cur = node.walk();
-    let found = node.children(&mut cur).any(|c| c.kind() == kind);
+    let found = node.children().any(|c| c.kind() == kind);
     found
 }
 

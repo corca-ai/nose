@@ -1,7 +1,7 @@
 use super::UnitExtractCtx;
 use crate::abstraction;
 use nose_il::NodeId;
-use nose_normalize::node_tag;
+use nose_normalize::{renamed_shape_tag, shape_tag};
 
 const SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 
@@ -27,15 +27,16 @@ pub(super) fn unit_shape_features(
         };
         for &nid in pre {
             let n = il.node(nid);
-            let tag = node_tag(n.kind, n.payload, interner);
+            let tag = renamed_shape_tag(n.kind, n.payload, interner);
             linear.push(tag);
             if features.abstraction_witnesses {
+                let tag = shape_tag(n.kind, n.payload, interner);
                 abstraction_tokens.push(abstraction::token_for(il, interner, nid, tag));
             }
             let mut shape = tag;
-            for &c in il.children(nid) {
+            for c in super::tree::shape_children(il, interner, nid) {
                 let cn = il.node(c);
-                shape = combine(shape, node_tag(cn.kind, cn.payload, interner));
+                shape = combine(shape, renamed_shape_tag(cn.kind, cn.payload, interner));
             }
             shapes.push(shape);
         }
@@ -54,7 +55,7 @@ pub(super) fn unit_shape_features(
             .iter()
             .map(|&nid| {
                 let n = il.node(nid);
-                let tag = node_tag(n.kind, n.payload, interner);
+                let tag = shape_tag(n.kind, n.payload, interner);
                 abstraction::token_for(il, interner, nid, tag)
             })
             .collect();

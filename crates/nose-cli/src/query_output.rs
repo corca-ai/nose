@@ -6,7 +6,7 @@ use crate::baseline;
 use crate::baseline_comparison::BaselineComparison;
 use crate::cli_args::QueryArgs;
 use crate::markdown;
-use crate::query_baseline_gate::enforce_query_fail_on_selection;
+use crate::query_baseline_gate::query_gate_failure;
 use crate::query_dataset::QuerySettings;
 use crate::query_markdown;
 use crate::query_opportunities::OpportunityGroups;
@@ -31,6 +31,12 @@ pub(super) struct QueryOutput<'a> {
     pub(super) opp: &'a OpportunityGroups,
     pub(super) baseline_comparison: Option<&'a BaselineComparison>,
     pub(super) since: Option<&'a BaselineComparison>,
+}
+
+impl QueryOutput<'_> {
+    fn navigation_path(&self) -> String {
+        crate::query_navigation::path(self.args, self.path_arg)
+    }
 }
 
 /// The flat family set a report format (`--format markdown`/`sarif`) emits for a query: the
@@ -125,7 +131,7 @@ fn render_query_report_format(ctx: &QueryOutput<'_>) -> Result<()> {
         ctx.overrides,
         ctx.opp,
         ctx.q,
-        ctx.path_arg,
+        &ctx.navigation_path(),
         ctx.since,
     )?;
     let top = query_row_limit(ctx.q.top);
@@ -176,7 +182,7 @@ fn render_query_exploration(ctx: &QueryOutput<'_>) -> Result<bool> {
             ctx.reinvented,
             &analysis,
             ctx.path_arg,
-            &crate::query_navigation::path(ctx.args, ctx.path_arg),
+            &ctx.navigation_path(),
             ctx.q.top,
             json,
             ctx.semantic_packs,
@@ -203,7 +209,7 @@ fn render_query_exploration(ctx: &QueryOutput<'_>) -> Result<bool> {
             ctx.opp,
             ctx.scope,
             ctx.path_arg,
-            &crate::query_navigation::path(ctx.args, ctx.path_arg),
+            &ctx.navigation_path(),
             reinvented_prod,
             json,
             ctx.baseline_comparison,
@@ -214,7 +220,7 @@ fn render_query_exploration(ctx: &QueryOutput<'_>) -> Result<bool> {
         return Ok(markdown_found);
     }
     if let Some(at) = &ctx.q.at {
-        let idv = baseline::family_id(family_at(ctx.families, at, ctx.path_arg)?);
+        let idv = baseline::family_id(family_at(ctx.families, at, &ctx.navigation_path())?);
         render_query_family_view(ctx, &idv, json);
     } else if let Some(idv) = &ctx.q.id {
         render_query_family_view(ctx, idv, json);
@@ -235,7 +241,7 @@ fn render_query_list_or_group(ctx: &QueryOutput<'_>, json: bool) -> Result<()> {
         ctx.overrides,
         ctx.opp,
         ctx.q,
-        ctx.path_arg,
+        &ctx.navigation_path(),
         ctx.since,
     )?;
     let analysis = crate::query_context::describe(ctx.args, ctx.settings, ctx.scope);
@@ -247,7 +253,7 @@ fn render_query_list_or_group(ctx: &QueryOutput<'_>, json: bool) -> Result<()> {
             field,
             terms: ctx.terms,
             path: ctx.path_arg,
-            navigation_path: &crate::query_navigation::path(ctx.args, ctx.path_arg),
+            navigation_path: &ctx.navigation_path(),
             json,
             baseline_comparison: ctx.baseline_comparison,
             since: ctx.since,
@@ -261,7 +267,7 @@ fn render_query_list_or_group(ctx: &QueryOutput<'_>, json: bool) -> Result<()> {
             query: ctx.q,
             terms: ctx.terms,
             path: ctx.path_arg,
-            navigation_path: &crate::query_navigation::path(ctx.args, ctx.path_arg),
+            navigation_path: &ctx.navigation_path(),
             widen,
             json,
             baseline_comparison: ctx.baseline_comparison,
@@ -272,29 +278,31 @@ fn render_query_list_or_group(ctx: &QueryOutput<'_>, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn enforce_query_fail_on(ctx: &QueryOutput<'_>) -> Result<()> {
-    let reportable = if ctx.q.reinvented {
-        Vec::new()
-    } else {
-        query_selection(
-            ctx.families,
-            ctx.overrides,
-            ctx.opp,
-            ctx.q,
-            ctx.path_arg,
-            ctx.since,
-        )?
-        .into_iter()
-        .filter(|f| is_default_report_family(f, ctx.overrides))
-        .collect()
-    };
-    enforce_query_fail_on_selection(
+/// Decide the requested gate. Runs before rendering so that a reader closing the pipe
+/// cannot skip it.
+pub(super) fn query_gate(ctx: &QueryOutput<'_>) -> Result<Option<String>> {
+    if ctx.args.fail_on.is_none() {
+        return Ok(None);
+    }
+    let reportable: Vec<_> = query_selection(
+        ctx.families,
+        ctx.overrides,
+        ctx.opp,
+        ctx.q,
+        &ctx.navigation_path(),
+        ctx.since,
+    )?
+    .into_iter()
+    .filter(|f| is_default_report_family(f, ctx.overrides))
+    .collect();
+    let failure = query_gate_failure(
         ctx.args,
         ctx.settings.channels,
         &reportable,
         ctx.baseline_comparison,
     );
-    Ok(())
+    crate::runtime::set_gate_passed(failure.is_none());
+    Ok(failure)
 }
 
 #[cfg(test)]
@@ -315,6 +323,7 @@ mod tests {
             caller_generated_surface_sources: Default::default(),
             declaration_run_families: Default::default(),
             declaration_only_type_contract_families: Default::default(),
+            ranked_surfaces: Default::default(),
         };
         let mut families = vec![broad, narrow];
         let first = crate::query_commands::query_opportunities(&families, &overrides);
@@ -368,6 +377,7 @@ mod tests {
             caller_generated_surface_sources: Default::default(),
             declaration_run_families: Default::default(),
             declaration_only_type_contract_families: Default::default(),
+            ranked_surfaces: Default::default(),
         };
         let ranked: Vec<_> = families.iter().collect();
         let groups = OpportunityGroups::from_ranked_with_default(&ranked, |family| {

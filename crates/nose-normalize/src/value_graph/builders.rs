@@ -43,6 +43,7 @@ impl<'a> Builder<'a> {
         };
         let k = self.eval(keyn, env);
         let entry = self.dict_entry(vec![k, rhs]);
+        self.use_calls(entry);
         let guard = self.path_cond();
         self.building.insert(c, Some((entry, guard)));
         true
@@ -138,6 +139,7 @@ impl<'a> Builder<'a> {
             return true;
         }
         let contrib = self.eval(items[0], env);
+        self.use_calls(contrib);
         let guard = self.path_cond();
         self.building.insert(c, Some((contrib, guard)));
         true
@@ -174,6 +176,7 @@ impl<'a> Builder<'a> {
             return true;
         }
         let contrib = self.eval(value, env);
+        self.use_calls(contrib);
         let guard = self.path_cond();
         self.building.insert(c, Some((contrib, guard)));
         true
@@ -199,9 +202,7 @@ impl<'a> Builder<'a> {
             // are the build, not other uses that would disqualify r.
             if self.il.kind(n) == NodeKind::Assign {
                 if let [tgt, rhs] = self.il.children(n) {
-                    if let (NodeKind::Var, Payload::Cid(c)) =
-                        (self.il.kind(*tgt), self.il.node(*tgt).payload)
-                    {
+                    if let Some(c) = self.il.var_cid(*tgt) {
                         if let Some((receiver, value)) =
                             builder_append_call_args(self.il, self.interner, *rhs)
                         {
@@ -217,7 +218,7 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            if let (NodeKind::Var, Payload::Cid(c)) = (self.il.kind(n), self.il.node(n).payload) {
+            if let Some(c) = self.il.var_cid(n) {
                 *mentions.entry(c).or_insert(0) += 1;
             }
             // An effect-form append — `r.append/push(item)` (canonical) or Java `r.add(item)` —
@@ -235,9 +236,7 @@ impl<'a> Builder<'a> {
             // `DictEntry`s, converging with `{k: v for x}`).
             if self.il.kind(n) == NodeKind::Assign {
                 if let Some((base, _, _)) = self.builder_index_write_parts(n) {
-                    if let (NodeKind::Var, Payload::Cid(c)) =
-                        (self.il.kind(base), self.il.node(base).payload)
-                    {
+                    if let Some(c) = self.il.var_cid(base) {
                         *appends.entry((c, BuilderKind::Map)).or_insert(0) += 1;
                     }
                 }
@@ -249,6 +248,7 @@ impl<'a> Builder<'a> {
             .filter(|&(&(c, kind), &n)| {
                 n == 1
                     && !spoiled.contains(&c)
+                    && !self.shared_lists.contains(&c)
                     && mentions.get(&c).copied() == Some(1)
                     && env
                         .get(&c)
@@ -257,6 +257,27 @@ impl<'a> Builder<'a> {
             })
             .map(|(&(cid, kind), _)| BuilderCandidate { cid, kind })
             .collect()
+    }
+
+    /// Iterations share the lists and maps made before the loop. In a loop inside, one that this
+    /// loop does not build looks empty but may hold what an earlier iteration appended.
+    pub(super) fn process_iteration(
+        &mut self,
+        body: NodeId,
+        built: &[BuilderCandidate],
+        env: &mut FxHashMap<u32, ValueId>,
+    ) {
+        let shared = env
+            .iter()
+            .filter(|&(&cid, &value)| {
+                self.builder_seed_kind(value).is_some()
+                    && built.iter().all(|candidate| candidate.cid != cid)
+            })
+            .map(|(&cid, _)| cid)
+            .collect();
+        let outer = std::mem::replace(&mut self.shared_lists, shared);
+        self.process_stmt(body, env);
+        self.shared_lists = outer;
     }
 
     pub(super) fn builder_seed_kind(&self, value: ValueId) -> Option<BuilderKind> {

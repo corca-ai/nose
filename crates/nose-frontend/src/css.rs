@@ -14,13 +14,17 @@
 //! units. Anything unrecognized becomes `Raw`, so `nose stats` keeps an honest
 //! Raw-node ratio (no panics, ever).
 
+mod value;
+
+use self::value::head_text;
+pub(crate) use self::value::value_tokens;
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{
-    FileId, Il, Interner, Lang, NodeId, NodeKind, Payload, RegionKind, SourceGranularity,
+    FileId, Il, Interner, Lang, NodeId, NodeKind, Payload, RegionKind, SourceGranularity, Span,
     UnitBodyKind, UnitContainerKind, UnitDomain, UnitDomains, UnitEvidenceFlag, UnitKind,
     UnitOrigin, UnitSubkind,
 };
-use tree_sitter::Node as TsNode;
 
 pub(crate) fn lower(
     file: FileId,
@@ -152,7 +156,7 @@ fn lower_rule_set(
 /// The interned (raw) text of a selector. Canonicalization (whitespace, list order)
 /// happens later in `css_canon`; here we keep the source spelling for the report.
 fn lower_selector(lo: &mut Lowering, sel: TsNode) -> nose_il::Symbol {
-    let text = normalize_ws(lo.text(sel));
+    let text = normalize_ws(lo.exact_text(sel.byte_range()));
     lo.sym(&text)
 }
 
@@ -184,6 +188,8 @@ fn collect_block(
             }
             other => {
                 if css_ignorable_extension_kind(other) {
+                    let statement = lower_statement(lo, c);
+                    out.push(statement);
                     continue;
                 }
                 let span = lo.span(c);
@@ -195,32 +201,83 @@ fn collect_block(
 
 /// `property: value...;` → `CssDecl(property)[ Lit(Name=raw-value-token)... ]`. The
 /// property name is lowercased (CSS property names are case-insensitive — a lossless
-/// fact). Value tokens keep their RAW (whitespace-normalized, case-preserved) source
-/// text as a `Lit(Name)` so the fingerprint and the computed-style oracle can each
+/// fact), except for a custom property. Value tokens keep their RAW source text as a
+/// `Lit(Name)` so the fingerprint and the computed-style oracle can each
 /// normalize them INDEPENDENTLY (the moat: a value-normalization bug can't hide if the
 /// oracle re-derives computed style from the raw text by a different route). Lit nodes
 /// are used (not `Var`) so they carry no binding semantics; `strict_exact` treats a
 /// CSS declaration's value tokens as constant data (see `strict_exact_safe_tree`).
 fn lower_declaration(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
     let span = lo.span(node);
-    let kids = Lowering::named_children(node);
-    let (prop_node, value_nodes) = kids.split_first()?;
-    let prop = lo.text(*prop_node).trim().to_ascii_lowercase();
-    let prop_sym = lo.sym(&prop);
-    let value_children: Vec<NodeId> = value_nodes
+    let property = *Lowering::named_children(node).first()?;
+    let value = source(lo, property.end_byte(), node.end_byte());
+    let value = value.trim_start().trim_start_matches(':');
+    let value = value.trim_end().trim_end_matches(';');
+    Some(add_declaration(
+        lo,
+        lo.exact_text(property.byte_range()),
+        value,
+        span,
+    ))
+}
+
+/// Lower one declaration from its source text.
+pub(crate) fn add_declaration(
+    lo: &mut Lowering,
+    property: &str,
+    value: &str,
+    span: Span,
+) -> NodeId {
+    let property = property.trim();
+    let property = if property.starts_with("--") {
+        lo.sym(property)
+    } else {
+        lo.sym(&property.to_ascii_lowercase())
+    };
+    let tokens: Vec<NodeId> = value_tokens(value)
         .iter()
-        .map(|v| {
-            let vspan = lo.span(*v);
-            let sym = lo.sym(&normalize_ws(lo.text(*v)));
-            lo.add(NodeKind::Lit, Payload::Name(sym), vspan, &[])
+        .map(|token| {
+            let token = Payload::Name(lo.sym(token));
+            lo.add(NodeKind::Lit, token, span, &[])
         })
         .collect();
-    Some(lo.add(
-        NodeKind::CssDecl,
-        Payload::Name(prop_sym),
-        span,
-        &value_children,
-    ))
+    lo.add(NodeKind::CssDecl, Payload::Name(property), span, &tokens)
+}
+
+/// A preprocessor statement among the declarations, such as `@apply px-4;` or
+/// `@include box(1px);` → `CssDecl(@apply)[ px-4 ]`. What it expands to is unknown, but the
+/// same statement expands to the same style.
+fn lower_statement(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
+    let text = lo
+        .exact_text(node.byte_range())
+        .trim_end_matches(';')
+        .trim();
+    let (keyword, arguments) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    // Without its keyword the node is a fragment of a statement the grammar broke up.
+    let keyword = if keyword.starts_with('@') {
+        keyword
+    } else {
+        "@"
+    };
+    let arguments = if keyword == "@" { text } else { arguments };
+    add_declaration(lo, keyword, arguments, span)
+}
+
+fn source<'a>(lo: &Lowering<'a>, from: usize, to: usize) -> &'a str {
+    lo.exact_text(from..to)
+}
+
+/// The text before the block of a rule or keyframe.
+fn head(lo: &Lowering, node: TsNode) -> String {
+    let end = block_of(node).map_or(node.end_byte(), |block| block.start_byte());
+    head_text(source(lo, node.start_byte(), end))
+}
+
+fn block_of(node: TsNode) -> Option<TsNode> {
+    Lowering::named_children(node)
+        .into_iter()
+        .find(|c| matches!(c.kind(), "block" | "keyframe_block_list"))
 }
 
 /// An at-rule (`@media`/`@supports`/`@keyframes`) → a `CssRule` whose `CssSelector`
@@ -241,32 +298,24 @@ fn lower_at_rule(
     // keyword — `@container foo (max-width: 768px)` and `@container foo (min-width:
     // 769px)` are different CONDITIONS and must not merge. Capturing only the first
     // child (`@container`) was a false merge surfaced on the bulma corpus.
-    // Prefix the at-rule TYPE so the prelude always starts with `@<type>`: (1) it
-    // distinguishes a `@media (X)` context from a `@supports (X)` / `@container (X)` one
-    // — `media_statement`/`supports_statement` drop their keyword in the grammar, so
-    // without this their identical condition text would false-merge; and (2) it lets the
-    // fingerprint tell an at-rule prelude (canonicalizable as a query) from a CSS-nesting
-    // parent selector (case-sensitive, must stay raw — a selector never starts with `@`).
-    let at_type = match node.kind() {
-        "media_statement" => "@media ",
-        "supports_statement" => "@supports ",
-        "keyframes_statement" => "@keyframes ",
-        _ => "", // generic `at_rule` already carries its own `@keyword`
-    };
-    let mut prelude_parts: Vec<String> = Vec::new();
-    for c in Lowering::named_children(node) {
-        match c.kind() {
-            "block" | "keyframe_block_list" => {
-                collect_at_rule_body(lo, c, &mut inner, container_kind)
-            }
-            _ => prelude_parts.push(normalize_ws(lo.text(c))),
+    // It starts with `@<type>`: (1) that distinguishes a `@media (X)` context from a
+    // `@supports (X)` / `@container (X)` one; and (2) it lets the fingerprint tell an at-rule
+    // prelude (canonicalizable as a query) from a CSS-nesting parent selector (case-sensitive,
+    // must stay raw — a selector never starts with `@`).
+    let Some(block) = block_of(node) else {
+        // At the top level `@layer a, b;` and the like style nothing by themselves.
+        if !register {
+            let statement = lower_statement(lo, node);
+            out.push(statement);
         }
-    }
+        return;
+    };
+    collect_at_rule_body(lo, block, &mut inner, container_kind);
     if inner.is_empty() {
         return;
     }
-    let prelude_text = format!("{at_type}{}", prelude_parts.join(" "));
-    let prelude = (!prelude_text.trim().is_empty()).then(|| lo.sym(prelude_text.trim()));
+    let prelude_text = head(lo, node);
+    let prelude = (!prelude_text.is_empty()).then(|| lo.sym(&prelude_text));
     let mut children = Vec::new();
     if let Some(sym) = prelude {
         children.push(lo.add(NodeKind::CssSelector, Payload::Name(sym), span, &[]));
@@ -337,6 +386,8 @@ fn collect_at_rule_body(
             }
             other => {
                 if css_ignorable_extension_kind(other) {
+                    let statement = lower_statement(lo, c);
+                    out.push(statement);
                     continue;
                 }
                 let s = lo.span(c);
@@ -356,20 +407,15 @@ fn lower_keyframe_block(
 ) -> Option<NodeId> {
     let span = lo.span(node);
     let mut decls = Vec::new();
-    let mut offset = None;
     for c in Lowering::named_children(node) {
         if c.kind() == "block" {
             collect_block(lo, c, &mut decls, container_kind);
-        } else if offset.is_none() {
-            offset = Some(normalize_ws(lo.text(c)));
         }
     }
     let mut children = Vec::new();
-    if let Some(off) = offset {
-        let psym = lo.sym("@keyframe-offset");
-        let vsym = lo.sym(&off);
-        let vlit = lo.add(NodeKind::Lit, Payload::Name(vsym), span, &[]);
-        children.push(lo.add(NodeKind::CssDecl, Payload::Name(psym), span, &[vlit]));
+    let offset = head(lo, node);
+    if !offset.is_empty() {
+        children.push(add_declaration(lo, "@keyframe-offset", &offset, span));
     }
     children.extend(decls);
     if children.is_empty() {

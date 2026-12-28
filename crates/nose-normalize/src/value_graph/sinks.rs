@@ -14,6 +14,9 @@ impl<'a> Builder<'a> {
         // all outstanding indexed-element read-forwards (#337). The just-emitted indexed write
         // re-installs its own forward AFTER this, via `record_index_write`.
         self.index_env.clear();
+        self.settle_past_loops(v);
+        self.settle_calls(Some(v));
+        self.pass_effect();
         let ord = self.next_effect_ordinal();
         let g = self.guarded(v);
         self.sinks.push(Sink::ordered_effect(g, ord));
@@ -71,7 +74,7 @@ impl<'a> Builder<'a> {
                     self.path.push(cond);
                     self.emit_return(then_v);
                     self.path.pop();
-                    let ncond = self.mk(ValOp::Un(Op::Not as u32), vec![cond]);
+                    let ncond = self.negated_condition(cond);
                     self.path.push(ncond);
                     self.emit_return(else_v);
                     self.path.pop();
@@ -79,7 +82,7 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        let v = if self.async_protocol_depth == 0 {
+        let v = if self.async_protocol_depth == 0 || self.await_is_exact {
             v
         } else {
             self.async_protocol_value(v)
@@ -89,7 +92,12 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn guarded(&mut self, v: ValueId) -> ValueId {
-        match self.path_cond() {
+        let condition = self.path_cond();
+        self.guarded_by(condition, v)
+    }
+
+    pub(super) fn guarded_by(&mut self, condition: Option<ValueId>, v: ValueId) -> ValueId {
+        match condition {
             None => v,
             Some(pc) => {
                 let bot = self.sentinel_const(sentinel::BOTTOM);

@@ -333,7 +333,7 @@ The Type-4 planning matrix is no longer accepted as exact-claim evidence by itse
 [`axis_language_claims.v1.json`](../bench/type4/axis_language_claims.v1.json) registry assigns one
 stable Tier-A claim and hard-negative group to each admitted axis, then partitions every
 applicable language into executable exact evidence or an explicit closed cell. The current
-perimeter contains 24 axes, 104 exact axis/language cells, and 55 closed cells. A cell earns
+perimeter contains 24 axes, 108 exact axis/language cells, and 51 closed cells. A cell earns
 credit once, and only when every positive-bearing producer converges and the combined perimeter
 contains at least one adjacent hard negative that stays split.
 
@@ -346,7 +346,7 @@ explicitly excluded; the 54 exact fingerprint groups have zero false merges and 
 canon-preservation violations. This blind lane covers the focused probes, not the generator-only
 cells. The informed generator soundness inventory separately has 20/20 guarded axes and zero
 merged hard negatives. Regeneration after #857 tightened strict-exact admission, plus live-over-
-historical evidence precedence, now reports the current 129/228 covered applicable planning cells
+historical evidence precedence, now reports the current 133/228 covered applicable planning cells
 instead of preserving stale credit.
 
 CSS and HTML use a separate connected declarative matrix because their exact fingerprint is the

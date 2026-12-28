@@ -108,7 +108,8 @@ fn projected_edges(
         .iter()
         .map(|&n| n.saturating_mul(n.saturating_sub(1)) / 2 > 1_000_000)
         .collect::<Vec<_>>();
-    let mut ready = projection.materialize(|group| !large[group] && uniform[group].is_none());
+    let mut ready =
+        projection.materialize_in_parts(|group| !large[group] && uniform[group].is_none());
     (0..groups.len())
         .map(|group| {
             if let Some(score) = uniform[group] {
@@ -214,6 +215,30 @@ impl Projection {
             matches!((self.keys[left], self.keys[right]),
                 (Some((a, x, _)), Some((b, y, _))) if a == group && b == group && x != y)
         })
+    }
+
+    /// [`Self::materialize`] on all threads. Each group is in one of the parts, and a large one
+    /// weighs as much as many small ones.
+    fn materialize_in_parts(
+        &self,
+        selected: impl Fn(usize) -> bool + Sync,
+    ) -> Vec<Option<std::sync::Arc<crate::SiteEdges>>> {
+        let mut weights = vec![0; rayon::current_num_threads()];
+        let mut part_of = vec![0; self.sizes.len()];
+        let mut by_size = (0..self.sizes.len()).collect::<Vec<_>>();
+        by_size.sort_by_key(|&group| std::cmp::Reverse(self.sizes[group]));
+        for group in by_size.into_iter().filter(|&group| selected(group)) {
+            let lightest = (0..weights.len()).min_by_key(|&part| weights[part]);
+            part_of[group] = lightest.unwrap_or(0);
+            weights[part_of[group]] += self.sizes[group] * self.sizes[group];
+        }
+        let mut parts = (0..weights.len())
+            .into_par_iter()
+            .map(|part| self.materialize(|group| part_of[group] == part && selected(group)))
+            .collect::<Vec<_>>();
+        let groups = part_of.iter().enumerate();
+        let edges = groups.map(|(group, &part)| parts[part][group].take());
+        edges.collect()
     }
 
     fn materialize(

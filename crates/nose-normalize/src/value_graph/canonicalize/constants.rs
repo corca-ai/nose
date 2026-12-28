@@ -23,6 +23,10 @@ impl<'a> Builder<'a> {
     pub(in crate::value_graph) fn null_const(&mut self) -> ValueId {
         self.mk_const(ConstKind::Null, 0)
     }
+    /// JavaScript's `undefined`: nullish as `null` is, but another value to return or store.
+    pub(in crate::value_graph) fn undefined_const(&mut self) -> ValueId {
+        self.mk_const(ConstKind::Null, 1)
+    }
     pub(in crate::value_graph) fn bool_const_value(&mut self, b: bool) -> ValueId {
         self.mk_const(ConstKind::Bool, b as u64)
     }

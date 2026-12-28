@@ -1,0 +1,229 @@
+=== foreach append effect fragments under opaque functions
+same loop_push_square_a.ts loop_push_square_b.ts 2-4 without loop_push_square_mutated.ts
+same loop_push_product_a.ts loop_push_product_b.ts 2-4 without loop_push_product_neg.ts
+same loop_push_guard_a.ts loop_push_guard_b.ts 2-4 without loop_push_guard_neg.ts
+same loop_temp_push_square_a.ts loop_temp_push_square_b.ts 2-5 without loop_temp_push_square_wrong.ts
+same loop_temp_append_py_a.py loop_temp_append_py_b.py 2-4 without loop_temp_append_py_wrong.py
+same loop_temp_chain_push_a.ts loop_temp_chain_push_b.ts 2-6 without loop_temp_chain_push_wrong.ts
+same loop_temp_chain_append_py_a.py loop_temp_chain_append_py_b.py 2-5 without loop_temp_chain_append_py_wrong.py
+apart loop_push_square_a.ts loop_push_square_wrong_receiver.ts
+apart loop_unused_effect.ts direct_unused_effect.ts
+apart loop_temp_unused.ts direct_unused_effect.ts
+apart loop_temp_append_py_a.py loop_temp_rebind_iter.ts
+apart loop_temp_chain_unconsumed.ts loop_temp_chain_push_b.ts
+apart loop_temp_chain_uses_prior.ts loop_temp_chain_push_b.ts
+apart loop_untyped_push_square.js loop_push_square_a.ts
+--- loop_push_square_a.ts
+function loopPushSquareLeft(xs: number[], out: number[]): void {
+  for (const x of xs) {
+    out.push(x * x);
+  }
+  audit(xs);
+}
+--- loop_push_square_b.ts
+function loopPushSquareRight(ys: number[], dst: number[]): void {
+  for (const y of ys) {
+    dst.push(y * y);
+  }
+  trace(ys);
+}
+--- loop_push_square_mutated.ts
+function loopPushSquareMutated(zs: number[], out: number[]): void {
+  out.push(0);
+  for (const z of zs) {
+    out.push(z * z);
+  }
+  audit(zs);
+}
+--- loop_push_square_wrong_receiver.ts
+function loopPushSquareWrongReceiver(xs: number[], out: number[]): void {
+  for (const x of xs) {
+    xs.push(x * x);
+  }
+  audit(xs);
+}
+--- loop_push_product_a.ts
+function loopPushProductLeft(xs: number[], out: number[]): void {
+  for (const x of xs) {
+    out.push((x + 1) * 2);
+  }
+  audit(xs);
+}
+--- loop_push_product_b.ts
+function loopPushProductRight(ys: number[], dst: number[]): void {
+  for (const y of ys) {
+    dst.push(2 * (y + 1));
+  }
+  trace(ys);
+}
+--- loop_push_product_neg.ts
+function loopPushProductWrong(zs: number[], out: number[]): void {
+  for (const z of zs) {
+    out.push((z + 2) * 2);
+  }
+  audit(zs);
+}
+--- loop_push_guard_a.ts
+function loopPushGuardLeft(xs: number[], out: number[]): void {
+  for (const x of xs) {
+    if (x > 0) out.push(x + 1);
+  }
+  audit(xs);
+}
+--- loop_push_guard_b.ts
+function loopPushGuardRight(ys: number[], dst: number[]): void {
+  for (const y of ys) {
+    if (0 < y) dst.push(y + 1);
+  }
+  trace(ys);
+}
+--- loop_push_guard_neg.ts
+function loopPushGuardWrong(zs: number[], out: number[]): void {
+  for (const z of zs) {
+    if (z >= 0) out.push(z + 1);
+  }
+  audit(zs);
+}
+--- loop_temp_push_square_a.ts
+function loopTempPushSquareLeft(xs: number[], out: number[]): void {
+  for (const x of xs) {
+    const squared = x * x;
+    out.push(squared);
+  }
+  audit(xs);
+}
+--- loop_temp_push_square_b.ts
+function loopTempPushSquareRight(ys: number[], dst: number[]): void {
+  for (const y of ys) {
+    const result = y * y;
+    dst.push(result);
+  }
+  trace(ys);
+}
+--- loop_temp_push_square_wrong.ts
+function loopTempPushSquareWrong(zs: number[], out: number[]): void {
+  for (const z of zs) {
+    const squared = z + z;
+    out.push(squared);
+  }
+  audit(zs);
+}
+--- loop_temp_append_py_a.py
+def loop_temp_append_left(xs: list[int], out: list[int]):
+    for x in xs:
+        value = x + 1
+        out.append(value)
+    audit(xs)
+--- loop_temp_append_py_b.py
+def loop_temp_append_right(ys: list[int], dst: list[int]):
+    for y in ys:
+        item = 1 + y
+        dst.append(item)
+    trace(ys)
+--- loop_temp_append_py_wrong.py
+def loop_temp_append_wrong(zs: list[int], out: list[int]):
+    for z in zs:
+        value = z + 2
+        out.append(value)
+    audit(zs)
+--- loop_temp_chain_push_a.ts
+function loopTempChainPushLeft(xs: number[], out: number[]): void {
+  for (const x of xs) {
+    const shifted = x + 1;
+    const squared = shifted * shifted;
+    out.push(squared);
+  }
+  audit(xs);
+}
+--- loop_temp_chain_push_b.ts
+function loopTempChainPushRight(ys: number[], dst: number[]): void {
+  for (const y of ys) {
+    const offset = y + 1;
+    const result = offset * offset;
+    dst.push(result);
+  }
+  trace(ys);
+}
+--- loop_temp_chain_push_wrong.ts
+function loopTempChainPushWrong(zs: number[], out: number[]): void {
+  for (const z of zs) {
+    const shifted = z + 2;
+    const squared = shifted * shifted;
+    out.push(squared);
+  }
+  audit(zs);
+}
+--- loop_temp_chain_append_py_a.py
+def loop_temp_chain_append_left(xs: list[int], out: list[int]):
+    for x in xs:
+        shifted = x + 1
+        value = shifted * shifted
+        out.append(value)
+    audit(xs)
+--- loop_temp_chain_append_py_b.py
+def loop_temp_chain_append_right(ys: list[int], dst: list[int]):
+    for y in ys:
+        offset = 1 + y
+        item = offset * offset
+        dst.append(item)
+    trace(ys)
+--- loop_temp_chain_append_py_wrong.py
+def loop_temp_chain_append_wrong(zs: list[int], out: list[int]):
+    for z in zs:
+        shifted = z + 1
+        value = shifted + shifted
+        out.append(value)
+    audit(zs)
+--- loop_temp_chain_unconsumed.ts
+function loopTempChainUnconsumed(xs: number[], out: number[]): void {
+  for (const x of xs) {
+    const shifted = x + 1;
+    const squared = x * x;
+    out.push(squared);
+  }
+  audit(xs);
+}
+--- loop_temp_chain_uses_prior.ts
+function loopTempChainUsesPrior(xs: number[], out: number[]): void {
+  for (const x of xs) {
+    const shifted = x + 1;
+    const squared = shifted * shifted;
+    out.push(squared + shifted);
+  }
+  audit(xs);
+}
+--- loop_temp_unused.ts
+function loopTempUnused(xs: number[], out: number[]): void {
+  for (const x of xs) {
+    const constant = 1;
+    out.push(constant);
+  }
+  audit(xs);
+}
+--- loop_temp_rebind_iter.ts
+function loopTempRebindIter(xs: number[], out: number[]): void {
+  for (let x of xs) {
+    x = x + 1;
+    out.push(x);
+  }
+  audit(xs);
+}
+--- loop_unused_effect.ts
+function loopUnusedEffect(xs: number[], out: number[]): void {
+  for (const unused of xs) {
+    out.push(1);
+  }
+  audit(xs);
+}
+--- direct_unused_effect.ts
+function directUnusedEffect(out: number[]): void {
+  out.push(1);
+  audit(out);
+}
+--- loop_untyped_push_square.js
+function loopUntypedPushSquare(xs, out) {
+  for (const x of xs) {
+    out.push(x * x);
+  }
+  audit(xs);
+}

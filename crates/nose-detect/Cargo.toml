@@ -9,6 +9,7 @@ rust-version.workspace = true
 nose-il = { workspace = true }
 nose-semantics = { workspace = true }
 nose-normalize = { workspace = true }
+memchr = { workspace = true }
 rustc-hash = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true }

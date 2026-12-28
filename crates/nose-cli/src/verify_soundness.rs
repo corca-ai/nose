@@ -1,7 +1,10 @@
 use crate::verify_collect::VerifyRec;
 use std::collections::HashMap;
 
-#[derive(Debug, PartialEq, Eq)]
+mod exact_pairs;
+pub(super) use exact_pairs::ExactPairs;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SoundnessDisagreement {
     pub(super) a: String,
     pub(super) b: String,
@@ -260,7 +263,7 @@ mod tests {
     use nose_il::{DomainEvidence, Lang, NodeId};
     use nose_normalize::{Behavior, UnitExit, Value};
 
-    fn behavior(value: Value) -> Vec<Behavior> {
+    pub(super) fn behavior(value: Value) -> Vec<Behavior> {
         vec![Behavior {
             ret: value,
             effects: Vec::new(),
@@ -268,7 +271,7 @@ mod tests {
         }]
     }
 
-    fn rec(
+    pub(super) fn rec(
         loc: &str,
         fp: &[u64],
         beh: Vec<Behavior>,

@@ -8,7 +8,14 @@ use crate::span::{FileId, FileMeta, Span};
 use crate::unit::Unit;
 use serde::{Deserialize, Serialize};
 
+mod captures;
+mod chains;
+mod contents;
 mod evidence_index;
+mod waiting;
+mod walk;
+pub use captures::{Capture, Variable};
+pub use contents::{IlContents, Remarks};
 use evidence_index::EvidenceIndex;
 mod evidence_edit;
 pub use evidence_edit::EvidenceEdit;
@@ -37,12 +44,15 @@ pub struct Il {
     unique_parent_index: std::sync::OnceLock<Vec<Option<NodeId>>>,
     /// Lazy byte-span → node-ids index (see [`Il::nodes_spanning`]).
     #[serde(skip)]
-    span_index: std::sync::OnceLock<rustc_hash::FxHashMap<(u32, u32), Vec<u32>>>,
+    span_index: std::sync::OnceLock<chains::Chains<(u32, u32)>>,
     /// Lazy nearest-scope → assign-node-ids index (see [`Il::assigns_in_scope`]).
     /// Keyed by the scope's node id (+1, with `0` for module level), each bucket
     /// in arena order. Invalidated alongside `scope_index`.
     #[serde(skip)]
     assign_scope_index: std::sync::OnceLock<rustc_hash::FxHashMap<u32, Vec<NodeId>>>,
+    /// The same by the name of the target (see [`Il::assigns_binding_name`]).
+    #[serde(skip)]
+    assign_name_index: std::sync::OnceLock<scope_index::AssignNameIndex>,
     /// Lazy canonical-id → parameter-node index (see [`Il::params_with_cid`]).
     /// Used by the synthetic/no-source-scope fallback without a per-reference
     /// arena walk.
@@ -53,37 +63,13 @@ pub struct Il {
     /// complete without per-reference subtree walks.
     #[serde(skip)]
     scope_binding_index: std::sync::OnceLock<scope_index::ScopeBindingIndex>,
-    /// Lazy evidence lookup index (see [`Il::evidence_anchored_at`]). Appends to
-    /// `evidence` through `push_evidence` are picked up incrementally; editing
-    /// existing records invalidates the index automatically. Never serialized.
+    /// Lazy file → defined names index (see [`Il::defined_names`]).
     #[serde(skip)]
-    evidence_index: std::sync::RwLock<Option<EvidenceIndex>>,
-}
-
-/// Arena contents. Mutable access through [`Il`] invalidates all derived indexes.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct IlContents {
-    pub nodes: Vec<Node>,
-    pub edges: Vec<NodeId>,
-    pub root: NodeId,
-    pub file: FileId,
-    pub meta: FileMeta,
-    pub units: Vec<Unit>,
-    /// `cid_names[cid]` is the original identifier name a canonical id came from,
-    /// for human-readable reports. Empty before alpha-renaming.
-    pub cid_names: Vec<Symbol>,
-    /// Byte ranges (start, end) of units dropped by inline `// nose-ignore`. Set at
-    /// lowering; consulted by the contiguous channel so suppressed code is excluded
-    /// there too (the structural channel excludes it by dropping the unit). Not
-    /// preserved across normalization (which rebuilds the arena) — only the raw IL
-    /// carries it, which is what the contiguous channel reads.
-    #[serde(default)]
-    pub suppressed: Vec<(u32, u32)>,
-    /// Pack-facing semantic evidence records keyed by stable source anchors.
-    /// Source-origin and parameter-domain proof is stored here directly; exact
-    /// consumers must not use side-table mirrors as alternate proof channels.
-    #[serde(default)]
-    pub evidence: Vec<EvidenceRecord>,
+    defined_name_index: std::sync::OnceLock<rustc_hash::FxHashMap<u32, scope_index::DefinedNames>>,
+    /// Lazy evidence lookup index (see [`Il::evidence_anchored_at`]). `push_evidence`
+    /// extends it; any other edit of `evidence` drops it. Never serialized.
+    #[serde(skip)]
+    evidence_index: std::sync::OnceLock<EvidenceIndex>,
 }
 
 impl std::ops::Deref for Il {
@@ -111,9 +97,11 @@ impl Clone for Il {
             unique_parent_index: std::sync::OnceLock::new(),
             span_index: std::sync::OnceLock::new(),
             assign_scope_index: std::sync::OnceLock::new(),
+            assign_name_index: std::sync::OnceLock::new(),
             param_cid_index: std::sync::OnceLock::new(),
             scope_binding_index: std::sync::OnceLock::new(),
-            evidence_index: std::sync::RwLock::new(None),
+            defined_name_index: std::sync::OnceLock::new(),
+            evidence_index: std::sync::OnceLock::new(),
         }
     }
 }
@@ -140,15 +128,21 @@ impl Il {
                 cid_names,
                 suppressed: Vec::new(),
                 evidence: Vec::new(),
+                unread: Vec::new(),
+                global_names: Vec::new(),
+                name_scopes: Vec::new(),
+                captures: Vec::new(),
             },
             scope_index: std::sync::OnceLock::new(),
             scope_parent_index: std::sync::OnceLock::new(),
             unique_parent_index: std::sync::OnceLock::new(),
             span_index: std::sync::OnceLock::new(),
             assign_scope_index: std::sync::OnceLock::new(),
+            assign_name_index: std::sync::OnceLock::new(),
             param_cid_index: std::sync::OnceLock::new(),
             scope_binding_index: std::sync::OnceLock::new(),
-            evidence_index: std::sync::RwLock::new(None),
+            defined_name_index: std::sync::OnceLock::new(),
+            evidence_index: std::sync::OnceLock::new(),
         }
     }
 
@@ -161,32 +155,55 @@ impl Il {
         self.unique_parent_index.take();
         self.span_index.take();
         self.assign_scope_index.take();
+        self.assign_name_index.take();
         self.param_cid_index.take();
         self.scope_binding_index.take();
-        self.invalidate_evidence_index();
+        self.defined_name_index.take();
+        self.evidence_index.take();
         &mut self.contents
+    }
+
+    /// Edit what the file says beside its nodes. No index depends on it.
+    pub fn remarks_mut(&mut self) -> Remarks<'_> {
+        Remarks {
+            suppressed: &mut self.contents.suppressed,
+            unread: &mut self.contents.unread,
+            global_names: &mut self.contents.global_names,
+            name_scopes: &mut self.contents.name_scopes,
+        }
     }
 
     /// Edit evidence without invalidating unrelated arena indexes.
     pub fn evidence_mut(&mut self) -> &mut Vec<EvidenceRecord> {
-        self.invalidate_evidence_index();
+        self.evidence_index.take();
         &mut self.contents.evidence
     }
 
     /// Edit one record without rebuilding lookups when its id and anchor stay
     /// unchanged. Prefer this for status, provenance, and dependency updates.
     pub fn evidence_record_mut(&mut self, index: usize) -> EvidenceEdit<'_> {
-        EvidenceEdit::new(
-            &mut self.contents.evidence[index],
-            self.evidence_index
-                .get_mut()
-                .expect("evidence index lock poisoned"),
-        )
+        EvidenceEdit::new(&mut self.contents.evidence[index], &mut self.evidence_index)
     }
 
     /// Append a record while preserving the incrementally extended evidence index.
     pub fn push_evidence(&mut self, record: EvidenceRecord) {
+        if let Some(index) = self.evidence_index.get_mut() {
+            index.push(&record);
+        }
         self.contents.evidence.push(record);
+    }
+
+    /// Take over what `old`, whose arena this one replaces, knows about the source, with the
+    /// lookups for its evidence.
+    pub fn take_over(&mut self, old: Il) {
+        let known = old.contents;
+        self.evidence_index = old.evidence_index;
+        self.contents.evidence = known.evidence;
+        self.contents.unread = known.unread;
+        self.contents.global_names = known.global_names;
+        self.contents.name_scopes = known.name_scopes;
+        self.contents.cid_names = known.cid_names;
+        self.contents.captures = known.captures;
     }
 
     pub fn into_contents(self) -> IlContents {
@@ -254,14 +271,37 @@ impl Il {
     }
 
     pub fn span_inside_local_scope(&self, span: Span) -> bool {
-        self.nodes.iter().any(|node| {
-            matches!(
-                node.kind,
-                NodeKind::Block | NodeKind::Func | NodeKind::Lambda
-            ) && node.span.file == span.file
+        let whole = self.statement_of_many(span);
+        self.nodes.iter().enumerate().any(|(at, node)| {
+            Some(NodeId(at as u32)) != whole
+                && matches!(
+                    node.kind,
+                    NodeKind::Block | NodeKind::Func | NodeKind::Lambda
+                )
+                && node.span.file == span.file
                 && node.span.start_byte <= span.start_byte
                 && span.end_byte <= node.span.end_byte
                 && (node.span.start_byte < span.start_byte || span.end_byte < node.span.end_byte)
+        })
+    }
+
+    /// The block at the top of the file that stands for one statement with several assignments
+    /// around `span`, such as `from a import b, c`.
+    fn statement_of_many(&self, span: Span) -> Option<NodeId> {
+        // Rust lowers it to a sequence, so a block there is one of its own.
+        if self.meta.lang == crate::Lang::Rust {
+            return None;
+        }
+        let mut statements = self.children(self.root).iter().copied();
+        statements.find(|&block| {
+            let around = self.node(block).span;
+            let assigns = |&kid: &NodeId| self.kind(kid) == NodeKind::Assign;
+            self.kind(block) == NodeKind::Block
+                && around.file == span.file
+                && around.start_byte <= span.start_byte
+                && span.end_byte <= around.end_byte
+                && self.children(block).iter().all(assigns)
+                && !self.units.iter().any(|unit| unit.root == block)
         })
     }
 
@@ -317,7 +357,7 @@ impl Il {
             return id;
         }
         let id = EvidenceId(self.evidence.len() as u32);
-        self.contents.evidence.push(EvidenceRecord::new(
+        self.push_evidence(EvidenceRecord::new(
             id,
             anchor,
             kind,
@@ -365,22 +405,16 @@ impl Il {
         if record.dependencies.is_empty() {
             return true;
         }
-        self.with_evidence_index(|index| index.deps_walk(&self.evidence, &record.dependencies))
+        self.evidence_index()
+            .deps_walk(&self.evidence, &record.dependencies)
     }
 
     /// Evidence records whose anchor sits exactly at `span` (all anchor kinds
     /// match by exact span equality). Backed by the lazy evidence index, so a
     /// caller no longer pays a full `evidence` pass per query.
     pub fn evidence_anchored_at(&self, span: Span) -> impl Iterator<Item = &EvidenceRecord> {
-        let indices = self.with_evidence_index(|index| {
-            index
-                .by_anchor_span
-                .get(&(span.file.0, span.start_byte, span.end_byte))
-                .cloned()
-                .unwrap_or_default()
-        });
-        indices
-            .into_iter()
+        self.evidence_index()
+            .at_span(span)
             .map(move |idx| &self.evidence[idx as usize])
     }
 
@@ -391,22 +425,14 @@ impl Il {
     /// immutability discipline (see the `span_index` field).
     pub fn nodes_spanning(&self, span: Span) -> impl Iterator<Item = NodeId> + '_ {
         let index = self.span_index.get_or_init(|| {
-            let mut by_bytes: rustc_hash::FxHashMap<(u32, u32), Vec<u32>> =
-                rustc_hash::FxHashMap::default();
-            for (idx, node) in self.nodes.iter().enumerate() {
-                by_bytes
-                    .entry((node.span.start_byte, node.span.end_byte))
-                    .or_default()
-                    .push(idx as u32);
+            let mut by_bytes = chains::Chains::default();
+            by_bytes.reserve(self.nodes.len());
+            for node in &self.nodes {
+                by_bytes.push((node.span.start_byte, node.span.end_byte));
             }
             by_bytes
         });
-        index
-            .get(&(span.start_byte, span.end_byte))
-            .map(|ids| ids.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .map(|&idx| NodeId(idx))
+        index.of(&(span.start_byte, span.end_byte)).map(NodeId)
     }
 
     /// Indices into [`IlContents::evidence`] for records whose anchor sits exactly at
@@ -414,13 +440,7 @@ impl Il {
     /// [`Il::evidence_anchored_at`] (returning indices lets a caller re-borrow
     /// `evidence` mutably while walking the bucket).
     pub fn evidence_indices_anchored_at(&self, span: Span) -> Vec<u32> {
-        self.with_evidence_index(|index| {
-            index
-                .by_anchor_span
-                .get(&(span.file.0, span.start_byte, span.end_byte))
-                .cloned()
-                .unwrap_or_default()
-        })
+        self.evidence_index().at_span(span).collect()
     }
 
     /// Evidence records with an [`EvidenceAnchor::Binding`] anchor carrying this
@@ -430,54 +450,16 @@ impl Il {
         &self,
         local_hash: u64,
     ) -> impl Iterator<Item = &EvidenceRecord> {
-        let indices = self.with_evidence_index(|index| {
-            index
-                .by_binding_hash
-                .get(&local_hash)
-                .cloned()
-                .unwrap_or_default()
-        });
+        let indices = self.evidence_index().by_binding_hash.get(&local_hash);
         indices
             .into_iter()
-            .map(move |idx| &self.evidence[idx as usize])
+            .flatten()
+            .map(move |&idx| &self.evidence[idx as usize])
     }
 
-    /// Drop the lazy evidence index. Appends are picked up automatically,
-    /// removals trigger a rebuild, and `status`/`dependencies` are read live —
-    /// call this only after rewriting a record's `anchor` or `id` in place.
-    pub fn invalidate_evidence_index(&mut self) {
-        *self
-            .evidence_index
-            .write()
-            .expect("evidence index lock poisoned") = None;
-    }
-
-    fn with_evidence_index<T>(&self, read: impl FnOnce(&EvidenceIndex) -> T) -> T {
-        {
-            let guard = self
-                .evidence_index
-                .read()
-                .expect("evidence index lock poisoned");
-            if let Some(index) = guard.as_ref() {
-                if index.indexed_len == self.evidence.len() && index.prefix_intact(&self.evidence) {
-                    return read(index);
-                }
-            }
-        }
-        let mut guard = self
-            .evidence_index
-            .write()
-            .expect("evidence index lock poisoned");
-        let index = guard.get_or_insert_with(EvidenceIndex::default);
-        if index.indexed_len > self.evidence.len() || !index.prefix_intact(&self.evidence) {
-            // Records were removed or the prefix was rewritten (e.g. a `retain`
-            // or `clear` + re-push); indices are stale — rebuild.
-            *index = EvidenceIndex::default();
-        }
-        if index.indexed_len != self.evidence.len() {
-            index.extend_from(&self.evidence);
-        }
-        read(index)
+    fn evidence_index(&self) -> &EvidenceIndex {
+        self.evidence_index
+            .get_or_init(|| EvidenceIndex::of(&self.evidence))
     }
 
     /// Render a subtree as an s-expression (used by `nose il --format sexpr`).
@@ -522,25 +504,5 @@ impl Il {
             }
         }
         Ok(())
-    }
-}
-
-impl IlContents {
-    #[inline]
-    pub fn node(&self, id: NodeId) -> &Node {
-        &self.nodes[id.0 as usize]
-    }
-
-    #[inline]
-    pub fn kind(&self, id: NodeId) -> NodeKind {
-        self.nodes[id.0 as usize].kind
-    }
-
-    /// The child node ids of `id`, in order.
-    #[inline]
-    pub fn children(&self, id: NodeId) -> &[NodeId] {
-        let n = &self.nodes[id.0 as usize];
-        let s = n.child_start as usize;
-        &self.edges[s..s + n.child_len as usize]
     }
 }

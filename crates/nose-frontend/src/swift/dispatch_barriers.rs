@@ -15,9 +15,14 @@ pub(super) fn record_nil_literal_conformance(
 }
 
 pub(super) fn swift_source_mentions_identifier(source: &str, expected: &str) -> bool {
-    source
-        .split(|ch: char| !(ch == '_' || ch.is_ascii_alphanumeric()))
-        .any(|token| token == expected)
+    let is_word = |byte: &u8| *byte == b'_' || byte.is_ascii_alphanumeric();
+    source.match_indices(expected).any(|(start, _)| {
+        let (before, after) = (
+            &source.as_bytes()[..start],
+            &source.as_bytes()[start + expected.len()..],
+        );
+        !before.last().is_some_and(is_word) && !after.first().is_some_and(is_word)
+    })
 }
 
 pub(super) fn record_compact_map_dispatch_barrier(lo: &mut Lowering, node: TsNode) {
@@ -82,9 +87,8 @@ fn swift_all_satisfy_dispatch_may_overlap(lo: &Lowering, root: TsNode) -> bool {
 }
 
 fn swift_declaration_name_matches(lo: &Lowering, node: TsNode, expected: &str) -> bool {
-    let mut cursor = node.walk();
     let matches = node
-        .children_by_field_name("name", &mut cursor)
+        .children_by_field_name("name")
         .any(|name| swift_source_mentions_identifier(lo.text(name), expected));
     matches
 }
@@ -112,9 +116,8 @@ fn swift_all_satisfy_function_accepts_unary_predicate(function: TsNode) -> bool 
         // an unparenthesized function input is likewise unary.
         return true;
     }
-    let mut cursor = callback_parameters.walk();
     callback_parameters
-        .children_by_field_name("element", &mut cursor)
+        .children_by_field_name("element")
         .count()
         == 1
 }

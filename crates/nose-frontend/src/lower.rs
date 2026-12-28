@@ -27,7 +27,10 @@ pub(crate) const PROTOCOL_BOUNDARY_TAGS: &[&str] = &[
     "throwing_closure",
     "throwing_function",
     "try",
+    "try!",
+    "try?",
     "yield",
+    "yield_from",
 ];
 
 /// Raw surfaces that are intentionally retained as non-runtime syntax/preprocessor
@@ -35,7 +38,9 @@ pub(crate) const PROTOCOL_BOUNDARY_TAGS: &[&str] = &[
 /// not actionable lowering gaps.
 pub(crate) const INTENTIONAL_RAW_BOUNDARY_TAGS: &[&str] = &[
     "availability_condition",
+    "do_statement",
     "fallthrough_statement",
+    "generator_function",
     "js_default_parameter",
     "js_destructured_parameter",
     "js_non_plain_parameter",
@@ -47,11 +52,15 @@ pub(crate) const INTENTIONAL_RAW_BOUNDARY_TAGS: &[&str] = &[
     "ruby_non_plain_parameter",
     "ruby_splat_parameter",
     "ruby_trailing_comma_parameter",
+    "rust_guard_scope",
+    "rust_pattern_position",
     "swift_capture_list",
     "swift_cast_or_type_check",
     "swift_consume_expression",
+    "swift_custom_operator_order",
     "swift_force_unwrap",
     "swift_non_plain_parameter",
+    "switch_break",
 ];
 
 fn sequence_surface_domain(surface: SequenceSurfaceKind) -> Option<DomainEvidence> {
@@ -75,6 +84,8 @@ pub(crate) fn is_intentional_raw_boundary_tag(tag: &str) -> bool {
         || INTENTIONAL_RAW_BOUNDARY_TAGS.contains(&tag)
         || tag.starts_with("go_goto ")
         || tag.starts_with("go_label ")
+        || tag.starts_with("rust_labeled_break ")
+        || tag.starts_with("rust_labeled_continue ")
         || tag.starts_with("swift_labeled_break ")
         || tag.starts_with("swift_labeled_continue ")
         || tag.starts_with("swift_statement_label ")
@@ -141,29 +152,63 @@ use nose_semantics::{
     RUST_STDLIB_OPTION_PRODUCER_ID, RUST_STDLIB_RESULT_PRODUCER_ID, RUST_STDLIB_VEC_PRODUCER_ID,
     SWIFT_STDLIB_COLLECTION_FACTORY_PRODUCER_ID,
 };
-use tree_sitter::Node as TsNode;
 
+mod bound_places;
 mod builder;
+mod children;
 mod control_flow;
 mod core_semantic_evidence;
 mod evidence;
+mod exits;
 mod expr_helpers;
 mod file;
+mod flat_tree;
+mod global_names;
+mod import_bases;
 mod imports;
 mod library_api_evidence;
 mod library_api_post_lower;
+mod name_scopes;
+mod named_in_text;
+mod number_types;
+mod outer_names;
 mod parse;
 mod post_lower_evidence;
+mod precedence;
+mod python_binding;
+mod shadowing;
+mod suppression;
+mod switch;
 mod symbol_evidence;
+mod unread;
 
+pub(crate) use bound_places::{read_name, with_bound_places};
+pub(crate) use children::{
+    exit, first_expression, first_named_non_comment, last_named_non_comment, sequence,
+};
 pub(crate) use control_flow::{
-    c_style_for, combine_optional_conditions, fold_or_conditions, fold_switch_labels, if_stmt,
-    stmt_as_block, switch_to_if_chain, while_loop,
+    c_style_for, combine_optional_conditions, fold_or_conditions, if_stmt, stmt_as_block,
+    update_result, while_loop,
+};
+pub(crate) use exits::{
+    bind_exception, contains_unowned, do_while_loop, exception_handler, post_test_loop,
+    rethrow_block, HandlerClause,
 };
 pub(crate) use expr_helpers::*;
 pub(crate) use file::*;
+pub(crate) use flat_tree::{FlatTree, TsNode};
 pub(crate) use imports::*;
+pub(crate) use number_types::{has_exact_value, is_comparison, NumberUse};
+pub(crate) use outer_names::{
+    declared_names, is_outer_place, mark_outer_store, name_place, names_assigned_in, outer_place,
+    with_names, NameAt, NameUse, OuterNames, PatternUses,
+};
 pub(crate) use parse::*;
+pub(crate) use precedence::{group_operators, OperatorPart, Precedence};
+pub(crate) use shadowing::{with_scoped_names, NameRules, Scope};
+pub(crate) use switch::{
+    fold_switch_labels, switch_arms_to_if_chain, switch_to_if_chain, SwitchArm,
+};
 
 pub(crate) struct Unsigned32Alias {
     pub alias: String,
@@ -174,6 +219,8 @@ pub(crate) struct Unsigned32Alias {
 pub(crate) struct Lowering<'a> {
     pub b: IlBuilder,
     pub src: &'a [u8],
+    /// The same as text, if it is UTF-8 as a whole, so that no part has to be checked again.
+    src_text: Option<&'a str>,
     pub lang: Lang,
     pub interner: &'a Interner,
     pub language_core_provenance: EvidenceProvenance,
@@ -182,18 +229,50 @@ pub(crate) struct Lowering<'a> {
     pub evidence: Vec<EvidenceRecord>,
     pub domain_evidence_by_anchor:
         rustc_hash::FxHashMap<EvidenceAnchor, Vec<(DomainEvidence, EvidenceId)>>,
+    /// First record per (anchor, kind); lookups run per expression, so scanning
+    /// `evidence` for each is quadratic in file size.
+    evidence_by_subject: rustc_hash::FxHashMap<(EvidenceAnchor, EvidenceKind), EvidenceId>,
+    /// Records anchored to a binding, by the binding's name hash, in evidence order.
+    evidence_by_binding: rustc_hash::FxHashMap<u64, Vec<EvidenceId>>,
     pub type_domain_aliases: TypeDomainAliases,
     pub unsigned_32_aliases: Vec<Unsigned32Alias>,
-    /// Whether a JavaScript/TypeScript file contains a binding for a queried
-    /// static-global name. Global-symbol lowering asks the same question at
-    /// many source positions; caching the whole-file prescreen avoids
-    /// repeatedly rescanning large files that never bind that name.
-    pub js_file_binding_cache: std::cell::RefCell<rustc_hash::FxHashMap<Symbol, bool>>,
+    /// Answers to "is this static-global name shadowed here?" for a JavaScript/TypeScript file.
+    pub js_shadowing: crate::js_ts::JsShadowing,
+    /// The fields of each enclosing Java type, innermost last, so that a `this.f` needs neither
+    /// a walk to its type nor a scan of the type's members.
+    pub java_type_fields: Vec<crate::java::JavaFieldDomains>,
+    /// The names that a Java file declares, imports and assigns, read when a method needs them.
+    pub java_file_names: std::cell::OnceCell<Box<crate::java::JavaFileNames>>,
+    /// The bytes of the methods around the current place.
+    pub java_methods: Vec<std::ops::Range<usize>>,
+    /// The names that follow an `&` in a C file, read when it declares a global variable.
+    pub c_names_after_ampersand: std::cell::OnceCell<rustc_hash::FxHashSet<Symbol>>,
+    /// Constructor callees of a Java file that already have a class identity.
+    pub java_constructors: rustc_hash::FxHashSet<EvidenceAnchor>,
     /// Stack of `global`-declared names per enclosing function scope (Python). An
     /// assignment to a name on the top frame REBINDS the module binding, not a local —
     /// the frontend records that as a `ModuleRebind` source fact so the (otherwise
-    /// information-losing) IL can distinguish it from a local declaration (#302).
-    pub global_decls: Vec<rustc_hash::FxHashSet<Symbol>>,
+    /// information-losing) IL can distinguish it from a local declaration (#302). In other
+    /// languages the frame lists the names that the function assigns but does not declare.
+    pub global_decls: Vec<OuterNames>,
+    /// The names that the outermost function of [`with_outer_names`] assigns and declares.
+    pub name_uses: Vec<NameAt>,
+    /// What the names of the enclosing pattern stand for while its guard is lowered.
+    pub bound_places: rustc_hash::FxHashMap<Symbol, NodeId>,
+    /// The inner variables that hide an outer one which is still needed, by the position of the
+    /// name: how many such scopes are around it.
+    pub hiding_scopes: rustc_hash::FxHashMap<usize, usize>,
+    /// What the scan for names knows about the kinds of nodes.
+    pub(crate) name_kinds: shadowing::Kinds,
+    /// The Swift postfix chain (`a.b(c)`) that is being lowered: its first byte, and the id of
+    /// the node in it whose operator is applied to the whole chain instead.
+    pub(crate) postfix_chain: Option<(usize, Option<usize>)>,
+    /// The parameters and assigned names of a Python file, read for the first `except` clause.
+    pub python_variables: std::cell::OnceCell<rustc_hash::FxHashSet<Symbol>>,
+    /// Facts about the items of a Rust file, collected on first use.
+    pub rust_items: crate::rust::ItemIndex,
+    /// How many times enclosing desugarings lower the current operand.
+    pub operand_copies: u32,
 }
 
 impl<'a> Lowering<'a> {
@@ -203,6 +282,7 @@ impl<'a> Lowering<'a> {
         Lowering {
             b: IlBuilder::new(file),
             src,
+            src_text: std::str::from_utf8(src).ok(),
             lang,
             interner,
             language_core_provenance: builtin_evidence_provenance(core_pack_id, core_producer_id),
@@ -213,16 +293,50 @@ impl<'a> Lowering<'a> {
             units: Vec::new(),
             evidence: Vec::new(),
             domain_evidence_by_anchor: rustc_hash::FxHashMap::default(),
+            evidence_by_subject: rustc_hash::FxHashMap::default(),
+            evidence_by_binding: rustc_hash::FxHashMap::default(),
             type_domain_aliases: TypeDomainAliases::default(),
             unsigned_32_aliases: Vec::new(),
-            js_file_binding_cache: std::cell::RefCell::new(rustc_hash::FxHashMap::default()),
+            js_shadowing: crate::js_ts::JsShadowing::default(),
+            java_type_fields: Vec::new(),
+            java_file_names: std::cell::OnceCell::new(),
+            java_methods: Vec::new(),
+            c_names_after_ampersand: std::cell::OnceCell::new(),
+            java_constructors: rustc_hash::FxHashSet::default(),
             global_decls: Vec::new(),
+            name_uses: Vec::new(),
+            bound_places: rustc_hash::FxHashMap::default(),
+            hiding_scopes: rustc_hash::FxHashMap::default(),
+            name_kinds: shadowing::Kinds::default(),
+            postfix_chain: None,
+            python_variables: std::cell::OnceCell::new(),
+            rust_items: crate::rust::ItemIndex::default(),
+            operand_copies: 1,
         }
     }
 
     /// Source text covered by a CST node.
     pub(crate) fn text(&self, n: TsNode) -> &'a str {
-        n.utf8_text(self.src).unwrap_or("")
+        match self.src_text {
+            Some(text) => text.get(n.byte_range()).unwrap_or(""),
+            None => n.utf8_text(self.src).unwrap_or(""),
+        }
+    }
+
+    /// Source text of a byte range. In a file that is not UTF-8, each byte that does not decode is
+    /// spelled out, so that two different values stay different.
+    pub(crate) fn exact_text(&self, range: std::ops::Range<usize>) -> &'a str {
+        let bytes = self.src.get(range).unwrap_or_default();
+        std::str::from_utf8(bytes).unwrap_or_else(|_| {
+            let mut text = String::new();
+            for chunk in bytes.utf8_chunks() {
+                text.push_str(chunk.valid());
+                for byte in chunk.invalid() {
+                    text.push_str(&format!("\u{fffd}{byte:02x}"));
+                }
+            }
+            self.interner.resolve(self.interner.intern(&text))
+        })
     }
 
     pub(crate) fn sym(&self, s: &str) -> Symbol {
@@ -231,15 +345,7 @@ impl<'a> Lowering<'a> {
 
     /// Build a [`Span`] from a CST node (1-based inclusive lines).
     pub(crate) fn span(&self, n: TsNode) -> Span {
-        let start_line = n.start_position().row as u32 + 1;
-        // A node whose text ends in a newline "ends" at column 0 of the NEXT
-        // row; counting that row would over-claim a line past the node's
-        // content (and, for file-spanning units, past EOF — see #419).
-        let end_pos = n.end_position();
-        let mut end_line = end_pos.row as u32 + 1;
-        if end_pos.column == 0 && end_line > start_line {
-            end_line -= 1;
-        }
+        let (start_line, end_line) = n.lines();
         Span::new(
             self.b.file(),
             n.start_byte() as u32,

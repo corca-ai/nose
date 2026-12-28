@@ -10,6 +10,7 @@
 //! Deterministic by construction: fixed hash (FNV-1a), fixed permutation seeds, sorted/dedup'd
 //! sets, and candidate pairs accumulated into an ordered set.
 
+use crate::norm;
 use crate::unit::Unit;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -41,18 +42,16 @@ fn fnv1a_chars(chars: &[char]) -> u64 {
     h
 }
 
-fn char_ngram_hashes(norm: &str, n: usize) -> Vec<u64> {
+fn winnow_gram_hashes(norm: &str) -> Vec<u64> {
     let chars: Vec<char> = norm.chars().collect();
-    if chars.len() < n {
+    if chars.len() < WINNOW_K {
         return if chars.is_empty() {
             Vec::new()
         } else {
             vec![fnv1a_chars(&chars)]
         };
     }
-    (0..=chars.len() - n)
-        .map(|i| fnv1a_chars(&chars[i..i + n]))
-        .collect()
+    chars.windows(WINNOW_K).map(fnv1a_chars).collect()
 }
 
 /// Deterministic LCG (no global RNG state) used to derive MinHash permutation coefficients.
@@ -95,7 +94,8 @@ pub struct Fingerprint {
 
 impl Fingerprint {
     pub fn of(unit: &Unit) -> Fingerprint {
-        let mut shingles: Vec<u64> = char_ngram_hashes(&unit.norm, unit.gram);
+        let chars: Vec<char> = unit.norm.chars().collect();
+        let mut shingles: Vec<u64> = norm::gram_slices(&chars).map(fnv1a_chars).collect();
         shingles.sort_unstable();
         shingles.dedup();
         let minhash = minhash_sig(&shingles);
@@ -105,6 +105,18 @@ impl Fingerprint {
             minhash,
             winnow,
         }
+    }
+}
+
+/// `x % MERSENNE` for `x` below `2^122`, without a 128-bit division: `2^61` leaves 1, so the
+/// bits above 61 count as they are.
+fn mod_mersenne(x: u128) -> u64 {
+    let sum = (x & MERSENNE) as u64 + (x >> 61) as u64;
+    let modulus = MERSENNE as u64;
+    if sum >= modulus {
+        sum - modulus
+    } else {
+        sum
     }
 }
 
@@ -120,7 +132,7 @@ fn minhash_sig(shingles: &[u64]) -> Vec<u64> {
                     .iter()
                     .map(|&h| {
                         let h32 = (h & 0xffff_ffff) as u128;
-                        ((a.wrapping_mul(h32) + b) % MERSENNE) as u64
+                        mod_mersenne(a * h32 + b)
                     })
                     .min()
                     .unwrap_or(0)
@@ -132,7 +144,7 @@ fn minhash_sig(shingles: &[u64]) -> Vec<u64> {
 /// Winnowing (Schleimer/Wilkerson/Aiken): rightmost minimum in each window of `WINNOW_W`
 /// consecutive char-`WINNOW_K`-gram hashes.
 fn winnow(norm: &str) -> Vec<u64> {
-    let grams = char_ngram_hashes(norm, WINNOW_K);
+    let grams = winnow_gram_hashes(norm);
     if grams.is_empty() {
         return Vec::new();
     }
@@ -214,6 +226,9 @@ pub fn minhash_est(a: &[u64], b: &[u64]) -> f64 {
 
 /// Generate candidate pairs sub-quadratically: union of MinHash-LSH buckets (resemblance) and
 /// the winnowing inverted index (shared-span / small-in-large). Returns ordered unique pairs.
+///
+/// A bucket with many members does not pair them all, but `spanning_pairs` still connects
+/// them: a passage must not disappear from the report because more copies of it exist.
 pub fn candidate_pairs(fps: &[Fingerprint]) -> Vec<(usize, usize)> {
     let mut pairs: FxHashSet<(usize, usize)> = FxHashSet::default();
     let bands = NUM_PERM / LSH_ROWS;
@@ -238,19 +253,16 @@ pub fn candidate_pairs(fps: &[Fingerprint]) -> Vec<(usize, usize)> {
         }
     }
     for members in buckets.values() {
-        if members.len() < 2 || members.len() > stop_df {
-            continue;
-        }
-        for a in 0..members.len() {
-            for b in a + 1..members.len() {
-                pairs.insert(order(members[a], members[b]));
-            }
+        if members.len() > stop_df {
+            pairs.extend(spanning_pairs(members, fps));
+        } else {
+            pairs.extend(all_pairs(members));
         }
     }
 
     // Winnowing inverted index: any two units sharing a fingerprint are span candidates.
-    // Stop-shingle guard: drop fingerprints whose document frequency exceeds a small fraction of
-    // the corpus — these are ubiquitous boilerplate grams that otherwise flood candidates with
+    // Stop-shingle guard: fingerprints whose document frequency exceeds a small fraction of
+    // the corpus are ubiquitous boilerplate grams that otherwise flood candidates with
     // near-zero-similarity pairs (the survey's boilerplate failure mode).
     let mut winv: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
     for (idx, fp) in fps.iter().enumerate() {
@@ -262,26 +274,57 @@ pub fn candidate_pairs(fps: &[Fingerprint]) -> Vec<(usize, usize)> {
     // 5-gram is weak evidence and floods candidates with near-zero-similarity pairs; a real
     // partial/contained overlap shares many fingerprints.
     const WINNOW_MIN_SHARED: u32 = 3;
-    let mut shared: FxHashMap<(usize, usize), u32> = FxHashMap::default();
+    // Ubiquitous fingerprints say little one by one, so they count only where they make up this
+    // share of the smaller unit, which any accepted relation far exceeds.
+    const WINNOW_COMMON_SHARE: usize = 4;
+    let mut shared: FxHashMap<(usize, usize), (u32, u32)> = FxHashMap::default();
     for members in winv.values() {
-        if members.len() < 2 || members.len() > stop_df {
-            continue;
-        }
-        for a in 0..members.len() {
-            for b in a + 1..members.len() {
-                *shared.entry(order(members[a], members[b])).or_default() += 1;
+        if members.len() > stop_df {
+            for pair in spanning_pairs(members, fps) {
+                shared.entry(pair).or_default().1 += 1;
+            }
+        } else {
+            for pair in all_pairs(members) {
+                shared.entry(pair).or_default().0 += 1;
             }
         }
     }
-    for (pair, c) in shared {
-        if c >= WINNOW_MIN_SHARED {
-            pairs.insert(pair);
+    for ((a, b), (rare, common)) in shared {
+        let smaller = fps[a].winnow.len().min(fps[b].winnow.len());
+        let is_large_share =
+            common > 0 && (rare + common) as usize * WINNOW_COMMON_SHARE >= smaller;
+        if rare >= WINNOW_MIN_SHARED || is_large_share {
+            pairs.insert((a, b));
         }
     }
 
     let mut pairs: Vec<_> = pairs.into_iter().collect();
     pairs.sort_unstable();
     pairs
+}
+
+fn all_pairs(members: &[usize]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    members
+        .iter()
+        .enumerate()
+        .flat_map(|(at, &a)| members[at + 1..].iter().map(move |&b| order(a, b)))
+}
+
+/// A number of pairs linear in the members that still connects them all: each with its
+/// neighbor, and each with the smallest, which is the one that the others may contain.
+fn spanning_pairs<'a>(
+    members: &'a [usize],
+    fps: &[Fingerprint],
+) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let smallest = members.iter().min_by_key(|&&m| (fps[m].winnow.len(), m));
+    let star = smallest.into_iter().flat_map(move |&center| {
+        let others = members.iter().filter(move |&&m| m != center);
+        others.map(move |&m| order(center, m))
+    });
+    let chain = members.windows(2).map(|pair| order(pair[0], pair[1]));
+    // A pair that is in both would count twice.
+    let is_in_star = move |&(a, b): &(usize, usize)| smallest.is_some_and(|&m| m == a || m == b);
+    star.chain(chain.filter(move |pair| !is_in_star(pair)))
 }
 
 fn order(a: usize, b: usize) -> (usize, usize) {
@@ -300,6 +343,21 @@ mod tests {
     fn fp(text: &str) -> Fingerprint {
         let u = split_units("t.md", text);
         Fingerprint::of(&u[0])
+    }
+
+    #[test]
+    fn the_folded_remainder_is_the_divided_one() {
+        let m = MERSENNE;
+        let largest = (m - 1) * u128::from(u32::MAX) + m - 1;
+        for x in [0, 1, m - 1, m, m + 1, 2 * m - 1, 2 * m, 2 * m + 1, largest] {
+            assert_eq!(u128::from(mod_mersenne(x)), x % m, "{x}");
+        }
+        for (a, b) in minhash_coeffs() {
+            for h in [0, 1, 0x8000_0000, u32::MAX] {
+                let x = a * u128::from(h) + b;
+                assert_eq!(u128::from(mod_mersenne(x)), x % m, "{x}");
+            }
+        }
     }
 
     #[test]

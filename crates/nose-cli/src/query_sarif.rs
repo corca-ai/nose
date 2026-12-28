@@ -1,6 +1,7 @@
 use anyhow::Result;
 
 use crate::baseline;
+use crate::path_utils::file_uri;
 use crate::query_opportunities::family_hint;
 use crate::report_text::plural;
 
@@ -20,7 +21,7 @@ pub(crate) fn refactor_sarif(
     let phys = |l: &nose_detect::Loc| {
         json!({
             "physicalLocation": {
-                "artifactLocation": { "uri": l.file },
+                "artifactLocation": { "uri": file_uri(&l.file) },
                 "region": { "startLine": l.start_line, "endLine": l.end_line }
             }
         })

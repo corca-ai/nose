@@ -78,6 +78,10 @@ pub struct RefactorFamily {
     #[doc(hidden)]
     #[serde(skip)]
     pub accepted_coverage: Vec<AcceptedCoverage>,
+    /// See [`Cover`](super::Cover).
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub cover: super::Cover,
     /// All-copies parameter count computed alongside `shared_lines` while source
     /// slices are already cached. Query rendering reuses it instead of reading
     /// and diffing every displayed family a second time.
@@ -164,6 +168,9 @@ impl RefactorFamily {
     ///   diff, yet these are real Type-4 clones — fall back to the structural estimate
     ///   `mean_lines × mean_score` so cross-language spread still ranks on its merits.
     ///
+    /// The helper has a signature and an end of its own, so two lines of what the copies share are
+    /// not saved. Without that, a constructor of three lines in many classes comes first.
+    ///
     /// Two cleanliness factors scale the result: a **parameter penalty** (each varying
     /// spot widens the helper signature) and, for same-language families, **tightness**
     /// — the fraction of each copy that is invariant (`shared_lines / rep_lines`).
@@ -171,6 +178,7 @@ impl RefactorFamily {
     /// (extract a 22-line helper and leave 360 unique lines at every site — barely a
     /// dedup); absolute shared lines alone can't tell them apart.
     pub fn extractability(&self) -> f64 {
+        const HELPER_LINES: f64 = 2.0;
         if self.languages == 1 && self.shared_lines == 0 {
             return 0.0;
         }
@@ -189,7 +197,10 @@ impl RefactorFamily {
                 .first()
                 .map_or(self.mean_lines, span_lines)
                 .max(1) as f64;
-            (self.shared_weight, (self.shared_weight / rep).min(1.0))
+            (
+                (self.shared_weight - HELPER_LINES).max(0.0),
+                (self.shared_weight / rep).min(1.0),
+            )
         };
         // Each extra parameter makes the helper's signature wider and the call sites
         // noisier; 1–2 is clean, a dozen means the "shared" code is mostly scaffolding.
@@ -359,12 +370,13 @@ impl RefactorFamily {
 
     fn recommended_surface_base(&self) -> &'static str {
         let fragment_sites = self.locations.iter().filter(|l| l.is_fragment).count();
-        let all_generated = self.locations.iter().all(is_generated_loc);
+        // You don't refactor code a tool regenerates, but the family stays recoverable. A
+        // *partly* generated family is a real leak of hand-written logic into generated output.
+        if self.locations.iter().all(is_generated_loc) {
+            return "generated";
+        }
         let high_fanout = self.members >= 8;
-        if all_generated
-            || self.mean_lines <= 1
-            || (fragment_sites > 0 && high_fanout && self.mean_lines <= 3)
-        {
+        if self.mean_lines <= 1 || (fragment_sites > 0 && high_fanout && self.mean_lines <= 3) {
             return "hidden";
         }
         if fragment_sites == 0 {
@@ -442,7 +454,7 @@ impl RefactorFamily {
             "default" => 1.0,
             "divergence" => 0.35,
             "shallow" => 0.05,
-            "hidden" => 0.05,
+            "hidden" | "generated" => 0.05,
             "debug" => 0.02,
             _ => 1.0,
         }

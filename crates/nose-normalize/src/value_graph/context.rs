@@ -1,6 +1,7 @@
 //! File-level value-graph context and immutable module seeding.
 
 use super::inline::InlineCandidate;
+use super::inside::NodeFacts;
 use super::*;
 use nose_il::UnitKind;
 
@@ -16,7 +17,7 @@ use nose_il::UnitKind;
 /// builder boundaries.
 pub struct ValueFingerprintContext {
     module: ModuleSeedContext,
-    function_bindings: Vec<(Symbol, u64)>,
+    function_bindings: Vec<(Symbol, u64, NodeId)>,
     /// Per-file pure-inline candidates (see [`InlineCandidate`]);
     /// shared by every unit builder instead of rebuilding the registry per unit.
     inline_candidates: Vec<InlineCandidate>,
@@ -25,22 +26,20 @@ pub struct ValueFingerprintContext {
     /// with the same setting. Keep that second registry lazy because most files never
     /// need a change witness.
     witness_inline_candidates: OnceLock<Vec<InlineCandidate>>,
-    subtree_hashes: OnceLock<Vec<u64>>,
-    valued_subtree_hashes: OnceLock<Vec<u64>>,
+    facts: NodeFacts,
 }
 
 impl ValueFingerprintContext {
     pub fn new(il: &Il, interner: &Interner) -> Self {
         let module = ModuleSeedContext::new(il, interner);
-        let subtree_hashes = OnceLock::new();
-        let valued_subtree_hashes = OnceLock::new();
+        let facts = NodeFacts::default();
         let (function_bindings, inline_candidates) = {
             let mut b = Builder::new_with_local_scope_nodes(
                 il,
                 interner,
                 Cow::Borrowed(&module.local_scope),
             )
-            .with_shared_subtree_hashes(&subtree_hashes, &valued_subtree_hashes);
+            .with_shared_facts(&facts);
             b.seed_module_value_bindings_from_context(&module, None);
             (
                 b.collect_function_binding_hashes(),
@@ -52,8 +51,7 @@ impl ValueFingerprintContext {
             function_bindings,
             inline_candidates,
             witness_inline_candidates: OnceLock::new(),
-            subtree_hashes,
-            valued_subtree_hashes,
+            facts,
         }
     }
 }
@@ -82,9 +80,9 @@ impl ModuleSeedContext {
                 continue;
             };
             if let Some(&rhs) = il.children(stmt).get(1) {
-                let mut deps = FxHashSet::default();
-                collect_all_node_symbols_in_scope(il, rhs, &local_scope, &mut deps);
-                assignment_deps.insert(name, deps);
+                let nodes = il.below(rhs);
+                let deps = nodes.filter_map(|node| node_symbol_in_scope(il, node, &local_scope));
+                assignment_deps.insert(name, deps.collect());
             }
         }
 
@@ -144,11 +142,15 @@ impl ModuleSeedContext {
 
     fn collect_symbols_in_subtree(&self, il: &Il, node: NodeId) -> Vec<Symbol> {
         let mut symbols = Vec::new();
-        if let Some(symbol) = node_symbol_in_scope(il, node, &self.local_scope) {
-            symbols.push(symbol);
-        }
-        for &child in il.children(node) {
-            symbols.extend_from_slice(self.symbols_in_subtree(il, child));
+        let mut stack = vec![node];
+        while let Some(node) = stack.pop() {
+            // What is known below a node saves the walk there.
+            if let Some(known) = self.subtree_symbols[node.0 as usize].get() {
+                symbols.extend_from_slice(known);
+                continue;
+            }
+            symbols.extend(node_symbol_in_scope(il, node, &self.local_scope));
+            stack.extend(il.children(node));
         }
         symbols.sort_unstable();
         symbols.dedup();
@@ -189,7 +191,7 @@ impl ValueFingerprintContext {
                 interner,
                 Cow::Borrowed(&self.module.local_scope),
             )
-            .with_shared_subtree_hashes(&self.subtree_hashes, &self.valued_subtree_hashes);
+            .with_shared_facts(&self.facts);
             b.await_transparent = false;
             b.seed_module_value_bindings_from_context(&self.module, None);
             b.collect_inline_candidates()
@@ -198,6 +200,17 @@ impl ValueFingerprintContext {
 }
 
 impl<'a> Builder<'a> {
+    pub(super) fn for_context(
+        il: &'a Il,
+        interner: &'a Interner,
+        context: Option<&'a ValueFingerprintContext>,
+    ) -> Self {
+        match context {
+            Some(context) => Self::new_with_context(il, interner, context),
+            None => Self::new(il, interner),
+        }
+    }
+
     pub(super) fn new_with_context(
         il: &'a Il,
         interner: &'a Interner,
@@ -208,16 +221,11 @@ impl<'a> Builder<'a> {
             interner,
             Cow::Borrowed(&context.module.local_scope),
         )
-        .with_shared_subtree_hashes(&context.subtree_hashes, &context.valued_subtree_hashes)
+        .with_shared_facts(&context.facts)
     }
 
-    pub(super) fn with_shared_subtree_hashes(
-        mut self,
-        hashes: &'a OnceLock<Vec<u64>>,
-        valued: &'a OnceLock<Vec<u64>>,
-    ) -> Self {
-        self.shared_subtree_hashes = Some(hashes);
-        self.shared_valued_subtree_hashes = Some(valued);
+    fn with_shared_facts(mut self, facts: &'a NodeFacts) -> Self {
+        self.shared_facts = Some(facts);
         self
     }
 }
@@ -300,6 +308,9 @@ impl<'a> Builder<'a> {
             if required_bindings.is_some_and(|required| !required.contains(&name)) {
                 continue;
             }
+            if self.declares_no_value(kids[0], kids[1]) {
+                continue;
+            }
             let unit_defines_symbol = unit_symbols
                 .map(|symbols| symbols.contains(&name))
                 .unwrap_or_else(|| self.unit_defines_symbol(name));
@@ -315,6 +326,7 @@ impl<'a> Builder<'a> {
             if mutated {
                 continue;
             }
+            self.start_outside();
             let value = self.eval(kids[1], &env);
             let binding_domain =
                 nose_semantics::domain_evidence_for_binding_lhs(self.il, self.interner, kids[0]);
@@ -336,7 +348,7 @@ impl<'a> Builder<'a> {
             if let Payload::Cid(cid) = self.il.node(kids[0]).payload {
                 env.insert(cid, value);
             }
-            self.global_env.insert(name, value);
+            self.define_outside(name, value, stmt);
         }
     }
 
@@ -349,7 +361,7 @@ impl<'a> Builder<'a> {
         self.seed_function_binding_hashes(&bindings);
     }
 
-    fn collect_function_binding_hashes(&mut self) -> Vec<(Symbol, u64)> {
+    fn collect_function_binding_hashes(&mut self) -> Vec<(Symbol, u64, NodeId)> {
         let mut bindings = Vec::new();
         // Names rebound at module scope (`global name; name = ...`) — not content-keyable
         // for the same reason as decorated defs: the name's runtime value is not its `def`
@@ -380,16 +392,17 @@ impl<'a> Builder<'a> {
                 || self.pure_callable_shape(unit.root)
             {
                 let hash = self.valued_subtree_hash(unit.root);
-                bindings.push((name, hash));
+                bindings.push((name, hash, unit.root));
             }
         }
         bindings
     }
 
-    fn seed_function_binding_hashes(&mut self, bindings: &[(Symbol, u64)]) {
-        for &(name, hash) in bindings {
+    fn seed_function_binding_hashes(&mut self, bindings: &[(Symbol, u64, NodeId)]) {
+        for &(name, hash, function) in bindings {
             let value = self.mk(ValOp::Lambda(hash), vec![]);
-            self.global_env.insert(name, value);
+            self.start_outside();
+            self.define_outside(name, value, function);
         }
     }
 
@@ -426,6 +439,17 @@ impl<'a> Builder<'a> {
                 .children(node)
                 .iter()
                 .any(|&child| self.node_contains_cid(child, cid))
+    }
+
+    /// `var first int` names something whose value comes from elsewhere. The frontends fill
+    /// the missing value with an empty block, or with a null that covers the name; a null
+    /// that somebody wrote starts after it.
+    pub(in crate::value_graph) fn declares_no_value(&self, name: NodeId, value: NodeId) -> bool {
+        let start = |node: NodeId| self.il.node(node).span.start_byte;
+        match self.il.node(value).payload {
+            Payload::Lit(LitClass::Null) => start(value) <= start(name),
+            _ => self.il.kind(value) == NodeKind::Block && self.il.children(value).is_empty(),
+        }
     }
 
     pub(in crate::value_graph) fn immutable_binding_safe(

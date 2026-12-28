@@ -1,20 +1,10 @@
-use nose_il::{Il, NodeId, NodeKind, Payload};
+use nose_il::{Il, NodeId, NodeKind};
 use rustc_hash::FxHashSet;
 
-pub(crate) enum EmptyOrSingleChild {
-    Empty,
-    Single(NodeId),
-}
-
-pub(crate) fn empty_or_single_block_child(il: &Il, node: NodeId) -> Option<EmptyOrSingleChild> {
-    if il.kind(node) != NodeKind::Block {
-        return None;
-    }
-    match il.children(node) {
-        [] => Some(EmptyOrSingleChild::Empty),
-        [child] => Some(EmptyOrSingleChild::Single(*child)),
-        _ => None,
-    }
+/// The statements of a block that has one at most.
+pub(crate) fn empty_or_single_block_child(il: &Il, node: NodeId) -> Option<&[NodeId]> {
+    let statements = il.children(node);
+    (il.kind(node) == NodeKind::Block && statements.len() <= 1).then_some(statements)
 }
 
 pub(crate) fn if_branch_blocks(il: &Il, node: NodeId) -> Option<&[NodeId]> {
@@ -33,16 +23,7 @@ pub(crate) fn if_branch_blocks(il: &Il, node: NodeId) -> Option<&[NodeId]> {
 }
 
 pub(crate) fn node_mentions_any_cid(il: &Il, node: NodeId, cids: &FxHashSet<u32>) -> bool {
-    let mut pending = vec![node];
-    while let Some(node) = pending.pop() {
-        if let (NodeKind::Var, Payload::Cid(cid)) = (il.kind(node), il.node(node).payload) {
-            if cids.contains(&cid) {
-                return true;
-            }
-        }
-        pending.extend_from_slice(il.children(node));
-    }
-    false
+    il.variables_in(node).any(|cid| cids.contains(&cid))
 }
 
 pub(crate) fn local_nontrivial_assignment(il: &Il, node: NodeId) -> Option<(u32, NodeId)> {

@@ -1,63 +1,37 @@
 use super::*;
-use crate::tree_sitter_ext::last_named_child;
 
 pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     match node.kind() {
-        "identifier" | "type_identifier" | "scoped_identifier" => lo.var(lo.text(node), span),
+        "identifier" => lower_name(lo, node),
+        "type_identifier" | "scoped_identifier" => lo.var(lo.text(node), span),
         "this" => lo.var("this", span),
         "decimal_integer_literal"
         | "hex_integer_literal"
         | "octal_integer_literal"
-        | "binary_integer_literal" => {
-            let t = lo.text(node);
-            lo.int_lit(t.trim_end_matches(['L', 'l']), span)
-        }
+        | "binary_integer_literal" => lower_integer_literal(lo, node),
         "decimal_floating_point_literal" | "hex_floating_point_literal" => {
-            lo.float_lit(lo.text(node), span)
+            let text = lo.text(node);
+            match text.strip_suffix(['f', 'F']) {
+                Some(digits) => lo.single_float_lit(digits, span, java_is_converted(node)),
+                None => lo.float_lit(text.trim_end_matches(['d', 'D']), span),
+            }
         }
-        "string_literal" | "character_literal" | "text_block" => {
+        "string_literal" | "text_block" => {
             let t = lo.text(node);
             lo.str_lit(t, span)
         }
+        "character_literal" => lo.char_lit(lo.text(node), span),
         "true" => lo.add(NodeKind::Lit, Payload::LitBool(true), span, &[]),
         "false" => lo.add(NodeKind::Lit, Payload::LitBool(false), span, &[]),
         "null_literal" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]),
         "binary_expression" => lower_binary(lo, node),
         "unary_expression" => lower_unary(lo, node),
-        "assignment_expression" => {
-            let l = node
-                .child_by_field_name("left")
-                .map(|x| lower_expr(lo, x))
-                .unwrap_or_else(|| lo.empty_block(span));
-            // compound `x += y` → `x = x op y`
-            let opt = node
-                .child_by_field_name("operator")
-                .map(|o| lo.text(o))
-                .unwrap_or("=");
-            let r = node
-                .child_by_field_name("right")
-                .map(|x| lower_expr(lo, x))
-                .unwrap_or_else(|| lo.empty_block(span));
-            if opt.len() > 1 {
-                let l2 = node
-                    .child_by_field_name("left")
-                    .map(|x| lower_expr(lo, x))
-                    .unwrap_or_else(|| lo.empty_block(span));
-                // An unmapped compound operator (e.g. `>>>=`) keeps its own raw
-                // shape — dropping the operator would merge it with `x = y`.
-                let value = match common_bin_op(opt.trim_end_matches('=')) {
-                    Some(op) => lo.add(NodeKind::BinOp, Payload::Op(op), span, &[l2, r]),
-                    None if opt.trim_end_matches('=') == ">>>" => {
-                        lower_unsigned_shift_right(lo, span, l2, r)
-                    }
-                    None => lo.raw(&format!("compound_assignment {opt}"), span, &[l2, r]),
-                };
-                return lo.add(NodeKind::Assign, Payload::None, span, &[l, value]);
-            }
-            lo.add(NodeKind::Assign, Payload::None, span, &[l, r])
+        "assignment_expression" => lower_assignment(lo, node),
+        "update_expression" => {
+            let update = lower_update(lo, node);
+            crate::lower::update_result(lo, node, update)
         }
-        "update_expression" => lower_update(lo, node),
         "method_invocation" => lower_call(lo, node),
         "switch_expression" => lower_switch_expr(lo, node),
         "object_creation_expression" => lower_object_creation(lo, node),
@@ -93,25 +67,53 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
 fn lower_object_creation(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let mut kids = crate::lower::call_arguments(lo, node, lower_expr);
+    let body = Lowering::named_children(node)
+        .into_iter()
+        .find(|child| child.kind() == "class_body");
     // Locally-bound anonymous objects are reusable behavior objects (visitors/recorders).
     // Expanding inline callback arguments would instead dominate their enclosing call shape.
-    if anonymous_object_is_locally_bound(node) {
-        let body = node.child_by_field_name("body").or_else(|| {
-            Lowering::named_children(node)
-                .into_iter()
-                .find(|child| child.kind() == "class_body")
-        });
-        if let Some(body) = body.filter(|&body| anonymous_body_is_substantive(body)) {
-            kids.push(lower_anonymous_body_declarations(lo, body));
+    if let Some(body) = body.filter(|&body| {
+        anonymous_object_is_locally_bound(node) && anonymous_body_is_substantive(body)
+    }) {
+        kids.push(lower_anonymous_body_declarations(lo, body));
+    }
+    if body.is_none() {
+        if let Some(list) = lower_empty_java_collection_constructor(lo, node, &kids, span) {
+            return list;
+        }
+        if let Some(future) = lower_java_completable_future_constructor(lo, node, &kids, span) {
+            return future;
         }
     }
-    if let Some(list) = lower_empty_java_collection_constructor(lo, node, &kids, span) {
-        return list;
+    let Some(ty) = node.child_by_field_name("type") else {
+        lo.record_source_fact(span, SourceFactKind::Call(SourceCallKind::Construct));
+        return lo.add(NodeKind::Call, Payload::None, span, &kids);
+    };
+    let class = java_erased_type_name(lo.text(ty));
+    let callee = if body.is_some() {
+        // The object has a class of its own. Its body is not all in the tree, so nothing may
+        // prove which class this is.
+        format!("{class}\\anonymous")
+    } else {
+        java_constructor_callee(lo, node, Constructed::New(&class))
+    };
+    lower_java_construct_call(lo, &callee, lo.span(ty), &kids, span)
+}
+
+fn lower_constructor_delegation(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
+    let constructor = node.child_by_field_name("constructor");
+    let constructed = match constructor.map(|c| c.kind()) {
+        Some("this") => Constructed::This,
+        _ => Constructed::Super,
+    };
+    let callee = java_constructor_callee(lo, node, constructed);
+    let mut kids = vec![lo.var(&callee, constructor.map_or(span, |c| lo.span(c)))];
+    // `outer.super(...)` passes the enclosing instance.
+    if let Some(outer) = node.child_by_field_name("object") {
+        kids.push(lower_expr(lo, outer));
     }
-    if let Some(future) = lower_java_completable_future_constructor(lo, node, &kids, span) {
-        return future;
-    }
-    lo.record_source_fact(span, SourceFactKind::Call(SourceCallKind::Construct));
+    kids.extend(crate::lower::call_arguments(lo, node, lower_expr));
     lo.add(NodeKind::Call, Payload::None, span, &kids)
 }
 
@@ -156,48 +158,29 @@ fn anonymous_body_is_substantive(body: TsNode) -> bool {
 pub(super) fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     match node.kind() {
-        "parenthesized_expression" | "cast_expression" => last_named_child(node)
+        "cast_expression" => lower_cast(lo, node),
+        "parenthesized_expression" => last_named_non_comment(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "ternary_expression" => crate::lower::conditional_expression(lo, node, lower_expr),
         "array_initializer" | "array_creation_expression" | "argument_list" => {
-            let kids: Vec<NodeId> = Lowering::named_children(node)
-                .into_iter()
-                .map(|c| lower_expr(lo, c))
-                .collect();
-            lo.add(NodeKind::Seq, Payload::None, span, &kids)
+            crate::lower::sequence(lo, node, lower_expr)
         }
         // `Foo.class` → a field access named `class` over the (erased) type.
         "class_literal" => {
-            let base = node
-                .named_child(0)
-                .map(|c| lower_expr(lo, c))
-                .unwrap_or_else(|| lo.empty_block(span));
+            let base = crate::lower::first_expression(lo, node, lower_expr);
             let f = lo.sym("class");
             lo.add(NodeKind::Field, Payload::Name(f), span, &[base])
         }
         "super" => lo.var("super", span),
-        // `x instanceof T` → the runtime value being tested (type erased).
-        "instanceof_expression" => node
-            .named_child(0)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
-        // `this(...)` / `super(...)` constructor delegation → a Call over its args.
-        "explicit_constructor_invocation" => {
-            let kids = crate::lower::call_arguments(lo, node, lower_expr);
-            lo.add(NodeKind::Call, Payload::None, span, &kids)
-        }
+        "instanceof_expression" => lower_instanceof(lo, node),
+        // `this(...)` / `super(...)` constructor delegation.
+        "explicit_constructor_invocation" => lower_constructor_delegation(lo, node),
         "method_reference" => lo.var(lo.text(node), span),
         // `case V:` label in an expression-position group → the matched value.
-        "switch_label" => node
-            .named_child(0)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "switch_label" => crate::lower::first_expression(lo, node, lower_expr),
         // `new int[n]` size carries behavior — keep the inner expression.
-        "dimensions_expr" => node
-            .named_child(0)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "dimensions_expr" => crate::lower::first_expression(lo, node, lower_expr),
         "enum_constant" => lower_enum_constant(lo, node),
         "module_body" => lower_module_body(lo, node),
         "requires_module_directive"
@@ -207,10 +190,7 @@ pub(super) fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
         | "provides_module_directive" => lower_module_directive(lo, node),
         // Statement nodes reaching expression position (switch-rule bodies, etc.).
         "block" => lower_block(lo, node),
-        "expression_statement" => node
-            .named_child(0)
-            .map(|c| lower_expr(lo, c))
-            .unwrap_or_else(|| lo.empty_block(span)),
+        "expression_statement" => crate::lower::first_expression(lo, node, lower_expr),
         // Type-level nodes carry no behavior — erase rather than Raw.
         "integral_type"
         | "floating_point_type"
@@ -236,14 +216,71 @@ pub(super) fn lower_expr_rest(lo: &mut Lowering, node: TsNode) -> NodeId {
         | "throws"
         | "modifiers"
         | "requires_modifier" => lo.empty_block(span),
-        _ => {
-            let kids: Vec<NodeId> = Lowering::named_children(node)
-                .into_iter()
-                .map(|c| lower_expr(lo, c))
-                .collect();
-            lo.raw(node.kind(), span, &kids)
+        kind => {
+            let lower_children = |lo: &mut Lowering| -> Vec<NodeId> {
+                Lowering::named_children(node)
+                    .into_iter()
+                    .map(|c| lower_expr(lo, c))
+                    .collect()
+            };
+            // A type declaration only gets here under a parser `ERROR`.
+            let kids = match java_is_nested_type_decl(kind) {
+                true => with_type_fields(lo, node, lower_children),
+                false => lower_children(lo),
+            };
+            lo.raw(kind, span, &kids)
         }
     }
+}
+/// `(T) x` → `x` under a tag that names `T`: a cast can truncate, round or throw.
+fn lower_cast(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
+    let Some(operand) = node
+        .child_by_field_name("value")
+        .or_else(|| last_named_non_comment(node))
+    else {
+        return lo.empty_block(span);
+    };
+    let value = lower_expr(lo, operand);
+    let types: Vec<String> = node
+        .children_by_field_name("type")
+        .filter(|ty| ty.is_named())
+        .map(|ty| lo.type_spelling(ty))
+        .collect();
+    if is_stream_count(lo, operand)
+        && matches!(types.as_slice(), [ty] if ty == "int" || ty == "long")
+    {
+        return value; // `(int) xs.stream().filter(p).count()` is a counting loop.
+    }
+    lo.tagged_operand(&format!("java_cast {}", types.join(" & ")), span, value)
+}
+fn is_stream_count(lo: &Lowering, node: TsNode) -> bool {
+    let zero_args = node
+        .child_by_field_name("arguments")
+        .is_some_and(|args| Lowering::named_children(args).is_empty());
+    zero_args
+        && node
+            .child_by_field_name("name")
+            .is_some_and(|name| lo.text(name) == "count")
+        && node
+            .child_by_field_name("object")
+            .is_some_and(|object| object.kind() == "method_invocation")
+}
+/// `x instanceof T` → `x` under a tag that names `T`. A pattern's binding stays free in the IL.
+fn lower_instanceof(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
+    let value = node
+        .child_by_field_name("left")
+        .map(|c| lower_expr(lo, c))
+        .unwrap_or_else(|| lo.empty_block(span));
+    if node.child_by_field_name("pattern").is_some() {
+        return lo.raw("record_pattern", span, &[value]);
+    }
+    let ty = node
+        .child_by_field_name("right")
+        .map(|ty| lo.type_spelling(ty))
+        .unwrap_or_default();
+    lo.tagged_operand(&format!("java_instanceof {ty}"), span, value)
 }
 pub(super) fn lower_enum_constant(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
@@ -279,16 +316,68 @@ pub(super) fn lower_unary(lo: &mut Lowering, node: TsNode) -> NodeId {
     };
     lo.add(NodeKind::UnOp, Payload::Op(op), span, &[operand])
 }
+fn lower_integer_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
+    let text = lo.text(node);
+    match text.strip_suffix(['L', 'l']) {
+        Some(digits) if has_exact_value(digits) && !java_is_converted(node) => {
+            lo.typed_int_lit(digits, "l", span)
+        }
+        Some(digits) => lo.int_lit(digits, span),
+        None => lo.int_lit(text, span),
+    }
+}
+/// Whether the value of a number literal gets its type from the code around it. An argument does
+/// not: `list.remove(1L)` and `list.remove(1)` call different methods.
+fn java_is_converted(literal: TsNode) -> bool {
+    let Some(number) = NumberUse::of(literal) else {
+        return false;
+    };
+    let is_primitive = |declaration: TsNode| {
+        let ty = declaration.child_by_field_name("type");
+        ty.is_some_and(|ty| matches!(ty.kind(), "integral_type" | "floating_point_type"))
+    };
+    match number.user.kind() {
+        "binary_expression" => match number.operator() {
+            "<<" | ">>" | ">>>" => number.is_field("right"),
+            operator => is_comparison(operator),
+        },
+        // `n += 1L` casts the sum to the type of `n`.
+        "assignment_expression" => number.operator() != "=",
+        "variable_declarator" => number.user.parent().is_some_and(is_primitive),
+        "return_statement" => {
+            let around = number.user.parents();
+            let mut callable =
+                around.filter(|it| matches!(it.kind(), "method_declaration" | "lambda_expression"));
+            callable.next().is_some_and(is_primitive)
+        }
+        _ => false,
+    }
+}
+fn lower_assignment(lo: &mut Lowering, node: TsNode) -> NodeId {
+    if !crate::lower::is_compound(lo, node) {
+        return crate::lower::assignment(lo, node, lower_expr, lower_expr);
+    }
+    let operator = node.child_by_field_name("operator");
+    if operator.is_none_or(|operator| lo.text(operator) != ">>>=") {
+        return crate::lower::compound_assignment(lo, node, common_bin_op, lower_expr, lower_expr);
+    }
+    let shift = |lo: &mut Lowering, _: &str, [left, right]: [NodeId; 2]| {
+        Some(lower_unsigned_shift_right(lo, lo.span(node), left, right))
+    };
+    crate::lower::compound_assignment_with(lo, node, shift, lower_expr, lower_expr)
+}
 pub(super) fn lower_update(lo: &mut Lowering, node: TsNode) -> NodeId {
+    if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {
+        return raw;
+    }
     // x++ / ++x → x = x + 1
     let span = lo.span(node);
-    let operand = node
-        .named_child(0)
-        .map(|o| lower_expr(lo, o))
+    let operand = first_named_non_comment(node)
+        .map(|o| crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, o)))
         .unwrap_or_else(|| lo.empty_block(span));
-    let operand2 = node
-        .named_child(0)
-        .map(|o| lower_expr(lo, o))
+    let operand2 = first_named_non_comment(node)
+        .map(|o| crate::lower::copied_operand(lo, 2, |lo| lower_expr(lo, o)))
         .unwrap_or_else(|| lo.empty_block(span));
     let one = lo.int_lit("1", span);
     // Decide by the operator TOKEN among this node's direct children: a substring
@@ -303,6 +392,10 @@ pub(super) fn lower_update(lo: &mut Lowering, node: TsNode) -> NodeId {
     lo.add(NodeKind::Assign, Payload::None, span, &[operand, bin])
 }
 pub(super) fn lower_lambda(lo: &mut Lowering, node: TsNode) -> NodeId {
+    // Inside a method, a lambda shares the names of that method.
+    if lo.global_decls.is_empty() {
+        return with_outer_names(lo, node, |lo| lower_lambda(lo, node));
+    }
     let span = lo.span(node);
     let mut kids = Vec::new();
     let body_node = node.child_by_field_name("body");
@@ -333,7 +426,7 @@ pub(super) fn lower_lambda(lo: &mut Lowering, node: TsNode) -> NodeId {
             lo.span(p),
             &[],
         ));
-    } else if let Some(p) = node.named_child(0) {
+    } else if let Some(p) = first_named_non_comment(node) {
         let body_start = body_node.map(|b| b.start_byte());
         if p.kind() == "identifier" && Some(p.start_byte()) != body_start {
             kids.push(lo.add(
@@ -387,79 +480,6 @@ pub(super) fn is_java_identifier(name: &str) -> bool {
         && chars.all(|c| c == '_' || c == '$' || c.is_ascii_alphanumeric())
 }
 
-fn record_java_this_field_receiver_domain(lo: &mut Lowering, node: TsNode, field_id: NodeId) {
-    if lo.b.kind(field_id) != NodeKind::Field || !java_field_access_base_is_this(node) {
-        return;
-    }
-    let Some(field_name) = node
-        .child_by_field_name("field")
-        .map(|field| lo.text(field))
-    else {
-        return;
-    };
-    let Some(class_node) = java_enclosing_type_decl(node) else {
-        return;
-    };
-    let Some(field_decl) = java_unique_field_declaration_in_type(lo, class_node, field_name) else {
-        return;
-    };
-    let Some(domain) = java_receiver_declaration_domain(lo, field_decl) else {
-        return;
-    };
-    lo.record_node_domain_with_dependencies(
-        lo.b.node(field_id).span,
-        NodeKind::Field,
-        domain.domain,
-        domain.dependencies,
-    );
-}
-
-fn java_field_access_base_is_this(node: TsNode) -> bool {
-    node.child_by_field_name("object")
-        .is_some_and(|base| base.kind() == "this")
-}
-
-fn java_enclosing_type_decl<'tree>(mut node: TsNode<'tree>) -> Option<TsNode<'tree>> {
-    while let Some(parent) = node.parent() {
-        if java_is_nested_type_decl(parent.kind()) {
-            return Some(parent);
-        }
-        node = parent;
-    }
-    None
-}
-
-fn java_unique_field_declaration_in_type<'tree>(
-    lo: &Lowering<'_>,
-    type_node: TsNode<'tree>,
-    field_name: &str,
-) -> Option<TsNode<'tree>> {
-    let body = type_node.child_by_field_name("body")?;
-    let mut found = None;
-    for child in Lowering::named_children(body) {
-        if !matches!(child.kind(), "field_declaration" | "constant_declaration") {
-            continue;
-        }
-        if !java_field_declaration_defines(lo, child, field_name) {
-            continue;
-        }
-        if found.replace(child).is_some() {
-            return None;
-        }
-    }
-    found
-}
-
-fn java_field_declaration_defines(lo: &Lowering<'_>, decl: TsNode, field_name: &str) -> bool {
-    Lowering::named_children(decl)
-        .into_iter()
-        .filter(|child| child.kind() == "variable_declarator")
-        .any(|declarator| {
-            declarator
-                .child_by_field_name("name")
-                .is_some_and(|name| lo.text(name) == field_name)
-        })
-}
 pub(super) fn lower_binary(lo: &mut Lowering, node: TsNode) -> NodeId {
     if node
         .child_by_field_name("operator")

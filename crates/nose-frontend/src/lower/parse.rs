@@ -1,4 +1,6 @@
+use super::flat_tree::FlatTree;
 use super::*;
+use std::borrow::Cow;
 
 thread_local! {
     /// Per-thread, per-grammar parser cache. `tree_sitter::Parser::new` allocates
@@ -17,14 +19,104 @@ pub(crate) fn parse(
     key: u16,
     lang: impl FnOnce() -> tree_sitter::Language,
     src: &[u8],
-) -> anyhow::Result<tree_sitter::Tree> {
+) -> anyhow::Result<FlatTree> {
+    let src = readable(key, src);
     with_parser(key, lang, |parser| {
-        let tree = parser
-            .parse(src, None)
-            .ok_or_else(|| anyhow::anyhow!("parse failed"))?;
+        let tree = parse_within_limit(parser, &src)?;
         check_tree_budget(&tree)?;
-        Ok(tree)
+        Ok(FlatTree::new(key, &tree))
     })
+}
+
+/// The source as the grammar can read it. Every token keeps its place, and its text comes from `src`.
+fn readable(key: u16, src: &[u8]) -> Cow<'_, [u8]> {
+    match key {
+        grammar::SWIFT => without_crlf(src),
+        grammar::RUBY => without_long_heredoc_words(src),
+        _ => src.into(),
+    }
+}
+
+/// Each CRLF as a space and an LF, since the grammar of Swift does not read a CR.
+fn without_crlf(src: &[u8]) -> Cow<'_, [u8]> {
+    let mut readable = Cow::Borrowed(src);
+    for at in memchr::memmem::find_iter(src, b"\r\n") {
+        let text = readable.to_mut();
+        text[at] = b' ';
+        // `\` joins a line of a string with the next one only right before the LF.
+        if at > 0 && text[at - 1] == b'\\' {
+            text.swap(at - 1, at);
+        }
+    }
+    readable
+}
+
+/// The scanner of the Ruby grammar takes the text in `x <<"text"` for the name of a heredoc and
+/// ends the process if that has more than 255 bytes. So `x <<"text"` becomes `x <<%"ext"`, a string
+/// with the same place, and the name `x <<text` becomes `x <<@ext`.
+fn without_long_heredoc_words(src: &[u8]) -> Cow<'_, [u8]> {
+    const LONGEST: usize = 255;
+    let mut readable = Cow::Borrowed(src);
+    for at in memchr::memmem::find_iter(src, b"<<") {
+        let mut at = at + 2;
+        at += usize::from(matches!(src.get(at), Some(b'-' | b'~')));
+        let quote = src.get(at).copied();
+        let quote = quote.filter(|byte| matches!(byte, b'"' | b'\'' | b'`'));
+        let word = &src[(at + usize::from(quote.is_some())).min(src.len())..];
+        let Some(word) = word.get(..=LONGEST) else {
+            continue;
+        };
+        let line = src[..at].rsplit(|&byte| byte == b'\n').next();
+        let line = line.unwrap_or_default().iter();
+        match quote {
+            // The quote ends a string that ends with `<<`.
+            Some(quote) if line.filter(|&&byte| byte == quote).count() % 2 != 0 => {}
+            Some(quote) if !word.contains(&quote) => {
+                let text = readable.to_mut();
+                (text[at], text[at + 1]) = (b'%', quote);
+            }
+            None if word.iter().all(|&it| is_word_byte(it)) => readable.to_mut()[at] = b'@',
+            _ => {}
+        }
+    }
+    readable
+}
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
+}
+
+/// Tree-sitter can loop forever while it recovers from an error; `{}=>E(i(.x()}` does it in Rust.
+/// The parser reports its progress every 100 operations. Of 67,048 corpus files none needs more
+/// than 0.05 reports per byte, so the limit counts reports. A time limit would make the result
+/// depend on the machine.
+fn parse_within_limit(
+    parser: &mut tree_sitter::Parser,
+    src: &[u8],
+) -> anyhow::Result<tree_sitter::Tree> {
+    let limit = 1_000 + src.len() / 4;
+    let mut reports = 0;
+    let mut progress = |_: &tree_sitter::ParseState| {
+        reports += 1;
+        if reports > limit {
+            std::ops::ControlFlow::Break(())
+        } else {
+            std::ops::ControlFlow::Continue(())
+        }
+    };
+    let mut input = |offset, _| src.get(offset..).unwrap_or_default();
+    let tree = parser.parse_with_options(
+        &mut input,
+        None,
+        Some(tree_sitter::ParseOptions::new().progress_callback(&mut progress)),
+    );
+    // A canceled parse is resumable; the next file must start from scratch.
+    parser.reset();
+    anyhow::ensure!(
+        reports <= limit,
+        "source syntax recovery exceeds analysis limit of {limit} parser steps"
+    );
+    tree.ok_or_else(|| anyhow::anyhow!("parse failed"))
 }
 
 pub(crate) fn is_clean_c(src: &[u8]) -> bool {
@@ -135,12 +227,21 @@ pub(crate) mod grammar {
     pub(crate) const SWIFT: u16 = 11;
 }
 
+/// How many keys [`grammar`] has.
+pub(super) const GRAMMARS: usize = 12;
+
 /// Comment / trivia node kinds across the supported grammars.
 pub(crate) fn is_trivia(kind: &str) -> bool {
     matches!(
         kind,
         "comment" | "line_comment" | "block_comment" | "multiline_comment" | "hash_bang_line"
     )
+}
+
+/// [`is_trivia`] for a node. In every grammar a comment is an extra or has no children, so most
+/// nodes need no look at the name of their kind.
+pub(crate) fn is_comment(node: TsNode) -> bool {
+    (node.is_extra() || node.is_leaf()) && is_trivia(node.kind())
 }
 
 /// Binary-operator tokens shared by ~every C-family language. Per-language
@@ -245,6 +346,18 @@ mod tests {
         assert!(check_tree_budget(&tree).is_err());
         assert!(!is_clean_c(source.as_bytes()));
         assert!(is_clean_c(b"int valid(void) { return 1; }"));
+    }
+
+    #[test]
+    fn endless_error_recovery_is_an_error_and_the_parser_stays_usable() {
+        let rust = |src: &str| {
+            let language = || tree_sitter_rust::LANGUAGE.into();
+            parse(grammar::RUST, language, src.as_bytes())
+        };
+        let error = rust("{}=>E(i(.x()}\n").err().unwrap().to_string();
+        assert!(error.contains("analysis limit"), "{error}");
+        let tree = rust("fn f() -> i32 { 1 }\n").unwrap();
+        assert!(!tree.root_node().has_error());
     }
 
     #[test]

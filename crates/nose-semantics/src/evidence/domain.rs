@@ -326,15 +326,14 @@ pub(crate) fn unique_binding_lhs_for_var_reference(
     let scope = nearest_scope(il, node);
     let reference_is_free_name = matches!(il.node(node).payload, Payload::Name(_));
     let mut found = None;
-    // Only assignments in the reference's own scope can match — plus, for a
-    // free (pre-alpha) name, module-level assignments. The scope-bucketed
-    // index replaces the whole-arena pass this did per reference.
-    let module_level: &[NodeId] = if reference_is_free_name && scope.is_some() {
-        il.assigns_in_scope(None)
-    } else {
-        &[]
-    };
-    for &assign in il.assigns_in_scope(scope).iter().chain(module_level) {
+    // Only assignments in the reference's own scope can match — plus, for a free (pre-alpha)
+    // name, module-level assignments.
+    let name = il.var_binding_name(node);
+    let module_level = (reference_is_free_name && scope.is_some())
+        .then(|| il.assigns_binding_name(None, name))
+        .into_iter()
+        .flatten();
+    for assign in il.assigns_binding_name(scope, name).chain(module_level) {
         if !assignment_is_visible_at_reference(il, assign, node) {
             continue;
         }
@@ -364,12 +363,11 @@ pub(crate) fn free_name_reference_matches_binding_domain(
     let Payload::Name(name) = il.node(reference).payload else {
         return false;
     };
-    binding_lhs_matches_local_hash(
-        il,
-        interner,
-        lhs,
-        stable_symbol_hash(interner.resolve(name)),
-    )
+    // The evidence of a target that has a name carries the same name.
+    if let Some(target) = il.var_binding_name(lhs) {
+        return target == name;
+    }
+    binding_lhs_has_live_domain_hash(il, lhs, stable_symbol_hash(interner.resolve(name)))
 }
 
 pub(crate) fn binding_lhs_matches_local_hash(

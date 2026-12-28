@@ -297,12 +297,7 @@ pub(super) fn raw_array_seq_il(interner: &Interner) -> (Il, NodeId) {
 pub(super) fn ts_contains_call_il(interner: &Interner) -> (Il, NodeId, Span) {
     let mut b = IlBuilder::new(FileId(0));
     let receiver_span = sp(50);
-    let receiver = b.add(
-        NodeKind::Var,
-        Payload::Name(interner.intern("xs")),
-        receiver_span,
-        &[],
-    );
+    let receiver = b.add(NodeKind::Var, Payload::Cid(0), receiver_span, &[]);
     let callee = b.add(
         NodeKind::Field,
         Payload::Name(interner.intern("includes")),

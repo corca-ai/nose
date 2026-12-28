@@ -16,6 +16,7 @@ pub(crate) struct QuerySettings {
     pub(crate) min_tokens: usize,
     pub(crate) exclude: Vec<String>,
     pub(crate) generated_paths: GeneratedPathAssertions,
+    pub(crate) ambient_paths: AmbientPaths,
     pub(crate) ignore_set: Option<ignores::IgnoreSet>,
     pub(crate) cache_max_bytes: u64,
 }
@@ -57,8 +58,22 @@ pub(crate) fn resolve_query_settings(
     args: &QueryArgs,
     default_modes: &[crate::query_options::DetectionMode],
 ) -> Result<(QuerySettings, nose_semantics::SemanticPackSet)> {
-    crate::detect_pipeline::candidate_limit(args.max_candidate_pairs)?;
     let cfg = config::load_query(args.config.as_deref())?;
+    let config_ignore_file = cfg.ignore_file.clone();
+    let (mut settings, packs) = resolve_detection_settings(args, cfg, default_modes)?;
+    settings.ignore_set =
+        ignores::load_configured(args.ignore_file.as_ref(), config_ignore_file.as_ref())?;
+    Ok((settings, packs))
+}
+
+/// [`resolve_query_settings`] without the structured ignores, for the `base=` view, which
+/// matches them itself.
+pub(super) fn resolve_detection_settings(
+    args: &QueryArgs,
+    cfg: config::QueryConfig,
+    default_modes: &[crate::query_options::DetectionMode],
+) -> Result<(QuerySettings, nose_semantics::SemanticPackSet)> {
+    crate::detect_pipeline::candidate_limit(args.max_candidate_pairs)?;
     let min_members = args.min_members.or(cfg.min_members).unwrap_or(2);
     let min_value = validate_min_value(args.min_value.or(cfg.min_value).unwrap_or(0.0))?;
     let sort = args.sort.or(cfg.sort).unwrap_or(SortKey::Extractability);
@@ -69,7 +84,6 @@ pub(crate) fn resolve_query_settings(
         .cache_max_bytes
         .or(cfg.cache_max_bytes)
         .unwrap_or(cache::DEFAULT_MAX_BYTES);
-    let ignore_file = args.ignore_file.clone().or(cfg.ignore_file);
     let semantic_packs = semantic_pack_set_from_inputs(
         cfg.semantic_packs,
         &args.semantic_pack,
@@ -82,10 +96,6 @@ pub(crate) fn resolve_query_settings(
     let mut generated_path_patterns = cfg.generated_paths;
     generated_path_patterns.extend(args.generated_path.iter().cloned());
     let generated_paths = GeneratedPathAssertions::new(&args.paths, generated_path_patterns)?;
-    let ignore_set = ignores::load_for_query(ignore_file.as_deref())?;
-    if let Some(ignore_set) = &ignore_set {
-        ignore_set.warn_expired();
-    }
     Ok((
         QuerySettings {
             inline_suppression: args.inline_suppression(),
@@ -97,7 +107,8 @@ pub(crate) fn resolve_query_settings(
             min_tokens,
             exclude,
             generated_paths,
-            ignore_set,
+            ambient_paths: AmbientPaths::of_roots(&args.paths),
+            ignore_set: None,
             cache_max_bytes,
         },
         semantic_packs,

@@ -57,9 +57,10 @@ fn rust_csi_is_literal_or_comment(src: &[u8]) -> bool {
     memchr::memchr_iter(b'\x1b', sniff_bytes(src))
         .filter(|&offset| src.get(offset + 1) == Some(&b'['))
         .all(|offset| {
-            let mut node = tree
+            let node = tree
                 .root_node()
                 .descendant_for_byte_range(offset, offset + 2);
+            let mut node = Some(node);
             while let Some(current) = node {
                 if !current.has_error()
                     && matches!(

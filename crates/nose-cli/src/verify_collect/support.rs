@@ -228,18 +228,6 @@ pub(super) fn param_domain_signature(
     h.finish()
 }
 
-/// Subtree node count — the same size signal the detector gates on, so the
-/// value-add evaluator can restrict its gold to meaningful-size units.
-pub(super) fn subtree_node_count(il: &nose_il::Il, root: nose_il::NodeId) -> usize {
-    let mut tokens = 0usize;
-    let mut stack = vec![root];
-    while let Some(x) = stack.pop() {
-        tokens += 1;
-        stack.extend(il.children(x).iter().copied());
-    }
-    tokens
-}
-
 #[cfg(test)]
 mod tests {
     use super::{plain_source_parameters, trailing_unused_input_projections};

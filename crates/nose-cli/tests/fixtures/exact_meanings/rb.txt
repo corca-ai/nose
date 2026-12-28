@@ -1,0 +1,779 @@
+=== other: unknown helper
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+---
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+=== other: constant
+LIM = 3
+def helper(x) = x + 1
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+---
+LIM = 4
+def helper(x) = x + 1
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+=== other: helper
+LIM = 3
+def helper(x) = x + 1
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+---
+LIM = 3
+def helper(x) = x + 2
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+=== other: splat
+def aa(by, a)
+  n = helper(by) + rescue_it(*by)
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+---
+def bb(by, a)
+  n = helper(by) + rescue_it(*by)
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+=== other: method of a literal
+class String
+  def test(value)
+    true
+  end
+end
+
+def aa(value, by)
+  n = "rule".test(value)
+  if by > 10
+    return n
+  end
+  by
+end
+---
+class String
+  def test(value)
+    false
+  end
+end
+
+def bb(value, by)
+  n = "rule".test(value)
+  if by > 10
+    return n
+  end
+  by
+end
+=== same: method of the receiver
+class A
+LIM = 3
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+---
+class B
+LIM = 3
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+=== other: constant of a class
+class A
+LIM = 3
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+---
+class B
+LIM = 4
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+=== same: list of a class
+class A
+LIM = [3]
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+---
+class B
+LIM = [3]
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+=== other: constant, set once
+class A
+LIM ||= 3
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+---
+class B
+LIM ||= 4
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+=== other: constants together
+class A
+LIM, K = 3, 4
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+---
+class B
+LIM, K = 4, 3
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+=== other: unknown constant
+class A
+
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+---
+class B
+
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+=== other: constant of a parent
+class A < S
+
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+---
+class A < T
+
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+=== other: constant of a module
+class A
+include X
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+---
+class A
+include Y
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+=== same: the class in two files
+module M; class A
+
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+
+end
+---
+module M; class A
+
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+
+end
+=== other: class of two modules
+module M; class A
+
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+
+end
+---
+module N; class A
+
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+
+end
+=== other: refinements
+using P
+module M; class A
+LIM = 3
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+
+end
+---
+using Q
+module M; class A
+LIM = 3
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+
+end
+=== other: function of the file
+def helper(x) = x + 1
+class A
+LIM = 3
+def aa(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+---
+def helper(x) = x + 2
+class B
+LIM = 3
+def bb(by, a)
+  n = helper(by) + LIM
+  if by > 10
+    return a.go(n) - by
+  end
+  a.go(by)
+end
+
+end
+=== other: class variable
+class A
+LIM = 3
+def aa(by, a)
+  @@n = by + LIM
+  a.go(@@n, by)
+  a.go(by)
+end
+
+end
+---
+class B
+LIM = 3
+def bb(by, a)
+  @@n = by + LIM
+  a.go(@@n, by)
+  a.go(by)
+end
+
+end
+=== same: instance variable
+class A
+LIM = 3
+def aa(by, a)
+  @n = by + LIM
+  a.go(@n, by)
+  a.go(by)
+end
+
+end
+---
+class B
+LIM = 3
+def bb(by, a)
+  @n = by + LIM
+  a.go(@n, by)
+  a.go(by)
+end
+
+end
+=== other: super
+class A
+LIM = 3
+def aa(by, a)
+  n = helper(by) + LIM
+  super
+  a.go(n)
+end
+
+end
+---
+class B
+LIM = 3
+def bb(by, a)
+  n = helper(by) + LIM
+  super
+  a.go(n)
+end
+
+end
+=== other: caught class
+class A
+LIM = 3
+def aa(by, a)
+  n = helper(by) + LIM
+  a.go(n)
+rescue E
+  a.go(3)
+end
+
+end
+---
+class B
+LIM = 3
+def bb(by, a)
+  n = helper(by) + LIM
+  a.go(n)
+rescue E
+  a.go(3)
+end
+
+end
+=== other: eval
+class A
+LIM = 3
+def aa(by, a)
+  n = eval("k") + LIM
+  a.go(n, by)
+end
+
+end
+---
+class B
+LIM = 3
+def bb(by, a)
+  n = eval("k") + LIM
+  a.go(n, by)
+end
+
+end
+=== same: class of the language
+class A
+LIM = 3
+def aa(by, a)
+  n = File.join(by, a) + LIM
+  a.go(n, by)
+end
+
+end
+---
+class B
+LIM = 3
+def bb(by, a)
+  n = File.join(by, a) + LIM
+  a.go(n, by)
+end
+
+end
+=== other: own File
+class A
+LIM = 3
+class File < S
+end
+def aa(by, a)
+  n = File.join(by, a) + LIM
+  a.go(n, by)
+end
+
+end
+---
+class B
+LIM = 3
+def bb(by, a)
+  n = File.join(by, a) + LIM
+  a.go(n, by)
+end
+
+end
+=== other: method and parameter
+class A
+LIM = 3
+def by; 3; end
+def aa(k, a)
+  n = helper(by) + LIM
+  a.go(n, by)
+end
+
+end
+---
+class B
+LIM = 3
+def bb(by, a)
+  n = helper(by) + LIM
+  a.go(n, by)
+end
+
+end
+=== other: own caught classes
+class A
+LIM = 3
+class E < S; end
+def aa(by, a)
+  n = by + LIM
+  a.go(n)
+rescue E
+  a.go(3)
+end
+
+end
+---
+class B
+LIM = 3
+class E < T; end
+def bb(by, a)
+  n = by + LIM
+  a.go(n)
+rescue E
+  a.go(3)
+end
+
+end
+=== same: caught class of the language
+class A
+LIM = 3
+def aa(by, a)
+  n = by + LIM
+  a.go(n)
+rescue IOError
+  a.go(3)
+end
+
+end
+---
+class B
+LIM = 3
+def bb(by, a)
+  n = by + LIM
+  a.go(n)
+rescue IOError
+  a.go(3)
+end
+
+end
+=== other: constant of two scripts
+def aa(by, a)
+  n = by + AMBIENT
+  if by > 10
+    return n * 2 - by
+  end
+  n
+end
+---
+def bb(by, a)
+  n = by + AMBIENT
+  if by > 10
+    return n * 2 - by
+  end
+  n
+end
+=== same: constant of the language in two scripts
+def aa(by, a)
+  n = by + Integer::MAX
+  if by > 10
+    return n * 2 - by
+  end
+  n
+end
+---
+def bb(by, a)
+  n = by + Integer::MAX
+  if by > 10
+    return n * 2 - by
+  end
+  n
+end
+=== other: code that sees names, `ERB.new(T).result(binding)`
+class A
+def aa(a)
+  log(a)
+  ERB.new(T).result(binding)
+end
+def bb(b)
+  log(b)
+  ERB.new(T).result(binding)
+end
+end
+=== other: code that sees names, `eval('a + 1')`
+class A
+def aa(a)
+  log(a)
+  eval('a + 1')
+end
+def bb(b)
+  log(b)
+  eval('a + 1')
+end
+end
+=== other: code that sees names, `local_variables`
+class A
+def aa(a)
+  log(a)
+  local_variables
+end
+def bb(b)
+  log(b)
+  local_variables
+end
+end
+=== other: scope of a name, `ys = xs.map { |b| b.go(1) }`
+class A
+def aa(xs)
+  ys = xs.map { |a| a.go(1) }
+  case ys
+  in [1, *r] then a
+  else ys
+  end
+end
+def bb(xs)
+  ys = xs.map { |b| b.go(1) }
+  case ys
+  in [1, *r] then b
+  else ys
+  end
+end
+end
+=== other: scope of a name, `t = xs.map { |b| b.go(3) }`
+class A
+
+  def aa(xs)
+    t = xs.map { |a| a.go(3) }
+    t.push(7)
+    t.add(a)
+  end
+
+  def bb(xs)
+    t = xs.map { |b| b.go(3) }
+    t.push(7)
+    t.add(b)
+  end
+end
+=== same: scope of a name, `t = xs.map { |b| b.go(3) }`
+class A
+
+  def aa(xs)
+    t = xs.map { |a| a.go(3) }
+    t.push(7)
+    t.add(a)
+  end
+
+  def bb(xs)
+    t = xs.map { |b| b.go(3) }
+    t.push(7)
+    t.add(a)
+  end
+end
+=== other: read by an inner function, `x = 2`
+class A
+def aa(p)
+  x = 1
+  lambda { |f| memo(f, x) }
+end
+def bb(p)
+  x = 2
+  lambda { |f| memo(f, x) }
+end
+end
+=== other: a variable and what it hides, `min = 0`
+class A
+def aa(a, b)
+  max = 0
+  max = max(a, b) + max
+  log(max, a)
+  max
+end
+def bb(a, b)
+  min = 0
+  min = min(a, b) + min
+  log(min, a)
+  min
+end
+end
+=== other: a variable and what it hides, `c = min(a, min)`
+class A
+def aa(a, max)
+  c = max(a, max)
+  log(c, a)
+  c
+end
+def bb(a, min)
+  c = min(a, min)
+  log(c, a)
+  c
+end
+end
+=== other: call args
+def aa(a, b)
+  a.go("b": 1)
+end
+---
+def bb(a, b)
+  a.go("b" => 1)
+end
+=== other: div order5
+def aa(p, xs)
+  b = xs[p.y]
+  u = p.g(0)
+  t = 2 / b / u
+  p.g(2) - t
+end
+---
+def bb(p, xs)
+  b = xs[p.y]
+  t = 2 / b / p.g(0)
+  p.g(2) - t
+end

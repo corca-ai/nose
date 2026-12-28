@@ -1,5 +1,19 @@
 use super::*;
-use crate::tree_sitter_ext::{child_at, last_named_child};
+use crate::lower::last_named_non_comment;
+
+/// `x as u8` converts the value: it truncates, wraps, rounds or sign-extends.
+fn lower_cast(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let span = lo.span(node);
+    let value = node
+        .child_by_field_name("value")
+        .map(|c| lower_expr(lo, c))
+        .unwrap_or_else(|| lo.empty_block(span));
+    let ty = node
+        .child_by_field_name("type")
+        .map(|ty| lo.type_spelling(ty))
+        .unwrap_or_default();
+    lo.tagged_operand(&format!("rust_cast {ty}"), span, value)
+}
 
 pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
@@ -10,37 +24,40 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "binary_expression" => lower_binary(lo, node),
         "unary_expression" => lower_unary(lo, node),
         "assignment_expression" => {
-            crate::lower::assignment(lo, node, lower_store_target, lower_expr)
+            let assign = crate::lower::assignment(lo, node, lower_store_target, lower_expr);
+            crate::lower::mark_outer_store(lo, assign)
         }
         "compound_assignment_expr" => lower_compound_assign(lo, node),
         "try_expression" => {
-            let value = node
-                .named_child(0)
-                .map(|c| lower_expr(lo, c))
-                .unwrap_or_else(|| lo.empty_block(span));
+            let value = crate::lower::first_expression(lo, node, lower_expr);
             lo.protocol_boundary(span, SourceProtocolKind::TryPropagation, "try", &[value])
         }
         "await_expression" => {
-            let value = node
-                .named_child(0)
-                .map(|c| lower_expr(lo, c))
-                .unwrap_or_else(|| lo.empty_block(span));
+            let value = crate::lower::first_expression(lo, node, lower_expr);
             lo.await_boundary(span, value)
         }
-        // Wrappers that peel to their single child: `(x)`, `&pat`, turbofish
-        // `foo::<T>` / `Vec::<T>::new` (drop the turbofish), and `unsafe { … }`
-        // (just its block).
-        "parenthesized_expression" | "reference_pattern" | "generic_function" | "unsafe_block" => {
-            node.named_child(0)
-                .map(|c| lower_expr(lo, c))
-                .unwrap_or_else(|| lo.empty_block(span))
+        // Wrappers that peel to their single child: `(x)`, turbofish `foo::<T>` /
+        // `Vec::<T>::new` (drop the turbofish), and `unsafe { … }` (just its block).
+        "parenthesized_expression" | "generic_function" | "unsafe_block" => {
+            crate::lower::first_expression(lo, node, lower_expr)
         }
-        // `&x` / `&mut x` → the referenced value (skip the mutable_specifier);
-        // `x as T` → `x` (a cast is type-level; erase it, like TS `as`)
-        "reference_expression" | "type_cast_expression" => node
-            .child_by_field_name("value")
+        // `&pat` / `&mut pat` → the inner pattern (skip the mutable_specifier)
+        "reference_pattern" => last_named_non_comment(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
+        // `&x` / `&mut x` → the referenced value (skip the mutable_specifier)
+        "reference_expression" => {
+            let place = node
+                .child_by_field_name("value")
+                .map(|c| lower_expr(lo, c))
+                .unwrap_or_else(|| lo.empty_block(span));
+            if crate::lower::node_has_child_kind(node, "mutable_specifier") {
+                lo.reference(node, place)
+            } else {
+                place
+            }
+        }
+        "type_cast_expression" => lower_cast(lo, node),
         // `a..b` / `a..=b` / `a..` → a sequence of its endpoints
         "range_expression" => lower_range_expr(lo, node),
         "call_expression" => lower_call(lo, node),
@@ -56,17 +73,16 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "loop_expression" => lower_loop(lo, node),
         "return_expression" => {
             let mut kids = Vec::new();
-            if let Some(v) = node.named_child(0) {
+            if let Some(v) = first_named_non_comment(node) {
                 kids.push(lower_expr(lo, v));
             }
             lo.add(NodeKind::Return, Payload::None, span, &kids)
         }
-        "break_expression" => lo.add(NodeKind::Break, Payload::None, span, &[]),
-        "continue_expression" => lo.add(NodeKind::Continue, Payload::None, span, &[]),
+        "break_expression" | "continue_expression" => lower_loop_exit(lo, node),
         // Patterns share the tag of the expression form they destructure so
         // `(a, b)` and `[a, b]` shapes converge across binding/value position.
         "tuple_pattern" => lower_seq_tagged(lo, node, "tuple_expression"),
-        "slice_pattern" => lower_seq_tagged(lo, node, "array_expression"),
+        "slice_pattern" => lower_slice_pattern(lo, node),
         "tuple_struct_pattern"
         | "struct_pattern"
         | "field_pattern"
@@ -75,13 +91,14 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         | "or_pattern"
         | "wildcard_pattern"
         | "shorthand_field_identifier_pattern" => lower_pattern_surface(lo, node),
+        "array_expression" if node.child_by_field_name("length").is_some() => {
+            let parts = lower_seq_tagged(lo, node, "tuple_expression");
+            lo.tagged_operand("rust_repeat", span, parts) // `[x; n]`, not `[x, n]`
+        }
         "array_expression" | "tuple_expression" => lower_seq_tagged(lo, node, node.kind()),
         "struct_expression" => lower_struct_expr(lo, node),
         "async_block" => {
-            let body = node
-                .named_child(0)
-                .map(|c| lower_expr(lo, c))
-                .unwrap_or_else(|| lo.empty_block(span));
+            let body = crate::lower::first_expression(lo, node, lower_expr);
             lo.protocol_boundary(span, SourceProtocolKind::AsyncBlock, "async_block", &[body])
         }
         // Type-level nodes carry no runtime behavior — erase (don't Raw). These reach
@@ -103,8 +120,8 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
 
 fn lower_expr_atom(lo: &mut Lowering, node: TsNode, span: Span) -> Option<NodeId> {
     let lowered = match node.kind() {
-        "identifier"
-        | "type_identifier"
+        "identifier" => crate::lower::read_name(lo, &lo.scoped_name(node), span),
+        "type_identifier"
         | "field_identifier"
         | "scoped_identifier"
         | "crate"
@@ -117,18 +134,18 @@ fn lower_expr_atom(lo: &mut Lowering, node: TsNode, span: Span) -> Option<NodeId
         }
         "float_literal" => lo.float_lit(lo.text(node), span),
         "negative_literal" => lower_negative_literal(lo, node),
-        "string_literal" | "raw_string_literal" | "char_literal" => {
+        "string_literal" | "raw_string_literal" => {
             let t = lo.text(node);
             lo.str_lit(t, span)
         }
+        "char_literal" => lo.char_lit(lo.text(node), span),
         "boolean_literal" => {
             let b = lo.text(node) == "true";
             lo.add(NodeKind::Lit, Payload::LitBool(b), span, &[])
         }
         "unit_expression" => lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]),
         "block" => lower_block(lo, node),
-        "let_condition" => lower_let_condition(lo, node),
-        "let_chain" => lower_let_chain(lo, node),
+        "let_condition" | "let_chain" => lower_detached_cond(lo, node),
         _ => return None,
     };
     Some(lowered)
@@ -188,53 +205,37 @@ pub(super) fn lower_seq_tagged(lo: &mut Lowering, node: TsNode, tag_str: &str) -
     let tag = lo.sym(tag_str);
     lo.add(NodeKind::Seq, Payload::Name(tag), span, &kids)
 }
-pub(super) fn lower_pattern_surface(lo: &mut Lowering, node: TsNode) -> NodeId {
+/// `break`, `continue`, `break value` and their labeled forms. The IL has no jump to an outer
+/// loop, so a label stays closed. The value of a `loop` is an effect before the exit.
+fn lower_loop_exit(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let constructor_path = matches!(node.kind(), "tuple_struct_pattern" | "struct_pattern")
-        .then(|| constructor_path_node(node))
-        .flatten();
-    let constructor_id = constructor_path.map(|path| path.id());
-    let mut kids = Vec::new();
-    if let Some(path) = constructor_path {
-        kids.push(lower_expr(lo, path));
+    let (kind, keyword) = match node.kind() {
+        "break_expression" => (NodeKind::Break, "break"),
+        _ => (NodeKind::Continue, "continue"),
+    };
+    let children = Lowering::named_children(node);
+    let value = children
+        .iter()
+        .find(|child| child.kind() != "label")
+        .map(|value| lower_expr(lo, *value));
+    if let Some(label) = children.iter().find(|child| child.kind() == "label") {
+        let tag = format!("rust_labeled_{keyword} {}", lo.text(*label));
+        return lo.raw(&tag, span, value.as_slice());
     }
-    kids.extend(
-        Lowering::named_children(node)
-            .into_iter()
-            .filter(|child| Some(child.id()) != constructor_id)
-            .filter(|child| !is_type_level(child.kind()))
-            .filter(|child| child.kind() != "mutable_specifier")
-            .map(|child| lower_expr(lo, child)),
-    );
-    lo.add(
-        NodeKind::Seq,
-        Payload::Name(lo.sym(rust_pattern_tag(node.kind()))),
-        span,
-        &kids,
-    )
-}
-pub(super) fn rust_pattern_tag(kind: &str) -> &'static str {
-    match kind {
-        "tuple_struct_pattern" => "rust_tuple_struct_pattern",
-        "struct_pattern" => "rust_struct_pattern",
-        "field_pattern" => "rust_field_pattern",
-        "remaining_field_pattern" => "rust_remaining_field_pattern",
-        "captured_pattern" => "rust_captured_pattern",
-        "or_pattern" => "rust_or_pattern",
-        "wildcard_pattern" => "rust_wildcard_pattern",
-        "shorthand_field_identifier_pattern" => "rust_shorthand_field_identifier_pattern",
-        _ => "rust_pattern",
-    }
+    let exit = lo.add(kind, Payload::None, span, &[]);
+    let Some(value) = value else {
+        return exit;
+    };
+    let value = lo.tagged_operand("rust_break_value", span, value);
+    let value = lo.add(NodeKind::ExprStmt, Payload::None, span, &[value]);
+    lo.add(NodeKind::Block, Payload::None, span, &[value, exit])
 }
 pub(super) fn lower_binary(lo: &mut Lowering, node: TsNode) -> NodeId {
     crate::lower::binary(lo, node, rust_bin_op, lower_expr)
 }
 pub(super) fn lower_unary(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let operand = node
-        .named_child(0)
-        .map(|c| lower_expr(lo, c))
-        .unwrap_or_else(|| lo.empty_block(span));
+    let operand = crate::lower::first_expression(lo, node, lower_expr);
     // tree-sitter-rust unary_expression: the operator is an anonymous child
     // (`-`, `!`, or `*`). A dereference `*x` is reference-level — other languages
     // don't have it — so peel it to its operand, like `&x` (reference_expression),
@@ -257,24 +258,52 @@ pub(super) fn lower_store_target(lo: &mut Lowering, node: TsNode) -> NodeId {
         node,
         |lo, n| {
             (n.kind() == "unary_expression" && lo.text(n).starts_with('*'))
-                .then(|| last_named_child(n))
+                .then(|| last_named_non_comment(n))
                 .flatten()
         },
         lower_expr,
     )
 }
 pub(super) fn lower_compound_assign(lo: &mut Lowering, node: TsNode) -> NodeId {
-    crate::lower::compound_assignment(lo, node, rust_bin_op, lower_store_target, lower_expr)
+    let assign =
+        crate::lower::compound_assignment(lo, node, rust_bin_op, lower_store_target, lower_expr);
+    crate::lower::mark_outer_store(lo, assign)
+}
+fn is_field_in_parentheses(function: TsNode) -> bool {
+    function.kind() == "parenthesized_expression"
+        && first_named_non_comment(function).is_some_and(|it| it.kind() == "field_expression")
 }
 pub(super) fn lower_call(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     let mut kids = Vec::new();
     match node.child_by_field_name("function") {
+        // `(a.k)(x)` calls the function in the field `k`, `a.k(x)` the method `k`.
+        Some(f) if is_field_in_parentheses(f) => {
+            let field = lower_expr(lo, f);
+            kids.push(lo.tagged_operand("rust_function_in_field", span, field));
+        }
         Some(f) => kids.push(lower_expr(lo, f)),
         None => kids.push(lo.empty_block(span)),
     }
     kids.extend(crate::lower::call_arguments(lo, node, lower_expr));
-    lo.add(NodeKind::Call, Payload::None, span, &kids)
+    let call = lo.add(NodeKind::Call, Payload::None, span, &kids);
+    match explicit_method_types(lo, node) {
+        Some(types) => lo.tagged_operand(&format!("rust_types {types}"), span, call),
+        None => call,
+    }
+}
+/// The types in `text.parse::<i8>()`, which select what the method does. `sum`, `product` and
+/// `collect::<Vec<_>>` give what the loop they stand for gives, whatever the element type is.
+fn explicit_method_types(lo: &Lowering, call: TsNode) -> Option<String> {
+    let function = call.child_by_field_name("function")?;
+    let types = lo.type_spelling(function.child_by_field_name("type_arguments")?);
+    let callee = function.child_by_field_name("function")?;
+    let usual = match lo.text(callee.child_by_field_name("field")?) {
+        "sum" | "product" => true,
+        "collect" => types.trim_start_matches(['<', ' ']).starts_with("Vec"),
+        _ => false,
+    };
+    (!usual).then_some(types)
 }
 /// `recv.method(args)` → `Call(Field(method, recv), args...)`, matching how the
 /// JS/Python frontends model method calls (so `.map`/`.filter` etc. canonicalize).
@@ -316,10 +345,13 @@ pub(super) fn lower_field(lo: &mut Lowering, node: TsNode) -> NodeId {
     field_id
 }
 fn record_rust_self_field_runtime_domain(lo: &mut Lowering, node: TsNode, field_id: NodeId) {
-    if lo.b.kind(field_id) != NodeKind::Field || !rust_field_expression_base_is_self(node) {
+    if !item_index::mentions_tokio(lo)
+        || lo.b.kind(field_id) != NodeKind::Field
+        || !rust_field_expression_base_is_self(node)
+    {
         return;
     }
-    if !rust_enclosing_function_has_self_parameter(node) {
+    if !rust_enclosing_function_has_self_parameter(lo, node) {
         return;
     }
     let Some(field_name) = node
@@ -328,10 +360,15 @@ fn record_rust_self_field_runtime_domain(lo: &mut Lowering, node: TsNode, field_
     else {
         return;
     };
-    let Some(impl_type) = rust_enclosing_impl_type_name(lo, node) else {
+    let Some(impl_item) = lo.enclosing(node, "impl_item") else {
         return;
     };
-    let Some(type_node) = rust_struct_field_type_in_same_scope(lo, node, &impl_type, field_name)
+    let Some(impl_type) = rust_enclosing_impl_type_name(lo, impl_item) else {
+        return;
+    };
+    let Some(type_node) = impl_item
+        .parent()
+        .and_then(|scope| item_index::struct_field_type(lo, scope, &impl_type, field_name))
     else {
         return;
     };
@@ -351,88 +388,20 @@ fn rust_field_expression_base_is_self(node: TsNode) -> bool {
     node.child_by_field_name("value")
         .is_some_and(|base| base.kind() == "self")
 }
-fn rust_enclosing_function_has_self_parameter(mut node: TsNode) -> bool {
-    while let Some(parent) = node.parent() {
-        if parent.kind() == "function_item" {
-            return parent
-                .child_by_field_name("parameters")
-                .is_some_and(rust_params_include_self);
-        }
-        node = parent;
-    }
-    false
+fn rust_enclosing_function_has_self_parameter(lo: &Lowering, node: TsNode) -> bool {
+    let function = lo.enclosing(node, "function_item");
+    let parameters = function.and_then(|it| it.child_by_field_name("parameters"));
+    parameters.is_some_and(rust_params_include_self)
 }
 fn rust_params_include_self(params: TsNode) -> bool {
     Lowering::named_children(params)
         .into_iter()
         .any(|child| child.kind() == "self_parameter")
 }
-fn rust_enclosing_impl_type_name(lo: &Lowering, mut node: TsNode) -> Option<String> {
-    while let Some(parent) = node.parent() {
-        if parent.kind() == "impl_item" {
-            let type_node = parent.child_by_field_name("type")?;
-            let head = rust_type_head_preserving_case(lo.text(type_node))?;
-            return (!head.contains("::")).then_some(head);
-        }
-        node = parent;
-    }
-    None
-}
-fn rust_struct_field_type_in_same_scope<'tree>(
-    lo: &Lowering,
-    node: TsNode<'tree>,
-    struct_name: &str,
-    field_name: &str,
-) -> Option<TsNode<'tree>> {
-    let scope = rust_enclosing_impl_item(node)?.parent()?;
-    let mut matches = Vec::new();
-    for item in Lowering::named_children(scope) {
-        if item.kind() != "struct_item" || rust_named_item_text(lo, item) != Some(struct_name) {
-            continue;
-        }
-        if let Some(field_type) = rust_struct_field_type(lo, item, field_name) {
-            matches.push(field_type);
-        }
-    }
-    let [field_type] = matches.as_slice() else {
-        return None;
-    };
-    Some(*field_type)
-}
-fn rust_enclosing_impl_item(mut node: TsNode) -> Option<TsNode> {
-    while let Some(parent) = node.parent() {
-        if parent.kind() == "impl_item" {
-            return Some(parent);
-        }
-        node = parent;
-    }
-    None
-}
-fn rust_named_item_text<'a>(lo: &'a Lowering, node: TsNode) -> Option<&'a str> {
-    node.child_by_field_name("name").map(|name| lo.text(name))
-}
-fn rust_struct_field_type<'tree>(
-    lo: &Lowering,
-    struct_item: TsNode<'tree>,
-    field_name: &str,
-) -> Option<TsNode<'tree>> {
-    let body = struct_item.child_by_field_name("body")?;
-    let mut matches = Vec::new();
-    for field in Lowering::named_children(body) {
-        if field.kind() != "field_declaration" {
-            continue;
-        }
-        let Some(name) = field.child_by_field_name("name") else {
-            continue;
-        };
-        if lo.text(name) == field_name {
-            matches.push(field.child_by_field_name("type")?);
-        }
-    }
-    let [field_type] = matches.as_slice() else {
-        return None;
-    };
-    Some(*field_type)
+fn rust_enclosing_impl_type_name(lo: &Lowering, impl_item: TsNode) -> Option<String> {
+    let type_node = impl_item.child_by_field_name("type")?;
+    let head = rust_type_head_preserving_case(lo.text(type_node))?;
+    (!head.contains("::")).then_some(head)
 }
 pub(super) fn lower_index(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
@@ -447,7 +416,7 @@ pub(super) fn lower_closure(lo: &mut Lowering, node: TsNode) -> NodeId {
     let is_async = rust_closure_has_async_modifier(node);
     let mut kids = Vec::new();
     if let Some(params) = node.child_by_field_name("parameters") {
-        lower_params(lo, params, &mut kids);
+        lower_params(lo, params, &mut kids, None);
     }
     let body = node
         .child_by_field_name("body")
@@ -467,12 +436,11 @@ pub(super) fn lower_closure(lo: &mut Lowering, node: TsNode) -> NodeId {
     }
 }
 fn rust_closure_has_async_modifier(node: TsNode) -> bool {
-    (0..node.child_count())
-        .any(|index| child_at(node, index).is_some_and(|child| child.kind() == "async"))
+    node.children().any(|child| child.kind() == "async")
 }
 pub(super) fn lower_negative_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let Some(child) = node.named_child(0) else {
+    let Some(child) = first_named_non_comment(node) else {
         return lo.raw(node.kind(), span, &[]);
     };
     match child.kind() {
@@ -504,28 +472,36 @@ pub(super) fn strip_rust_decimal_int_suffix(text: &str) -> &str {
         .unwrap_or(trimmed.len());
     trimmed[..end].trim_end_matches('_')
 }
+/// `Foo { a: x, ..base }` → its values after a literal `Foo{a,..}`, which keeps the type and the
+/// field that each value initializes.
 pub(super) fn lower_struct_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let kids: Vec<NodeId> = node
-        .child_by_field_name("body")
-        .map(|b| {
-            Lowering::named_children(b)
-                .into_iter()
-                .filter_map(|f| match f.kind() {
-                    "shorthand_field_identifier" | "field_identifier" | "identifier" => {
-                        Some(lower_expr(lo, f))
-                    }
-                    _ => match f.child_by_field_name("value") {
-                        Some(value) => Some(lower_expr(lo, value)),
-                        None => {
-                            let text = lo.text(f).trim();
-                            simple_rust_ident(text).then(|| lo.var(text, lo.span(f)))
-                        }
-                    },
-                })
-                .collect()
-        })
+    let mut shape = node
+        .child_by_field_name("name")
+        .map(|name| lo.type_spelling(name))
         .unwrap_or_default();
+    shape.push('{');
+    let mut values = Vec::new();
+    let fields = node
+        .child_by_field_name("body")
+        .map(Lowering::named_children)
+        .unwrap_or_default();
+    for field in fields {
+        let value = match field.child_by_field_name("value") {
+            Some(value) => Some(value),
+            None => last_named_non_comment(field), // `Foo { a }` or `..base`
+        };
+        match field.child_by_field_name("field") {
+            Some(name) => shape.push_str(lo.text(name)),
+            None if field.kind() == "base_field_initializer" => shape.push_str(".."),
+            None => shape.push_str(value.map(|name| lo.text(name)).unwrap_or_default()),
+        }
+        shape.push(',');
+        values.extend(value.map(|value| lower_expr(lo, value)));
+    }
+    shape.push('}');
+    let mut kids = vec![lo.str_content(&shape, span)];
+    kids.extend(values);
     lo.add(
         NodeKind::Seq,
         Payload::Name(lo.sym("rust_struct_expression")),

@@ -1,4 +1,4 @@
-use super::paths::{overlap_frac, span_lines};
+use super::paths::{overlap_frac, range_lines, span_lines};
 use crate::{Group, Loc};
 
 pub(crate) fn collapsed_sites(group: &Group) -> Vec<Loc> {
@@ -11,8 +11,9 @@ pub(crate) fn collapsed_sites(group: &Group) -> Vec<Loc> {
     locs.sort_by(|a, b| {
         a.file
             .cmp(&b.file)
-            .then_with(|| span_lines(b).cmp(&span_lines(a)))
+            .then_with(|| range_lines(b).cmp(&range_lines(a)))
             .then_with(|| a.start_line.cmp(&b.start_line))
+            .then_with(|| unit_rank(a).cmp(&unit_rank(b)))
     });
     let mut kept: Vec<Loc> = Vec::with_capacity(locs.len());
     let mut file_start = 0;
@@ -30,6 +31,11 @@ pub(crate) fn collapsed_sites(group: &Group) -> Vec<Loc> {
     let mut locs = kept;
     locs.sort_by_key(|b| std::cmp::Reverse(span_lines(b)));
     locs
+}
+
+/// Orders units at the same lines: whole ones before fragments, then by kind.
+pub(super) fn unit_rank(site: &Loc) -> (bool, u8) {
+    (site.is_fragment, site.kind as u8)
 }
 
 pub(crate) fn member_sites(group: &Group, collapsed_sites: &[Loc]) -> Vec<Option<u32>> {

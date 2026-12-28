@@ -2248,6 +2248,9 @@ behaviorally-equal misses: `abs(abs x)`≡`abs x` and `~(a&b)`≡`~a|~b` (both
 fully sound to add, #284); `max(max(a,b),c)`≡`max(a,max(b,c))` (compositional —
 MIN/MAX are commutative but not AC-flatten-eligible in `ops.rs`; the cleanest
 e-graph-revisit trigger); `x+x`≡`x*2` (the documented §BA gap).
+*Correction (2026-12):* the `max` pair is equal for integers only, which is all that
+the Lean proof covers. Written as ternaries, `a=1, b=NaN, c=0` gives 0 on the left and
+1 on the right. The oracle that confirmed the pair computed in `i64` (S5-C3).
 
 **S5-C5 (informed coverage auditor).** 15 gaps; the byte-pack (u16/u32) and
 low-bit-toggle rules have NO Lean proof (positive tests only), and many
@@ -2274,7 +2277,9 @@ shipped as deliberate moat work, every one recall-neutral on `bench/repos`:
   deferred), and `-(-a)→a` / `a&a→a` now gate on `proven_numeric` (genuine evidence,
   never the self-referential "param is Num because `-`/`&` was applied to it"
   inference). Untyped stays split; annotated still folds. C4's `abs`/De-Morgan
-  recall and MIN/MAX AC-flatten shipped together as #284.
+  recall and MIN/MAX AC-flatten shipped together as #284. The flattening is kept for
+  untyped operands as a decision for recall, not because it holds for every input: see
+  the correction under S5-C4. Operands proven to be floats do not merge.
 - **D (mod) — language-blind `%` (#290).** A distinct `Op::FloorMod` for Python/Ruby
   floored `%` (interpreted with floor semantics) vs C-family truncated `Op::Mod`;
   the oracle is no longer blind here. The `/`-division three-way split and JS int32

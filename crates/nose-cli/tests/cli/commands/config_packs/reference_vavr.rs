@@ -5,6 +5,10 @@ fn workspace() -> PathBuf {
 }
 
 fn query(mode: &str, locked: bool) -> serde_json::Value {
+    query_with(mode, locked, None)
+}
+
+fn query_with(mode: &str, locked: bool, cache: Option<&Path>) -> serde_json::Value {
     let mut command = Command::new(bin());
     command.args([
         "query",
@@ -23,6 +27,9 @@ fn query(mode: &str, locked: bool) -> serde_json::Value {
             "--semantic-pack-lock",
             "docs/examples/vavr-list-project-lock-v1.json",
         ]);
+    }
+    if let Some(cache) = cache {
+        command.args(["--cache-dir", cache.to_str().unwrap()]);
     }
     let output = command.current_dir(workspace()).output().unwrap();
     assert!(
@@ -87,4 +94,20 @@ fn shipped_vavr_reference_pack_changes_only_explicitly_locked_controls() {
         pack["external_exact_influence"]["influential_occurrences"],
         1
     );
+}
+
+#[test]
+fn cached_results_follow_the_project_lock() {
+    for mode in ["semantic", "near"] {
+        let clean = [query(mode, false), query(mode, true)];
+        assert_ne!(clean[0]["families"], clean[1]["families"]);
+        for first in [false, true] {
+            let cache = make_temp_dir("vavr_lock_cache");
+            for locked in [first, !first, first] {
+                let cached = query_with(mode, locked, Some(&cache));
+                assert_same_analysis(&clean[usize::from(locked)], &cached);
+            }
+            fs::remove_dir_all(cache).unwrap();
+        }
+    }
 }

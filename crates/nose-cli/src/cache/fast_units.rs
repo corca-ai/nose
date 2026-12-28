@@ -21,7 +21,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-const SNAPSHOT_SCHEMA: u32 = 3;
+const SNAPSHOT_SCHEMA: u32 = 6;
 
 mod bootstrap;
 pub(crate) use bootstrap::open_session;
@@ -424,7 +424,8 @@ fn rebuild_leaf(
     }
     let source = std::fs::read(path).ok()?;
     if source_file.path != path
-        || source::analysis_digest(path, source_file.lang, &source, snapshot.inline_suppression)
+        || source::analysis_identity(path, source_file.lang, &source, snapshot.inline_suppression)
+            .digest
             .as_bytes()
             != &source_file.digest
     {
@@ -502,7 +503,7 @@ fn restore_or_build_region(
     context: &super::CachedUnitContext,
 ) -> RestoredRegion {
     let options = super::options_digest(opts);
-    let key = super::unit_artifact_key(context, options);
+    let key = super::unit_artifact_key(context, options, None);
     if let Some(restored) = load_region(cas, *key.digest.as_bytes(), &il.meta.path) {
         return restored;
     }

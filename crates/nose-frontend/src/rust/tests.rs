@@ -2,26 +2,13 @@ use super::*;
 
 mod async_protocols;
 mod imports;
+mod item_index;
 mod surfaces;
 
 fn match_case_rhs_ints(src: &str) -> Vec<i64> {
     let interner = Interner::new();
     let il = lower(FileId(0), "t.rs", src.as_bytes(), &interner).expect("lower");
-    il.nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.kind == NodeKind::BinOp && n.payload == Payload::Op(Op::Eq))
-        .filter_map(|(idx, _)| {
-            let kids = il.children(NodeId(idx as u32));
-            match kids {
-                [_, rhs] => match il.node(*rhs).payload {
-                    Payload::LitInt(value) => Some(value),
-                    _ => None,
-                },
-                _ => None,
-            }
-        })
-        .collect()
+    crate::test_helpers::compared_ints(&il)
 }
 
 fn lower_rust(src: &str) -> (Interner, Il) {
@@ -295,8 +282,9 @@ fn macro_token_crate_and_super_atoms_do_not_fall_to_raw() {
     );
     let vars = var_names(&il, &interner);
     assert!(
-        vars.iter().any(|name| name == "crate") && vars.iter().any(|name| name == "super"),
-        "macro token atoms should still preserve path-root identity: {vars:?}"
+        vars.iter().any(|name| name == "crate::Kind")
+            && vars.iter().any(|name| name == "super::make"),
+        "a path in a macro keeps its root: {vars:?}"
     );
 }
 

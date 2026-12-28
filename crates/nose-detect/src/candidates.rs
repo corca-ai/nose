@@ -1,7 +1,7 @@
 use crate::{
     align,
     detectors::env_or,
-    exact_policy::exact_claim_eligible,
+    exact_policy::{exact_claim_eligible, Unread},
     locations::{connected_loc_of, group_locations},
     lsh,
     model::{EnclosingUnit, EquivalenceWitness, Group},
@@ -13,6 +13,7 @@ use nose_semantics::ValueLaw;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 mod coverage;
+mod exact_classes;
 use crate::orchestration::accepted::AcceptedPairs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,12 +33,15 @@ pub(crate) struct ConnectedAccepted {
     pub route: ConnectedRoute,
 }
 
-fn witness_kind(members: &[usize], units: &[UnitFeat]) -> &'static str {
+fn equal_values(members: &[usize], units: &[UnitFeat]) -> bool {
     let first = &units[members[0]];
-    if members.iter().all(|&m| {
-        let u = &units[m];
-        exact_claim_eligible(u) && u.value == first.value
-    }) {
+    members
+        .iter()
+        .all(|&m| exact_claim_eligible(&units[m]) && units[m].value == first.value)
+}
+
+fn witness_kind(members: &[usize], units: &[UnitFeat]) -> &'static str {
+    if equal_values(members, units) && all_same_unread(members, units) {
         "exact-value-graph"
     } else if (members.len() == 2
         && shared_anchor_weight(&units[members[0]].anchors, &units[members[1]].anchors) > 0)
@@ -47,6 +51,17 @@ fn witness_kind(members: &[usize], units: &[UnitFeat]) -> &'static str {
     } else {
         "structural-similarity"
     }
+}
+
+/// Every pair must agree: a member in another language agrees with two types that differ.
+fn all_same_unread(members: &[usize], units: &[UnitFeat]) -> bool {
+    let distinct = members
+        .iter()
+        .map(|&m| Unread::of(&units[m]))
+        .collect::<rustc_hash::FxHashSet<_>>();
+    distinct
+        .iter()
+        .all(|a| distinct.iter().all(|&b| a.agrees(b)))
 }
 
 fn group_witness(members: &[usize], units: &[UnitFeat]) -> EquivalenceWitness {
@@ -182,53 +197,67 @@ pub(crate) fn build_groups(
         }
     }
     let by_group = accepted.group_scores(&member_group, raw_groups.len());
-    let groups: Vec<Group> = raw_groups
+    // The first claim of a group takes its place and its edges; proven sets inside follow.
+    let (raw_groups, proven): (Vec<_>, Vec<_>) = raw_groups
         .par_iter()
-        .enumerate()
-        .map(|(group_index, members)| {
-            let (sum, n) = by_group[group_index];
-            let score = if n == 0 { 0.0 } else { sum / n as f64 };
-            let witness = group_witness(members, units);
-            let equal_values = matches!(
-                &witness.evidence,
-                crate::WitnessEvidence::ExactValueGraph { .. }
-            );
-            let mut locs = group_locations(units, members, enclosing, equal_values);
-            // If every member shares a heavy sub-DAG (a partial / sub-DAG clone), annotate each
-            // site with its OWN source range for that shared computation — so the report can point
-            // at where the shared logic lives in each copy, not just that one exists.
-            if let Some(hash) = shared_subdag_hash(members, units) {
-                for (&m, loc) in members.iter().zip(locs.iter_mut()) {
-                    if let Some(a) = units[m].anchors.iter().find(|a| a.hash == hash) {
-                        if a.line_start > 0 || a.line_end > 0 {
-                            loc.shared_subdag = Some((a.line_start, a.line_end));
-                            loc.shared_source_region = units[m]
-                                .source_document
-                                .as_ref()
-                                .filter(|_| a.source_is_local)
-                                .and_then(|source| source.line_region(a.line_start, a.line_end));
-                        }
+        .map(|members| {
+            let mut claims = exact_classes::claims(members, units);
+            let first = claims.similar.unwrap_or_else(|| claims.exact.remove(0));
+            (first, claims.exact)
+        })
+        .unzip();
+    let proven = proven.concat();
+    let build = |members: &Vec<usize>, score: f64| {
+        let witness = group_witness(members, units);
+        let equal_values = matches!(
+            &witness.evidence,
+            crate::WitnessEvidence::ExactValueGraph { .. }
+        );
+        let mut locs = group_locations(units, members, enclosing, equal_values);
+        // If every member shares a heavy sub-DAG (a partial / sub-DAG clone), annotate each
+        // site with its OWN source range for that shared computation — so the report can point
+        // at where the shared logic lives in each copy, not just that one exists.
+        if let Some(hash) = shared_subdag_hash(members, units) {
+            for (&m, loc) in members.iter().zip(locs.iter_mut()) {
+                if let Some(a) = units[m].anchors.iter().find(|a| a.hash == hash) {
+                    if a.line_start > 0 || a.line_end > 0 {
+                        loc.shared_subdag = Some((a.line_start, a.line_end));
+                        loc.shared_source_region = units[m]
+                            .source_document
+                            .as_ref()
+                            .filter(|_| a.source_is_local)
+                            .and_then(|source| source.line_region(a.line_start, a.line_end));
                     }
                 }
             }
-            Group {
-                score: round3(score),
-                members: locs,
-                semantic_laws: semantic_laws_for_members(members, units),
-                abstraction_witness: if opts.abstraction_witnesses {
-                    units::abstraction_family_witness(members.iter().map(|&m| &units[m]))
-                } else {
-                    None
-                },
-                witness: Some(witness),
-            }
-        })
+        }
+        Group {
+            score: round3(score),
+            members: locs,
+            semantic_laws: semantic_laws_for_members(members, units),
+            abstraction_witness: if opts.abstraction_witnesses {
+                units::abstraction_family_witness(members.iter().map(|&m| &units[m]))
+            } else {
+                None
+            },
+            witness: Some(witness),
+        }
+    };
+    let mut groups: Vec<Group> = raw_groups
+        .par_iter()
+        .zip(&by_group)
+        .map(|(members, &(sum, n))| build(members, if n == 0 { 0.0 } else { sum / n as f64 }))
         .collect();
-    let accepted_group_edges = if trace_accepted_coverage {
-        coverage::accepted_edges_by_group(units, raw_groups, &groups, accepted)
+    let mut accepted_group_edges = if trace_accepted_coverage {
+        coverage::accepted_edges_by_group(units, &raw_groups, &groups, accepted)
     } else {
         Vec::new()
     };
+    groups.par_extend(proven.par_iter().map(|members| build(members, 1.0)));
+    if trace_accepted_coverage {
+        let edges = proven.iter().map(|_| crate::GroupEdges::AllNonNested(1.0));
+        accepted_group_edges.extend(edges);
+    }
     (groups, accepted_group_edges)
 }
 
@@ -315,24 +344,37 @@ fn semantic_laws_for_members(members: &[usize], units: &[UnitFeat]) -> Vec<Value
 }
 
 fn exact_value_buckets(units: &[UnitFeat]) -> (Vec<Vec<u32>>, Vec<usize>) {
-    let mut buckets: FxHashMap<&[u64], Vec<u32>> = FxHashMap::default();
+    type Alike = FxHashMap<Unread, Vec<u32>>;
+    let mut by_value: FxHashMap<(&[u64], u64), Alike> = FxHashMap::default();
     let mut classes = vec![0; units.len()];
     for (idx, unit) in units.iter().enumerate() {
         if exact_claim_eligible(unit) {
-            let members = buckets.entry(unit.value.as_slice()).or_default();
+            let members = by_value
+                .entry((unit.value.as_slice(), unit.unread.binding))
+                .or_default()
+                .entry(Unread::of(unit))
+                .or_default();
             members.push(idx as u32);
             // Zero is the common rejected-score class. Eligible singleton classes
             // survive even when their bucket produces no candidate pairs.
             classes[idx] = members[0] as usize + 1;
         }
     }
-    (
-        buckets
-            .into_values()
-            .filter(|members| members.len() >= 2)
-            .collect(),
-        classes,
-    )
+    let mut buckets = Vec::new();
+    for alike in by_value.into_values() {
+        let mut types = alike.keys().map(|unread| unread.types);
+        let first = types.next();
+        if types.all(|next| Some(next) == first) {
+            buckets.extend(alike.into_values());
+        } else {
+            // Units in different languages match although their types are spelled differently.
+            let mut members = alike.into_values().flatten().collect::<Vec<_>>();
+            members.sort_unstable();
+            buckets.push(members);
+        }
+    }
+    buckets.retain(|members| members.len() >= 2);
+    (buckets, classes)
 }
 
 /// An anchor present in more than this many units is boilerplate (a common idiom), not a

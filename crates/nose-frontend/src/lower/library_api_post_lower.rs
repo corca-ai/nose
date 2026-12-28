@@ -95,8 +95,11 @@ pub(super) fn record_post_lower_library_api_evidence(il: &mut Il, interner: &Int
         .filter_map(|(idx, node)| (node.kind == NodeKind::Var).then_some(NodeId(idx as u32)))
         .collect();
     let mut dependency_cache = LibraryApiDependencyCache::default();
+    // This pass adds no import evidence, so the answer holds for every call.
+    let python_wildcard_import =
+        il.meta.lang == Lang::Python && post_lower_has_python_wildcard_import_evidence(il);
     for call in calls {
-        if record_post_lower_free_name_library_api(il, interner, call) {
+        if !python_wildcard_import && record_post_lower_free_name_library_api(il, interner, call) {
             continue;
         }
         if record_post_lower_ruby_static_member_library_api(il, interner, call) {
@@ -146,9 +149,6 @@ fn record_post_lower_free_name_library_api(il: &mut Il, interner: &Interner, cal
     ) else {
         return false;
     };
-    if il.meta.lang == Lang::Python && post_lower_has_python_wildcard_import_evidence(il) {
-        return false;
-    }
     let Some(dependencies) =
         post_lower_free_name_library_api_dependencies(il, interner, call, callee, contract.callee)
     else {

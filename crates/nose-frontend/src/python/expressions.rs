@@ -18,7 +18,7 @@ pub(super) fn lower_string(lo: &mut Lowering, node: TsNode) -> NodeId {
         // `interpolation` wraps the expression as its first named child.
         if let Some(e) = interp
             .child_by_field_name("expression")
-            .or_else(|| interp.named_child(0))
+            .or_else(|| first_semantic_named_child(interp))
         {
             let sub = lower_expr(lo, e);
             acc = lo.add(NodeKind::BinOp, Payload::Op(Op::Add), span, &[acc, sub]);
@@ -26,15 +26,15 @@ pub(super) fn lower_string(lo: &mut Lowering, node: TsNode) -> NodeId {
     }
     acc
 }
+
 pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
     match node.kind() {
-        "case_pattern" => node
-            .named_child(0)
-            .map(|c| lower_expr(lo, c))
+        "case_pattern" => first_semantic_named_child(node)
+            .map(|c| lower_literal_pattern(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "comment" | "line_continuation" => lo.empty_block(span),
-        "identifier" => lo.var(lo.text(node), span),
+        "identifier" => crate::lower::read_name(lo, lo.text(node), span),
         "dotted_name" => lower_dotted_name(lo, node),
         "integer" => {
             let t = lo.text(node);
@@ -56,15 +56,19 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "subscript" => lower_subscript(lo, node),
         "lambda" => lower_lambda(lo, node),
         "slice" => lower_slice(lo, node),
-        "list" | "tuple" | "set" => {
+        // `return a, b` returns a tuple as `return (a, b)` does.
+        "list" | "tuple" | "set" | "expression_list" => {
             let kids: Vec<NodeId> = semantic_named_children(node)
                 .into_iter()
                 .map(|c| lower_expr(lo, c))
                 .collect();
-            let tag = lo.sym(node.kind());
+            let tag = match node.kind() {
+                "expression_list" => lo.sym("tuple"),
+                kind => lo.sym(kind),
+            };
             lo.add(NodeKind::Seq, Payload::Name(tag), span, &kids)
         }
-        "pattern_list" | "expression_list" | "list_pattern" | "tuple_pattern" => {
+        "pattern_list" | "list_pattern" | "tuple_pattern" => {
             let kids: Vec<NodeId> = semantic_named_children(node)
                 .into_iter()
                 .map(|c| lower_expr(lo, c))
@@ -77,8 +81,8 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         "list_splat" | "dictionary_splat" => lower_splat(lo, node),
         // Splat PATTERNS (assignment targets like `a, *rest = xs`) strip to the inner
         // expression — they are bind sites, not call arguments.
-        "list_splat_pattern" | "dictionary_splat_pattern" => node
-            .named_child(0)
+        "list_splat_pattern" => lower_splat(lo, node),
+        "dictionary_splat_pattern" => first_semantic_named_child(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         // A standalone dict-comprehension `pair` (`{k: v for ...}`) is the loop
@@ -91,13 +95,11 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
         | "generator_expression"
         | "dictionary_comprehension" => lower_comprehension(lo, node),
         "conditional_expression" => lower_ternary(lo, node),
-        "parenthesized_expression" => node
-            .named_child(0)
+        "parenthesized_expression" => first_semantic_named_child(node)
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "await" => {
-            let value = node
-                .named_child(0)
+            let value = first_semantic_named_child(node)
                 .map(|c| lower_expr(lo, c))
                 .unwrap_or_else(|| lo.empty_block(span));
             lo.await_boundary(span, value)
@@ -116,8 +118,8 @@ pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
             .map(|c| lower_expr(lo, c))
             .unwrap_or_else(|| lo.empty_block(span)),
         "yield" => {
-            let value = node.named_child(0).map(|c| lower_expr(lo, c));
-            lo.yield_boundary(span, value)
+            let value = first_semantic_named_child(node).map(|c| lower_expr(lo, c));
+            lo.yield_boundary(node, value)
         }
         _ => {
             let kids: Vec<NodeId> = semantic_named_children(node)
@@ -173,10 +175,18 @@ pub(super) fn lower_subscript(lo: &mut Lowering, node: TsNode) -> NodeId {
         .child_by_field_name("value")
         .map(|v| lower_expr(lo, v))
         .unwrap_or_else(|| lo.empty_block(span));
-    let idx = node
-        .child_by_field_name("subscript")
-        .map(|s| lower_expr(lo, s))
-        .unwrap_or_else(|| lo.empty_block(span));
+    let subscripts: Vec<TsNode> = node.children_by_field_name("subscript").collect();
+    let idx: Vec<NodeId> = subscripts.iter().map(|&s| lower_expr(lo, s)).collect();
+    let idx = match idx.as_slice() {
+        [] => lo.empty_block(span),
+        [only] if !crate::lower::has_direct_token(node, ",") => *only,
+        // `M[i, j]` is `M[(i, j)]`.
+        several => {
+            let at = lo.span(subscripts[0]);
+            let tag = lo.sym("tuple");
+            lo.add(NodeKind::Seq, Payload::Name(tag), at, several)
+        }
+    };
     lo.add(NodeKind::Index, Payload::None, span, &[base, idx])
 }
 pub(super) fn lower_lambda(lo: &mut Lowering, node: TsNode) -> NodeId {
@@ -210,8 +220,7 @@ pub(super) fn lower_slice(lo: &mut Lowering, node: TsNode) -> NodeId {
     // positional.
     let mut slots: Vec<NodeId> = Vec::new();
     let mut cur: Option<NodeId> = None;
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
+    for child in node.children() {
         if child.kind() == ":" {
             slots.push(
                 cur.take().unwrap_or_else(|| {
@@ -299,11 +308,10 @@ pub(super) fn lower_dictionary_pair(lo: &mut Lowering, node: TsNode) -> NodeId {
 /// on its dynamic arity (coevo series 7, S1).
 pub(super) fn lower_splat(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let inner = node
-        .named_child(0)
+    let inner = first_semantic_named_child(node)
         .map(|c| lower_expr(lo, c))
         .unwrap_or_else(|| lo.empty_block(span));
-    let mark = lo.sym(if node.kind() == "list_splat" {
+    let mark = lo.sym(if node.kind().starts_with("list_splat") {
         "*"
     } else {
         "**"
@@ -349,7 +357,55 @@ pub(super) fn lower_call(lo: &mut Lowering, node: TsNode) -> NodeId {
     lo.add(NodeKind::Call, Payload::None, span, &kids)
 }
 pub(super) fn lower_binary(lo: &mut Lowering, node: TsNode) -> NodeId {
-    crate::lower::binary(lo, node, py_bin_op, lower_expr)
+    let mut parts = Vec::new();
+    collect_binary_parts(lo, node, &mut parts);
+    if let [OperatorPart::Operand(_)] = parts.as_slice() {
+        return crate::lower::binary(lo, node, py_bin_op, lower_expr);
+    }
+    crate::lower::group_operators(lo, &parts, lower_expr, |lo, node, span, operands| {
+        let op_text = binary_operator_text(lo, node);
+        match py_bin_op(op_text) {
+            Some(op) => lo.add(NodeKind::BinOp, Payload::Op(op), span, operands),
+            None => lo.raw(&format!("binary_operator {op_text}"), span, operands),
+        }
+    })
+    .unwrap_or_else(|| lo.empty_block(lo.span(node)))
+}
+/// Python reads `a & b ^ c` as `(a & b) ^ c`, but the grammar as `a & (b ^ c)`.
+fn collect_binary_parts<'t>(lo: &Lowering, node: TsNode<'t>, parts: &mut Vec<OperatorPart<'t>>) {
+    let level = match binary_operator_text(lo, node) {
+        "|" => 0,
+        "^" => 1,
+        "&" => 2,
+        "<<" | ">>" => 3,
+        "+" | "-" => 4,
+        "*" | "/" | "//" | "%" | "@" => 5,
+        // `**` is right in the grammar, also next to a sign.
+        _ => return parts.push(OperatorPart::Operand(node)),
+    };
+    let left = node.child_by_field_name("left");
+    let right = node.child_by_field_name("right");
+    let (Some(left), Some(right)) = (left, right) else {
+        return parts.push(OperatorPart::Operand(node));
+    };
+    collect_binary_parts(lo, left, parts);
+    parts.push(OperatorPart::Infix {
+        node,
+        precedence: Precedence {
+            level,
+            right_associative: false,
+        },
+        middle: None,
+    });
+    collect_binary_parts(lo, right, parts);
+}
+fn binary_operator_text<'a>(lo: &Lowering<'a>, node: TsNode) -> &'a str {
+    match node.kind() {
+        "binary_operator" => node
+            .child_by_field_name("operator")
+            .map_or("", |op| lo.text(op)),
+        _ => "",
+    }
 }
 pub(super) fn lower_boolop(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
@@ -396,8 +452,7 @@ pub(super) fn lower_comparison(lo: &mut Lowering, node: TsNode) -> NodeId {
     let mut operand_nodes: Vec<TsNode> = Vec::new();
     let mut ops: Vec<(Op, bool, Option<SourceOperatorKind>)> = Vec::new();
     let mut pending: Vec<String> = Vec::new();
-    let mut cur = node.walk();
-    for c in node.children(&mut cur) {
+    for c in node.children() {
         if c.kind() == "line_continuation" {
             continue;
         }
@@ -419,12 +474,21 @@ pub(super) fn lower_comparison(lo: &mut Lowering, node: TsNode) -> NodeId {
             .map(|n| lower_expr(lo, *n))
             .unwrap_or_else(|| lo.empty_block(span));
     }
+    let chained = operand_nodes.len() > 2;
+    if chained {
+        if let Some(raw) = crate::lower::operand_copy_boundary(lo, node, lower_expr) {
+            return raw;
+        }
+    }
+    let copies = if chained { 2 } else { 1 };
     let mut acc: Option<NodeId> = None;
     for i in 0..operand_nodes.len() - 1 {
         // Lower each operand fresh per use so a chained `a<b<c` keeps `b` as two
         // independent subtrees (a tree, not a shared-child DAG).
-        let l = lower_expr(lo, operand_nodes[i]);
-        let r = lower_expr(lo, operand_nodes[i + 1]);
+        let mut operand =
+            |n| crate::lower::copied_operand(lo, copies, |lo| lower_expr(lo, operand_nodes[n]));
+        let l = operand(i);
+        let r = operand(i + 1);
         let pair_span = lo
             .span(operand_nodes[i])
             .merge(lo.span(operand_nodes[i + 1]));

@@ -4,6 +4,7 @@ use super::git::{
 };
 use super::targets::{direct_targets, same_loc};
 use super::*;
+use crate::ambient_paths::AmbientPaths;
 use crate::cli_args::QueryArgs;
 use crate::query_dataset::{build_divergence_families, prepare_divergence_query};
 use crate::query_witness::enrich_graded_witnesses;
@@ -29,15 +30,13 @@ pub(crate) fn detect_divergences(
         "nose needs a git repository to compare the working tree to a git ref (`base=`/`--base`)",
     )?;
     let cfg = crate::config::load_query(args.config.as_deref())?;
-    let ignore_file = args.ignore_file.clone().or_else(|| cfg.ignore_file.clone());
 
     // Structured ignores suppress accepted divergences, so an intentional fork doesn't
     // re-fail every PR. Load them before diff short-circuiting so malformed ignore files
     // fail consistently even on empty diffs.
-    let ignore_set = crate::ignores::load_for_query(ignore_file.as_deref())?;
-    if let Some(set) = &ignore_set {
-        set.warn_expired();
-    }
+    let ignore_set =
+        crate::ignores::load_configured(args.ignore_file.as_ref(), cfg.ignore_file.as_ref())?
+            .map(|set| set.with_locations_in(&root));
 
     let divergence_paths = repo_relative_paths(&args.paths, &root);
     ensure_base_ref_available(&root, base_ref)?;
@@ -54,6 +53,10 @@ pub(crate) fn detect_divergences(
     let base_paths = reroot_paths(&divergence_paths, &base_tree.path);
     let base_refs = base_paths.iter().map(PathBuf::as_path).collect::<Vec<_>>();
     let plan = prepare_divergence_query(args)?;
+    // `TMPDIR` and the checkout location must not decide what counts as test or build output.
+    let base_canonical = canonical(&base_tree.path);
+    let ambient =
+        AmbientPaths::new([&root, &base_tree.path, &base_canonical].map(PathBuf::as_path));
     let current_projection_opts = *plan.options();
     // Current-tree witness projection is independent of base detection. Overlap it on one
     // dedicated thread, but keep the projection itself serial: letting both sides consume
@@ -72,7 +75,7 @@ pub(crate) fn detect_divergences(
             })
         });
         let detected = time_stage("base_detect", || {
-            build_divergence_families(args, &base_refs, plan)
+            build_divergence_families(args, &base_refs, plan, &ambient)
         });
         let preprojected_current = projection
             .join()
@@ -117,7 +120,7 @@ pub(crate) fn detect_divergences(
             .collect::<Vec<_>>();
         let current_plan = prepare_divergence_query(args)?;
         let (mut current_families, _, _) =
-            build_divergence_families(args, &current_refs, current_plan)?;
+            build_divergence_families(args, &current_refs, current_plan, &ambient)?;
         let current_prefix = canonical(&root);
         for family in &mut current_families {
             for loc in &mut family.locations {

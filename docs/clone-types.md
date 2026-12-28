@@ -33,11 +33,94 @@ An existing unit family covering the same complete source lines remains the
 preferred boundary. `copy-paste` is a source-copy witness; `exact` remains the
 modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select one.
 
-## Type-2 — identifiers and types fully; literals on a two-axis split
+## Type-2 — identifiers in both channels; types and literals on a two-axis split
 
 - **Identifiers** are alpha-renamed to canonical ids in the normalized unit channels, so
-  renamed copies can converge under `semantic` or `near`.
-- **Types** are erased during normalization.
+  renamed copies can converge under `semantic` or `near`. A name that is not local, such as
+  that of a called function, a member or a type, is part of the behavior, so `semantic` keeps
+  it. `near` counts it as some name, like a literal counts as some literal.
+- **Types** are not part of the normalized code. `near` ignores them. `semantic` compares them
+  apart from the code: when lowering is done, nose records each source token that no part of the
+  normalized code stands for, above all types, defaults and `*rest` markers. Units with equal
+  code are `exact` only if this record is equal too. Types count within one language only, and
+  not in Python, JavaScript, TypeScript and Ruby, which do not use them when the program runs.
+  Access modifiers, `throws` clauses and annotations such as `@Override` never count.
+  A type also does not count where it adds nothing: it belongs to a parameter that no value
+  depends on, lowering has read it (`List<T>` and `Queue<T>` are both sequences), or the compiler
+  infers it anyway, as in Java's `int total = 0` within a method that only uses `int`. Where nose
+  cannot tell, it counts: `int x = row.today` may convert, so it is not `exact` to using
+  `row.today` directly. Two spellings of one type, such as Swift's `[String: Int]` and
+  `Dictionary<String, Int>`, count as different. In C and Go, `&x` and `*x` differ from
+  `x`; in JavaScript and TypeScript, `new A(x)` differs from `A(x)`.
+- **Names from outside** that nose cannot resolve, such as a function from another file, prove
+  nothing on their own: `foo` may mean something else elsewhere. Two functions or methods that
+  stand directly in the same scope of one file see the same definitions, though. They are
+  `exact` if they use the same outer names and are equal otherwise. Because the callee is
+  unknown, more is compared here: the order of calls, field and element reads and loops, and
+  all source text that lowering otherwise takes for granted, such as the container type of a
+  parameter, which can select an overload, or the type in `new Box<T>(x)`. A function that reads an outer
+  variable and also calls or changes something stays `similar`, since the call may change the
+  variable. So does one whose names depend on its place, such as `__func__`, Ruby's `super` or a
+  macro that is redefined in between.
+- **Imported names** stand for what the import says, so two files that import the same module
+  may use it in `exact` functions. An import relative to the file counts with its place:
+  `from .a import go`, `import "./a"` and `use super::a` name the same only in files of the same
+  directory (for `..`, of the same parent directory), and `use crate::a` only in one crate.
+- **Names of local variables** do not count, unless other code can see them: Python's `locals()`,
+  Ruby's `binding`, `eval`, or a macro that turns its argument into text. A local variable has its
+  name only within its block, lambda or function; the same name elsewhere stands for something else.
+- **Known names** count by what they stand for, so functions of different files and types can be
+  `exact`. nose looks a name up as the language does, from the function outwards. In Java, Rust,
+  Swift, Go, C, Python and JavaScript it knows imports, constants with a written-out value and
+  functions of the same file; such a function stands for its source and what the names in it stand
+  for. It also knows Java types by their package, macros of C, and the fields and methods that
+  `self` or `this` offers, by their types. In Go and C a name that the file does not define
+  belongs to the package or to the included files, and means the same only in one directory. The same holds for a function that the file only declares,
+  such as `int f(int);`. A Java `native` method is not known. Where
+  a name could be hidden, such as by `use a::*` of a relative path, nose does not know it, and the
+  function is `exact` only to others in its scope.
+  This rests on two assumptions: the same qualified name or absolute import path is the same thing
+  in the whole analyzed tree, also if it holds two versions of a library; and types that are spelled
+  the same are the same. Annotations of Java and attributes of Rust are compared with what their
+  names are imported from. Those that only inform, such as `@Nullable`, `#[inline]` and `#[test]`,
+  do not count, and `@Test` or `@Before` is the same from every test library. A Java method that a
+  parent class of another file defines can hide a static import; nose does not see that.
+  In Ruby nose knows classes that the file does not define, as names of the language, and calls on
+  the object itself within one class; `super`, class variables and `eval` are not known.
+- **Definitions change.** If a file sets a variable or defines a macro again between two functions,
+  a default value, decorator or macro in them stands for something else, and they are not `exact`.
+  A constant or function of the file counts with its declared type, so `K / 2` is not the same for a
+  `float64` and an untyped `K`.
+- **The end of a Rust value** counts where a block holds the result of a call, and where a lock or a
+  borrow of the standard library is used without a variable. A temporary value of another type with
+  a `Drop` of its own may end elsewhere in functions that are `exact`.
+- **Changed libraries.** `JSON.parse = f` in a file keeps its functions from being `exact` to those of
+  others. nose does not see `Object.assign(JSON, ..)` or Python's `globals()["len"] = f`.
+- **Numbers of Java.** `return c ? a : b` counts as `if (c) return a; return b`, although the first one
+  converts both to one type if one is an `int` and the other a `double`.
+- **Tables** such as `const known = new Set(["a", "b"])` count with their contents if the file sets
+  them once and never changes them.
+- **`await`, `yield` and `try`** count with the place where they stand, like a call: they can
+  suspend or leave the function. Whether a function is `async`, a generator or `throws` counts too.
+  `near` still matches an async function with its sync twin. `async for`, `async with` and `defer`
+  are not modeled and rule out the claim.
+- **Names of the language**, such as Python's `isinstance` and `ValueError` or JavaScript's `JSON`,
+  mean the same in every file that does nothing but read them. A file that defines or imports the
+  name anywhere, or has a `from a import *`, is left out. So is what depends on its place:
+  `locals`, `eval`, `__name__`, `require`. Other names from outside mean the same in one scope. In
+  Python and JavaScript a class is no such scope, so methods of two classes in one file can be equal
+  unless they use `super` or a private name (`self.__a`, `this.#a`). Python's `super` is the same in
+  the classes of one file that list the same parents.
+- **Python decorators** must be the same on both sides. `@classmethod`, `@staticmethod` and
+  `@property` are known everywhere. Any other one can do anything with the function, so it only
+  counts as the same if it is spelled the same and its names stand for the same, as above.
+- **The same source** in the same scope of one file does the same, even if nose does not model
+  every construct in it. In other scopes it does if every name in it is known and stands for the
+  same. Two such functions that differ only in their name, in comments and layout, and in the names
+  of local variables are `exact`. A local name counts if it also stands in a string or for a field.
+  Excluded are functions that stand inside another function, that keep
+  state of their own (a C `static` variable that is not `const`, a Python default such as `seen=[]`), or whose meaning
+  depends on their place, as above.
 - **Literal values** are handled deliberately on two axes. The *behavioral* fingerprint
   RETAINS behavior-defining literals (`0` ≠ `1`, `true` ≠ `false`, distinct strings/floats) —
   different literals are different behavior. The *structural* fingerprint abstracts them to
@@ -114,9 +197,9 @@ core canonicalizations, but not a per-run or whole-pipeline proof. See
   shadowing/import, arity, and effect/demand obligations for that API are proven.
 - **Unproven method calls share an opaque identity keyed by the method name.** An
   unresolved `obj.foo(x)` is modeled as one opaque operation keyed by `foo`, so two
-  callers of same-named methods on *different* receiver types — or whose `foo` bodies
-  differ but nose cannot resolve which is called — converge. Resolving them needs
-  receiver-type analysis the value model erases. A consequence: a behavior-changing
+  callers of same-named methods whose `foo` bodies differ, but where nose cannot resolve
+  which is called, converge. Receivers that are parameters with different declared types
+  stay apart; for other receivers this needs type analysis that the value model lacks. A consequence: a behavior-changing
   decorator on a method (`@cached`, `@retry`) is invisible to its callers' fingerprints
   (the decorator is dropped in lowering and the call is name-keyed) — see
   [experiments §CG](experiments.md). Free-function calls do NOT share this hazard:
@@ -125,7 +208,8 @@ core canonicalizations, but not a per-run or whole-pipeline proof. See
   [normalization](normalization.md)); general recursion↔iteration remains out of scope.
 - The behavioral *proof* (`nose verify`) covers only interpretable (≈ pure) units; detection
   itself runs on every unit via the fingerprint, but pairs outside that interpretable slice
-  carry no per-pair behavioral proof.
+  carry no per-pair behavioral proof. `nose verify` prints how many units
+  that is, as [benchmark](benchmark.md) explains.
 - Type-4 coverage is a **growing set of modeled equivalences**, not a guarantee about any
   given pair of semantically-equal fragments.
 - **JS loose equality is fail-closed outside the null-ish contract**: `a == b` over
@@ -156,7 +240,9 @@ core canonicalizations, but not a per-run or whole-pipeline proof. See
   and Go `math.Min`/`math.Max` return `NaN` if any argument is `NaN`; Java
   `Math.min`/`Math.max` lower only with unshadowed `Math` plus integer-domain
   proof for their value arguments. Free `min`/`max` lowering needs integer-domain
-  proof before it can use the modeled Min/Max node.
+  proof before it can use the modeled Min/Max node. A ternary over an operand that is
+  proven to be a float stays a plain selection, because `a < b ? a : b` and
+  `b < a ? b : a` differ for `NaN`.
 - **Float-sensitive abs APIs stay exact-closed**: JS-family `Math.abs` and Go
   `math.Abs` differ from ternary absolute-value idioms on signed zero; Java
   `Math.abs` likewise lowers only with unshadowed `Math` plus integer-domain

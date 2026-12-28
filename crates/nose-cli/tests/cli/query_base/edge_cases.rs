@@ -30,6 +30,30 @@ fn query_base_json(dir: &Path) -> serde_json::Value {
 }
 
 #[test]
+fn query_base_ignores_an_edit_to_one_of_several_vendored_copies() {
+    // The same edit between two maintained copies is flagged.
+    for (tag, first, second, expected) in [
+        ("maintained", "a/f.py", "b/f.py", 1),
+        ("vendored", "a/vendor/f.py", "b/vendor/f.py", 0),
+    ] {
+        let dir = make_temp_dir(&format!("query_base_vendored_{tag}"));
+        write_files(
+            &dir,
+            &[
+                (first, &edge_body("first", "total", "x")),
+                (second, &edge_body("second", "acc", "v")),
+            ],
+        );
+        init_git_repo(&dir);
+        let edited = edge_body("first", "total", "x").replace("x * x", "x * x + 1");
+        fs::write(dir.join(first), edited).unwrap();
+
+        let json = query_base_json(&dir);
+        assert_eq!(json["summary"]["divergences"], expected, "{tag}: {json}");
+    }
+}
+
+#[test]
 fn query_base_pure_rename_without_content_change_stays_quiet() {
     let dir = edge_project("query_base_pure_rename");
     git_in(&dir, &["mv", "a/f.py", "a/moved.py"]);
@@ -229,4 +253,41 @@ fn query_base_missing_base_ref_fails_clearly() {
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Tests that start with the same lines and go on differently, with a common line here and there. A
+/// helper for all of the function would be mostly parameters, but the start is a real copy.
+#[test]
+fn a_copied_start_of_different_functions_is_on_the_default_list() {
+    let project = TempProject::new("copied_body");
+    let function = |name: &str| {
+        let own: String = (0..20)
+            .map(|k| format!("  {name}{k}.{name}(\"{name}\", {k});\n  t.next();\n"))
+            .collect();
+        format!(
+            "test(\"{name}\", async t => {{\n  const server = await createServer(t);\n  let count = 0;\n  server.post(\"/\", async (request, response) => {{\n    count++;\n    const body = await parse(request);\n    log(body.size, count);\n    response.json(body);\n  }});\n  await server.start(count);\n{own}}});\n"
+        )
+    };
+    for name in ["alpha", "beta", "gamma"] {
+        project.write(&format!("{name}.js"), &function(name));
+    }
+    let json = query_json(&run(&[
+        "query",
+        project.path().to_str().unwrap(),
+        "top=0",
+        "--format",
+        "json",
+    ]));
+    let places: Vec<_> = query_families(&json)
+        .iter()
+        .flat_map(|family| family["locations"].as_array().unwrap())
+        .map(|place| {
+            (
+                place["start"].as_u64().unwrap(),
+                place["end"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    // The call on line 11 is the same up to its name.
+    assert_eq!(places, [(2, 11); 3], "{json}");
 }

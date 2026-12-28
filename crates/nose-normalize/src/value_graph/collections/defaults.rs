@@ -28,10 +28,33 @@ impl<'a> Builder<'a> {
             }
             else_v
         };
-        Some(self.mk(
+        Some(self.mk_lazy_map_default(map, key, default))
+    }
+
+    /// `has(k) ? get(k) : default`. `getOrDefault(k, compute())` always runs `compute`, and this
+    /// form runs it only for an absent key, so a default that can have an effect or raise is
+    /// marked. Lazy forms still converge with each other, and plain defaults with every form.
+    pub(in crate::value_graph) fn mk_lazy_map_default(
+        &mut self,
+        map: ValueId,
+        key: ValueId,
+        default: ValueId,
+    ) -> ValueId {
+        let observable = |op: &ValOp| {
+            matches!(
+                op,
+                ValOp::Call(_) | ValOp::Hof(_) | ValOp::Opaque(_) | ValOp::Field(_) | ValOp::Index
+            ) || is_division(op)
+        };
+        let default = if self.any_in_value(default, observable) {
+            self.mk(ValOp::Opaque(LAZY_DEFAULT_TAG), vec![default])
+        } else {
+            default
+        };
+        self.mk(
             ValOp::Call(builtin_tag(Builtin::GetOrDefault)),
             vec![map, key, default],
-        ))
+        )
     }
 
     pub(in crate::value_graph) fn value_default_pattern(
@@ -213,7 +236,7 @@ impl<'a> Builder<'a> {
 
     fn is_static_membership_collection(&self, value: ValueId) -> bool {
         let node = &self.nodes[value as usize];
-        matches!(node.op, ValOp::Seq(SEQ_VALUE_COLLECTION)) && !node.args.is_empty()
+        matches!(node.op, ValOp::Seq(SEQ_VALUE_COLLECTION | SEQ_VALUE_SET)) && !node.args.is_empty()
     }
 
     fn own_property_condition(&self, cond: ValueId) -> Option<(ValueId, ValueId, bool)> {
@@ -318,7 +341,7 @@ impl<'a> Builder<'a> {
         value: ValueId,
     ) -> ValueId {
         let node = &self.nodes[value as usize];
-        if !matches!(node.op, ValOp::Seq(SEQ_VALUE_COLLECTION)) {
+        if !matches!(node.op, ValOp::Seq(SEQ_VALUE_COLLECTION | SEQ_VALUE_SET)) {
             return value;
         }
         let mut items = node.args.clone();

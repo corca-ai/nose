@@ -19,10 +19,10 @@ pub(crate) fn detect(
     let digests = docs
         .iter()
         .map(|(_, source)| {
-            ContentDigest::derive(b"nose.markdown-document.v1", &[source.as_bytes()])
+            ContentDigest::derive(b"nose.markdown-document.v2", &[source.as_bytes()])
         })
         .collect::<Vec<_>>();
-    let mut components = vec![b"nose.markdown-report.v2".as_slice()];
+    let mut components = vec![b"nose.markdown-report.v4".as_slice()];
     for ((path, _), digest) in docs.iter().zip(&digests) {
         components.push(path.as_bytes());
         components.push(digest.as_bytes());
@@ -45,7 +45,7 @@ pub(crate) fn detect(
             let key = ArtifactKey::derive(
                 ArtifactStage::StateRecord,
                 1,
-                &[b"nose.markdown-document.v1", digest.as_bytes()],
+                &[b"nose.markdown-document.v2", digest.as_bytes()],
             );
             let mut document = match cas
                 .load(key)

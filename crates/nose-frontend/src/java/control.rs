@@ -9,51 +9,28 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
         "block" => Some(lower_block(lo, node)),
         "local_variable_declaration" => Some(lower_field(lo, node)),
         "expression_statement" => {
-            let c = node.named_child(0)?;
-            match c.kind() {
-                "assignment_expression" | "update_expression" => Some(lower_expr(lo, c)),
+            let c = first_named_non_comment(node)?;
+            Some(match c.kind() {
+                "assignment_expression" | "update_expression" => lower_discarded_expr(lo, c),
                 _ => {
                     let e = lower_expr(lo, c);
-                    Some(lo.add(NodeKind::ExprStmt, Payload::None, span, &[e]))
+                    lo.add(NodeKind::ExprStmt, Payload::None, span, &[e])
                 }
-            }
+            })
         }
         "if_statement" => Some(lower_if(lo, node)),
         "for_statement" => Some(lower_for(lo, node)),
         "enhanced_for_statement" => Some(lower_for_each(lo, node)),
         "while_statement" => Some(lower_while(lo, node)),
-        "do_statement" => Some(lower_while(lo, node)),
+        "do_statement" => Some(lower_do_while(lo, node)),
         "switch_expression" | "switch_statement" => Some(lower_switch(lo, node)),
-        "return_statement" => {
-            let mut kids = Vec::new();
-            if let Some(v) = node.named_child(0) {
-                kids.push(lower_expr(lo, v));
-            }
-            Some(lo.add(NodeKind::Return, Payload::None, span, &kids))
-        }
+        "return_statement" => Some(crate::lower::exit(lo, node, NodeKind::Return, lower_expr)),
         "assert_statement" => {
-            let cond = node
-                .named_child(0)
-                .map(|expr| lower_expr(lo, expr))
-                .unwrap_or_else(|| lo.empty_block(span));
+            let cond = crate::lower::first_expression(lo, node, lower_expr);
             Some(lo.add(NodeKind::ExprStmt, Payload::None, span, &[cond]))
         }
-        "synchronized_statement" => node
-            .child_by_field_name("body")
-            .map(|body| lower_block(lo, body))
-            .or_else(|| {
-                Lowering::named_children(node)
-                    .into_iter()
-                    .find(|child| child.kind() == "block")
-                    .map(|body| lower_block(lo, body))
-            }),
-        "throw_statement" => {
-            let mut kids = Vec::new();
-            if let Some(v) = node.named_child(0) {
-                kids.push(lower_expr(lo, v));
-            }
-            Some(lo.add(NodeKind::Throw, Payload::None, span, &kids))
-        }
+        "synchronized_statement" => Some(lower_synchronized(lo, node)),
+        "throw_statement" => Some(crate::lower::exit(lo, node, NodeKind::Throw, lower_expr)),
         "try_statement" | "try_with_resources_statement" => Some(lower_try(lo, node)),
         "labeled_statement" => Some(lower_labeled_statement(lo, node)),
         "break_statement" => Some(lower_break_or_continue(lo, node, false)),
@@ -61,9 +38,16 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
         ";" | "line_comment" | "block_comment" => None,
         k if is_type_decl(k) => lower_item(lo, node),
         _ => {
-            let e = lower_expr(lo, node);
+            let e = lower_discarded_expr(lo, node);
             Some(lo.add(NodeKind::ExprStmt, Payload::None, span, &[e]))
         }
+    }
+}
+/// An expression whose value is dropped, where `x++` and `++x` are the same.
+fn lower_discarded_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
+    match node.kind() {
+        "update_expression" => lower_update(lo, node),
+        _ => lower_expr(lo, node),
     }
 }
 pub(super) fn lower_labeled_statement(lo: &mut Lowering, node: TsNode) -> NodeId {
@@ -144,7 +128,7 @@ pub(super) fn lower_for(lo: &mut Lowering, node: TsNode) -> NodeId {
         "update",
         lower_stmt,
         lower_expr,
-        lower_expr,
+        lower_discarded_expr,
         stmt_as_block,
     )
 }
@@ -172,6 +156,9 @@ pub(super) fn lower_for_each(lo: &mut Lowering, node: TsNode) -> NodeId {
 pub(super) fn lower_while(lo: &mut Lowering, node: TsNode) -> NodeId {
     crate::lower::while_loop(lo, node, lower_expr, stmt_as_block)
 }
+pub(super) fn lower_do_while(lo: &mut Lowering, node: TsNode) -> NodeId {
+    crate::lower::do_while_loop(lo, node, lower_expr, stmt_as_block)
+}
 /// `switch` → nested `if`/`else` chain over the switch value's groups.
 pub(super) fn lower_switch(lo: &mut Lowering, node: TsNode) -> NodeId {
     crate::lower::switch_to_if_chain(
@@ -183,6 +170,12 @@ pub(super) fn lower_switch(lo: &mut Lowering, node: TsNode) -> NodeId {
     )
 }
 pub(super) fn lower_switch_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
+    let groups = node.child_by_field_name("body").is_some_and(|body| {
+        crate::lower::node_has_child_kind(body, "switch_block_statement_group")
+    });
+    if groups {
+        return lower_switch(lo, node); // `case X: … yield v;` are statements.
+    }
     let span = lo.span(node);
     let scrutinee = switch_expr_value(node)
         .map(|v| lower_expr(lo, v))
@@ -246,32 +239,16 @@ pub(super) fn lower_switch_rule_expr_body(lo: &mut Lowering, node: TsNode) -> No
         lower_expr(lo, node)
     }
 }
-pub(super) fn lower_switch_yield_expr(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
-    Lowering::named_children(node)
-        .into_iter()
-        .find(|child| child.kind() == "yield_statement")
-        .and_then(|child| {
-            child
-                .child_by_field_name("value")
-                .or_else(|| child.named_child(0))
-        })
-        .map(|expr| lower_expr(lo, expr))
-}
-pub(super) fn lower_try(lo: &mut Lowering, node: TsNode) -> NodeId {
-    let span = lo.span(node);
-    let mut kids = Vec::new();
-    if let Some(b) = node.child_by_field_name("body") {
-        kids.push(lower_block(lo, b));
+/// `{ yield v; }` → `v`. With other statements before it, the block stays a block and its
+/// `yield` a boundary.
+fn lower_switch_yield_expr(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
+    let children = Lowering::named_children(node);
+    let [only] = children.as_slice() else {
+        return None;
+    };
+    if only.kind() != "yield_statement" {
+        return None;
     }
-    for c in Lowering::named_children(node) {
-        if c.kind() == "catch_clause" || c.kind() == "finally_clause" {
-            if let Some(b) = c.child_by_field_name("body").or_else(|| {
-                c.named_children(&mut c.walk())
-                    .find(|n| n.kind() == "block")
-            }) {
-                kids.push(lower_block(lo, b));
-            }
-        }
-    }
-    lo.add(NodeKind::Try, Payload::None, span, &kids)
+    let value = first_named_non_comment(*only)?;
+    Some(lower_expr(lo, value))
 }

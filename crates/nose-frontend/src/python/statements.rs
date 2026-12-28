@@ -49,6 +49,9 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode, in_class: bool) -> Opt
             if let Some(v) = first_semantic_named_child(node) {
                 kids.push(lower_expr(lo, v));
             }
+            if let Some(cause) = node.child_by_field_name("cause") {
+                kids.push(lower_expr(lo, cause));
+            }
             Some(lo.add(NodeKind::Throw, Payload::None, span, &kids))
         }
         "try_statement" => Some(lower_try(lo, node)),
@@ -60,6 +63,7 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode, in_class: bool) -> Opt
                 Some(b) => lower_block(lo, b, false),
                 None => lo.empty_block(span),
             };
+            let lowered = bind_context_names(lo, node, lowered);
             Some(if crate::lower::node_has_child_kind(node, "async") {
                 lo.protocol_boundary(
                     span,
@@ -89,7 +93,7 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode, in_class: bool) -> Opt
             Some(opaque_statement(lo, node, &kids))
         }
         "expression_statement" => {
-            let child = node.named_child(0)?;
+            let child = first_semantic_named_child(node)?;
             match child.kind() {
                 "assignment" => Some(lower_assignment(lo, child)),
                 "augmented_assignment" => Some(lower_aug_assignment(lo, child)),
@@ -112,10 +116,29 @@ pub(super) fn lower_stmt(lo: &mut Lowering, node: TsNode, in_class: bool) -> Opt
     }
 }
 
+/// Start the `body` of a `with` with assignments to its `as` names. The statement around it is
+/// keyed by its text, so a marker is enough as the value.
+fn bind_context_names(lo: &mut Lowering, with: TsNode, body: NodeId) -> NodeId {
+    let mut stmts = Vec::new();
+    let items = semantic_named_children(with)
+        .into_iter()
+        .filter(|child| child.kind() == "with_clause")
+        .flat_map(semantic_named_children)
+        .filter_map(|item| item.child_by_field_name("value"));
+    for (position, target) in items.filter_map(alias_target).enumerate() {
+        let span = lo.span(target);
+        let target = lower_expr(lo, target);
+        let context = lo.add(NodeKind::Lit, Payload::Lit(LitClass::Null), span, &[]);
+        let entered = lo.tagged_operand(&format!("entered{position}"), span, context);
+        stmts.push(lo.add(NodeKind::Assign, Payload::None, span, &[target, entered]));
+    }
+    prepend(lo, &stmts, body)
+}
+
 /// Unsupported statement semantics must remain source-keyed and exact-ineligible.
 /// A surface-kind-only Raw would conflate different context managers/targets.
 pub(super) fn opaque_statement(lo: &mut Lowering, node: TsNode, kids: &[NodeId]) -> NodeId {
-    let key = stable_symbol_hash(lo.text(node));
+    let key = stable_symbol_hash(lo.text(node).replace("\r\n", "\n").trim_end());
     lo.raw(&format!("{}:{key:016x}", node.kind()), lo.span(node), kids)
 }
 pub(super) fn lower_static_import(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
@@ -123,29 +146,32 @@ pub(super) fn lower_static_import(lo: &mut Lowering, node: TsNode) -> Option<Nod
     let text = lo.text(node).trim();
     let mut assigns = Vec::new();
 
+    let parts: Vec<TsNode> = node.children_by_field_name("name").collect();
     if let Some(rest) = text.strip_prefix("from ") {
         let (module, names) = rest.split_once(" import ")?;
+        let module = module.trim();
         if names.trim() == "*" {
             lo.record_evidence(
                 EvidenceAnchor::source_span(span),
                 EvidenceKind::Import(ImportEvidenceKind::Wildcard {
-                    module_hash: stable_symbol_hash(module.trim()),
+                    module_hash: stable_symbol_hash(module),
                 }),
                 "python_wildcard_import",
             );
             return Some(lo.raw("python_wildcard_import", span, &[]));
         }
-        for part in names.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-            let (exported, local) = py_import_specifier(part);
+        // Each name has a place of its own, so that its evidence says which name it is about.
+        for part in parts {
+            let (exported, local) = py_import_specifier(lo.text(part));
             let (assign, import_evidence) = crate::lower::import_binding_with_symbol_evidence(
                 lo,
-                span,
+                lo.span(part),
                 local,
-                module.trim(),
+                module,
                 exported,
             );
             if let Some(contract) =
-                nose_semantics::python_stdlib_type_domain_contract(module.trim(), exported)
+                nose_semantics::python_stdlib_type_domain_contract(module, exported)
             {
                 lo.record_type_domain_alias_with_pack_evidence(
                     local,
@@ -163,16 +189,12 @@ pub(super) fn lower_static_import(lo: &mut Lowering, node: TsNode) -> Option<Nod
             }
             assigns.push(assign);
         }
-    } else if let Some(rest) = text.strip_prefix("import ") {
-        for part in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-            let (module, local) = py_import_specifier(part);
+    } else if text.starts_with("import ") {
+        for part in parts {
+            let (module, local) = py_import_specifier(lo.text(part));
             lo.clear_type_domain_alias(local);
-            assigns.push(crate::lower::import_namespace(
-                lo,
-                span,
-                local,
-                module.trim(),
-            ));
+            let span = lo.span(part);
+            assigns.push(crate::lower::import_namespace(lo, span, local, module));
         }
     }
 
@@ -210,7 +232,7 @@ pub(super) fn lower_docstring_block(lo: &mut Lowering, node: TsNode, in_class: b
 }
 pub(super) fn is_docstring_stmt(node: TsNode) -> bool {
     node.kind() == "expression_statement"
-        && node.named_child(0).is_some_and(is_static_string_doc_expr)
+        && first_semantic_named_child(node).is_some_and(is_static_string_doc_expr)
 }
 pub(super) fn is_static_string_doc_expr(node: TsNode) -> bool {
     match node.kind() {

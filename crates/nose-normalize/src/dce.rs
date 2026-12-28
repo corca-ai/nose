@@ -13,84 +13,50 @@
 use nose_il::{Il, IlBuilder, NodeId, NodeKind, Payload};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub(crate) fn run(old: &Il) -> Il {
+pub(crate) fn run(old: Il) -> Il {
     // drop[assign node id] = rhs_is_pure (pure → drop entirely; else → ExprStmt)
     let mut drop: FxHashMap<u32, bool> = FxHashMap::default();
-    analyze_scope(old, old.root, true, &mut drop);
+    analyze_scope(&old, old.root, &mut drop);
 
     let unit_root_set: FxHashSet<u32> = old.units.iter().map(|u| u.root.0).collect();
     let mut rb = Rebuilder {
-        old,
+        old: &old,
         b: IlBuilder::with_capacity(old.file, old.nodes.len(), old.edges.len()),
         drop,
         remap: FxHashMap::default(),
         unit_root_set,
     };
     let new_root = rb.go(old.root);
-    crate::finalize_rebuild(old, &rb.remap, rb.b, new_root, old.cid_names.clone())
+    let (remap, builder) = (rb.remap, rb.b);
+    crate::finalize_rebuild(old, &remap, builder, new_root)
 }
 
-fn analyze_scope(il: &Il, root: NodeId, is_root: bool, drop: &mut FxHashMap<u32, bool>) {
-    let mut read: FxHashSet<u32> = FxHashSet::default();
+fn analyze_scope(il: &Il, root: NodeId, drop: &mut FxHashMap<u32, bool>) {
     let mut params: FxHashSet<u32> = FxHashSet::default();
     let mut def_vars: FxHashSet<u32> = FxHashSet::default();
     let mut nested: Vec<NodeId> = Vec::new();
-    crate::collect_scope(il, root, is_root, &mut def_vars, &mut params, &mut nested);
-    collect_reads(il, root, is_root, &def_vars, &mut read);
+    crate::collect_scope(il, root, &mut def_vars, &mut params, &mut nested);
+    let mut read: FxHashSet<u32> = il
+        .below_in_scope(root)
+        .filter(|node| !def_vars.contains(&node.0))
+        .filter_map(|node| il.var_cid(node))
+        .collect();
+
+    for &inner in &nested {
+        read.extend(il.captures_of(inner).map(|it| it.cid));
+    }
 
     // Drop-eligible: an Assign whose lhs cid is never read and is not a param.
-    find_dead(il, root, is_root, &read, &params, drop);
-
-    for f in nested {
-        analyze_scope(il, f, true, drop);
-    }
-}
-
-fn collect_reads(
-    il: &Il,
-    node: NodeId,
-    is_root: bool,
-    def_vars: &FxHashSet<u32>,
-    read: &mut FxHashSet<u32>,
-) {
-    let kind = il.kind(node);
-    if kind == NodeKind::Func && !is_root {
-        return;
-    }
-    if kind == NodeKind::Var && !def_vars.contains(&node.0) {
-        if let Payload::Cid(c) = il.node(node).payload {
-            read.insert(c);
-        }
-    }
-    for &c in il.children(node) {
-        collect_reads(il, c, false, def_vars, read);
-    }
-}
-
-fn find_dead(
-    il: &Il,
-    node: NodeId,
-    is_root: bool,
-    read: &FxHashSet<u32>,
-    params: &FxHashSet<u32>,
-    drop: &mut FxHashMap<u32, bool>,
-) {
-    let kind = il.kind(node);
-    if kind == NodeKind::Func && !is_root {
-        return;
-    }
-    if kind == NodeKind::Assign {
-        let kids = il.children(node);
-        if kids.len() == 2 && il.kind(kids[0]) == NodeKind::Var {
-            if let Payload::Cid(c) = il.node(kids[0]).payload {
-                if !read.contains(&c) && !params.contains(&c) {
-                    drop.insert(node.0, crate::is_pure(il, kids[1]));
-                }
+    for node in il.below_in_scope(root) {
+        if let Some((cid, value)) = il.assigned_variable(node) {
+            if !read.contains(&cid) && !params.contains(&cid) {
+                drop.insert(node.0, crate::is_pure(il, value));
             }
         }
     }
-    for &c in il.children(node) {
-        find_dead(il, c, false, read, params, drop);
+
+    for f in nested {
+        analyze_scope(il, f, drop);
     }
 }
 

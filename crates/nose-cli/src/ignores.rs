@@ -12,6 +12,9 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+mod ids;
+pub(crate) use ids::IdUse;
+
 mod paths;
 
 pub(crate) const DEFAULT_IGNORE_FILE: &str = "nose.ignore.json";
@@ -121,7 +124,7 @@ struct RawEntry {
     expires_at: Option<String>,
 }
 
-pub(crate) fn load_for_query(path: Option<&Path>) -> Result<Option<IgnoreSet>> {
+fn load_for_query(path: Option<&Path>) -> Result<Option<IgnoreSet>> {
     let path = match path {
         Some(path) => Some(path.to_path_buf()),
         None => {
@@ -130,6 +133,18 @@ pub(crate) fn load_for_query(path: Option<&Path>) -> Result<Option<IgnoreSet>> {
         }
     };
     path.map(|path| load(&path)).transpose()
+}
+
+/// Load the flag's or config's ignore file, reporting expired entries.
+pub(crate) fn load_configured(
+    flag: Option<&PathBuf>,
+    config: Option<&PathBuf>,
+) -> Result<Option<IgnoreSet>> {
+    let ignore_set = load_for_query(flag.or(config).map(PathBuf::as_path))?;
+    if let Some(ignore_set) = &ignore_set {
+        ignore_set.warn_expired();
+    }
+    Ok(ignore_set)
 }
 
 pub(crate) fn load(path: &Path) -> Result<IgnoreSet> {
@@ -168,10 +183,32 @@ pub(crate) fn load(path: &Path) -> Result<IgnoreSet> {
 }
 
 impl IgnoreSet {
+    /// Resolve relative family locations below `root` instead of the working directory.
+    /// Pattern bases do not move.
+    pub(crate) fn with_locations_in(mut self, root: &Path) -> Self {
+        for matcher in self
+            .entries
+            .iter_mut()
+            .filter_map(|entry| entry.path_matcher.as_mut())
+        {
+            matcher.locations = root.to_path_buf();
+        }
+        self
+    }
+
     pub(crate) fn match_family(&self, family: &RefactorFamily) -> Option<IgnoreMatch> {
+        // An entry may still name the id that an older version gave.
+        let ids = if self.entries.iter().any(|entry| entry.family_id.is_some()) {
+            vec![
+                baseline::family_key(family),
+                baseline::legacy_family_key(family),
+            ]
+        } else {
+            Vec::new()
+        };
         self.entries
             .iter()
-            .find_map(|entry| entry.match_family(family))
+            .find_map(|entry| entry.match_family(family, &ids))
     }
 
     pub(crate) fn summary(&self, ignored_families: usize) -> IgnoreSummary<'_> {
@@ -184,7 +221,7 @@ impl IgnoreSet {
         }
     }
 
-    pub(crate) fn warn_expired(&self) {
+    fn warn_expired(&self) {
         for entry in &self.expired {
             eprintln!(
                 "warning: ignore file {} entry ignores[{}] expired on {} and was not applied ({})",
@@ -256,11 +293,8 @@ impl Entry {
             .is_some_and(|date| date < today)
     }
 
-    fn match_family(&self, family: &RefactorFamily) -> Option<IgnoreMatch> {
-        if self
-            .family_id
-            .is_some_and(|family_id| family_id != baseline::family_key(family))
-        {
+    fn match_family(&self, family: &RefactorFamily, ids: &[u64]) -> Option<IgnoreMatch> {
+        if self.family_id.is_some_and(|id| !ids.contains(&id)) {
             return None;
         }
 

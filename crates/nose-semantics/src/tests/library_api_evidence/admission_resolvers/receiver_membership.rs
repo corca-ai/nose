@@ -95,15 +95,16 @@ fn assert_admitted_receiver_membership(
     push_receiver_domain_dependency(&mut il, receiver, domain);
     let contract = library_receiver_membership_contract(lang, method, 1)
         .expect("receiver-membership contract");
-    il.push_evidence(receiver_membership_protocol_record(
+    let record = receiver_membership_protocol_record(
         1,
         il.node(call).span,
         contract,
         EvidenceStatus::Asserted,
         &[0],
-    ));
-
-    let occurrence = admitted_library_method_call_at_call(&il, &interner, call).unwrap();
+    );
+    let occurrence = admitted_with_provenance(&mut il, record, |il| {
+        admitted_library_method_call_at_call(il, &interner, call)
+    });
     assert_eq!(
         occurrence.contract.id,
         LibraryApiContractId::MethodCall(MethodSemanticContract::Builtin(Builtin::Contains))
@@ -119,84 +120,6 @@ fn assert_admitted_receiver_membership(
 
 #[test]
 fn admitted_receiver_membership_requires_protocol_pack_provenance() {
-    let (mut raw_shape, interner, call, receiver) =
-        receiver_membership_call_il(Lang::Java, "containsKey", 1);
-    push_receiver_domain_dependency(&mut raw_shape, receiver, DomainEvidence::Map);
-    assert!(
-        admitted_library_method_call_at_call(&raw_shape, &interner, call).is_none(),
-        "raw membership shape plus receiver proof is not enough"
-    );
-
-    let contract = library_receiver_membership_contract(Lang::Java, "containsKey", 1)
-        .expect("Java receiver-membership contract");
-
-    let (mut missing_dependency, interner, call, _receiver) =
-        receiver_membership_call_il(Lang::Java, "containsKey", 1);
-    missing_dependency.push_evidence(receiver_membership_protocol_record(
-        1,
-        missing_dependency.node(call).span,
-        contract,
-        EvidenceStatus::Asserted,
-        &[],
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&missing_dependency, &interner, call).is_none(),
-        "receiver-membership evidence without receiver proof is rejected"
-    );
-
-    let (mut wrong_pack, interner, call, receiver) =
-        receiver_membership_call_il(Lang::Java, "containsKey", 1);
-    push_receiver_domain_dependency(&mut wrong_pack, receiver, DomainEvidence::Map);
-    wrong_pack.push_evidence(library_api_record_with_provenance(
-        1,
-        wrong_pack.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[0],
-        BUILTIN_COMPAT_PACK_ID,
-        RECEIVER_MEMBERSHIP_PROTOCOL_PRODUCER_ID,
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&wrong_pack, &interner, call).is_none(),
-        "receiver-membership evidence under the compatibility pack is rejected"
-    );
-
-    let (mut wrong_producer, interner, call, receiver) =
-        receiver_membership_call_il(Lang::Java, "containsKey", 1);
-    push_receiver_domain_dependency(&mut wrong_producer, receiver, DomainEvidence::Map);
-    wrong_producer.push_evidence(library_api_record_with_provenance(
-        1,
-        wrong_producer.node(call).span,
-        contract.id,
-        contract.callee,
-        EvidenceStatus::Asserted,
-        &[0],
-        RECEIVER_MEMBERSHIP_PROTOCOL_PACK_ID,
-        "wrong.protocols.receiver-membership-api",
-    ));
-    assert!(
-        admitted_library_method_call_at_call(&wrong_producer, &interner, call).is_none(),
-        "receiver-membership evidence with the wrong producer is rejected"
-    );
-
-    let (mut wrong_emitter, interner, call, receiver) =
-        receiver_membership_call_il(Lang::Java, "containsKey", 1);
-    push_receiver_domain_dependency(&mut wrong_emitter, receiver, DomainEvidence::Map);
-    let mut external_record = receiver_membership_protocol_record(
-        1,
-        wrong_emitter.node(call).span,
-        contract,
-        EvidenceStatus::Asserted,
-        &[0],
-    );
-    external_record.provenance.emitter = EvidenceEmitter::External;
-    wrong_emitter.push_evidence(external_record);
-    assert!(
-        admitted_library_method_call_at_call(&wrong_emitter, &interner, call).is_none(),
-        "receiver-membership evidence from an external emitter is rejected"
-    );
-
     assert_admitted_receiver_membership(
         Lang::Java,
         "containsKey",

@@ -93,7 +93,7 @@ pub enum MethodBuiltinArgs {
     CollectionReduction,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum MethodSemanticContract {
     Builtin(Builtin),
     HoF(HoFKind),
@@ -106,7 +106,7 @@ pub struct MethodCallContract {
     pub args: MethodBuiltinArgs,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ScalarIntegerMethod {
     Abs,
     Min,

@@ -1,33 +1,53 @@
 use super::expressions::lower_expr;
-use super::globals::js_binding_shadows_at;
+use super::node_timers::record_commonjs_node_timers_promise_import_bindings;
+use super::outer_names::with_outer_names;
 use super::syntax::static_string_key;
 use super::{lower_block, lower_stmt};
-use crate::lower::Lowering;
-use crate::tree_sitter_ext::child_at;
+use crate::lower::TsNode;
+use crate::lower::{first_named_non_comment, is_trivia, last_named_non_comment, Lowering};
 use nose_il::{
-    stable_symbol_hash, EvidenceAnchor, EvidenceKind, LitClass, NodeId, NodeKind, Payload,
-    RegionKind, SourceBindingKind, SourceFactKind, SourceGranularity, SourceProtocolKind, Span,
-    SymbolEvidenceKind, UnitBodyKind, UnitDomain, UnitDomains, UnitEvidenceFlag, UnitKind,
-    UnitOrigin, UnitSubkind,
+    LitClass, NodeId, NodeKind, Payload, RegionKind, SourceBindingKind, SourceFactKind,
+    SourceGranularity, SourceProtocolKind, Span, UnitBodyKind, UnitDomain, UnitDomains,
+    UnitEvidenceFlag, UnitKind, UnitOrigin, UnitSubkind,
 };
-use tree_sitter::Node as TsNode;
+use std::borrow::Cow;
 
 pub(super) fn lower_func(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
-    let span = lo.span(node);
-    let is_async = node_has_async_modifier(node);
-    crate::lower::function_unit(lo, node, method, lower_params, |lo, body| {
-        let lowered = lower_func_body(lo, body);
-        if is_async {
-            lo.protocol_boundary(
-                span,
-                SourceProtocolKind::AsyncFunction,
-                "async_function",
-                &[lowered],
-            )
-        } else {
-            lowered
-        }
+    with_outer_names(lo, node, |lo| {
+        crate::lower::function_unit(lo, node, method, lower_params, |lo, body| {
+            lower_modified_func_body(lo, node, body)
+        })
     })
+}
+
+/// The body of `function`, with the boundary that its `async` or `*` modifier adds.
+fn lower_modified_func_body(lo: &mut Lowering, function: TsNode, body: TsNode) -> NodeId {
+    let span = lo.span(function);
+    let mut lowered = lower_func_body(lo, body);
+    let mut statements = lower_destructured_params(lo, function);
+    if !statements.is_empty() {
+        statements.push(lowered);
+        lowered = lo.add(NodeKind::Block, Payload::None, lo.span(body), &statements);
+    }
+    if crate::lower::node_has_child_kind(function, "*") {
+        // Calling a generator runs nothing, even without a `yield` in its body.
+        let generator = lo.raw("generator_function", span, &[]);
+        lowered = lo.add(
+            NodeKind::Block,
+            Payload::None,
+            lo.span(body),
+            &[generator, lowered],
+        );
+    }
+    if crate::lower::node_has_child_kind(function, "async") {
+        lowered = lo.protocol_boundary(
+            span,
+            SourceProtocolKind::AsyncFunction,
+            "async_function",
+            &[lowered],
+        );
+    }
+    lowered
 }
 
 /// A function body is normally a `statement_block`, but arrow functions may have
@@ -211,10 +231,68 @@ fn lower_params(lo: &mut Lowering, params: TsNode, out: &mut Vec<NodeId>) {
     }
 }
 
+/// `{ a, b: c }` as a parameter, if the function has no parameter that is harder to bind.
+fn destructured_params<'t>(
+    lo: &Lowering<'t>,
+    function: TsNode<'t>,
+) -> Vec<(TsNode<'t>, TsNode<'t>)> {
+    // Calling a generator takes the parameters apart, but does not run its body.
+    if crate::lower::node_has_child_kind(function, "*") {
+        return Vec::new();
+    }
+    let params = match function.child_by_field_name("parameters") {
+        Some(params) => Lowering::named_children(params),
+        None => return Vec::new(),
+    };
+    let mut found = Vec::new();
+    for param in params.into_iter().filter(|param| !is_trivia(param.kind())) {
+        if plain_parameter_identifier(param) {
+            continue;
+        }
+        let pattern = match param.kind() {
+            "object_pattern" => Some(param),
+            "required_parameter" if param.child_by_field_name("value").is_none() => {
+                param.child_by_field_name("pattern")
+            }
+            _ => None,
+        };
+        let pattern = pattern.filter(|&it| object_pattern_projections(lo, it).is_some());
+        let Some(pattern) = pattern else {
+            return Vec::new();
+        };
+        found.push((param, pattern));
+    }
+    found
+}
+
+/// `const { a } = parameter` for each parameter that is a pattern.
+fn lower_destructured_params(lo: &mut Lowering, function: TsNode) -> Vec<NodeId> {
+    let mut statements = Vec::new();
+    for (_, pattern) in destructured_params(lo, function) {
+        let span = lo.span(pattern);
+        let base = lo.matched_var(pattern, span);
+        statements
+            .extend(lower_static_projection_pattern(lo, pattern, base, span).unwrap_or_default());
+    }
+    statements
+}
+
 fn lower_param(lo: &mut Lowering, param: TsNode, out: &mut Vec<NodeId>) {
     let span = lo.span(param);
+    let function = param
+        .parents()
+        .take(2)
+        .find(|node| node.child_by_field_name("parameters").is_some());
+    let taken_apart = function
+        .filter(|_| !plain_parameter_identifier(param))
+        .map_or_else(Vec::new, |function| destructured_params(lo, function));
+    if let Some(&(_, pattern)) = taken_apart.iter().find(|(it, _)| it.id() == param.id()) {
+        let name = lo.matched_name(pattern);
+        out.push(lo.add(NodeKind::Param, Payload::Name(name), span, &[]));
+        return;
+    }
     let payload = param_name(lo, param)
-        .map(|name| Payload::Name(lo.sym(name)))
+        .map(|name| Payload::Name(lo.sym(&name)))
         .unwrap_or(Payload::None);
     if let Some(domain) = lo.type_domain_from_text_with_dependencies(lo.text(param)) {
         lo.record_param_domain_resolution(span, domain);
@@ -249,7 +327,7 @@ fn non_plain_parameter_shape(lo: &mut Lowering, param: TsNode) -> Vec<NodeId> {
         .and_then(|assignment| {
             assignment
                 .child_by_field_name("right")
-                .or_else(|| assignment.named_child(1))
+                .or_else(|| last_named_non_comment(assignment))
         })
         .or_else(|| {
             (surface == "js_default_parameter")
@@ -266,11 +344,12 @@ fn plain_parameter_identifier(param: TsNode) -> bool {
     if matches!(param.kind(), "identifier" | "undefined") {
         return true;
     }
-    param.kind() == "required_parameter"
+    // `x?` is `undefined` if it is left out, like any other parameter.
+    matches!(param.kind(), "required_parameter" | "optional_parameter")
         && param.child_by_field_name("value").is_none()
         && param
             .child_by_field_name("pattern")
-            .or_else(|| param.named_child(0))
+            .or_else(|| first_named_non_comment(param))
             .is_some_and(|pattern| matches!(pattern.kind(), "identifier" | "undefined"))
 }
 
@@ -285,16 +364,20 @@ fn first_named_descendant_of_kind<'a>(root: TsNode<'a>, expected: &[&str]) -> Op
     None
 }
 
-fn param_name<'a>(lo: &Lowering<'a>, p: TsNode<'a>) -> Option<&'a str> {
-    match p.kind() {
-        "identifier" | "shorthand_property_identifier_pattern" | "undefined" => Some(lo.text(p)),
+fn param_name<'a>(lo: &Lowering<'a>, p: TsNode<'a>) -> Option<Cow<'a, str>> {
+    let name = match p.kind() {
+        "identifier" | "shorthand_property_identifier_pattern" | "undefined" => Some(p),
         "required_parameter" | "optional_parameter" => p
             .child_by_field_name("pattern")
-            .or_else(|| p.named_child(0))
-            .map(|n| lo.text(n)),
-        "rest_pattern" | "assignment_pattern" => p.named_child(0).map(|n| lo.text(n)),
-        _ => p.named_child(0).map(|n| lo.text(n)),
-    }
+            .or_else(|| first_named_non_comment(p)),
+        _ => first_named_non_comment(p),
+    };
+    // The marker of the parameter says that `...rest` takes the rest.
+    let name = match name {
+        Some(rest) if rest.kind() == "rest_pattern" => first_named_non_comment(rest),
+        name => name,
+    };
+    name.map(|name| lo.scoped_name(name))
 }
 
 pub(super) fn lower_var_decl(lo: &mut Lowering, node: TsNode) -> NodeId {
@@ -359,49 +442,7 @@ fn lower_static_projection_pattern(
     Some(assigns)
 }
 
-fn record_commonjs_node_timers_promise_import_bindings(
-    lo: &mut Lowering,
-    declaration: TsNode,
-    pattern: TsNode,
-    value: TsNode,
-    binding_span: Span,
-) {
-    if !is_const_lexical_declaration(declaration) {
-        return;
-    }
-    let Some(projections) = object_pattern_projections(lo, pattern) else {
-        return;
-    };
-    let Some((module, require_callee)) = static_require_module(lo, value) else {
-        return;
-    };
-    if !is_node_timers_promise_module(&module) || js_require_shadowed_at(lo, require_callee) {
-        return;
-    }
-
-    let require_dependency = lo.record_evidence(
-        EvidenceAnchor::node(lo.span(require_callee), NodeKind::Var),
-        EvidenceKind::Symbol(SymbolEvidenceKind::UnshadowedGlobal {
-            name_hash: stable_symbol_hash("require"),
-        }),
-        "symbol_commonjs_require_unshadowed",
-    );
-    for (_, exported, local) in projections {
-        if !is_node_timers_promise_export(&exported) {
-            continue;
-        }
-        let _ = crate::lower::import_binding_evidence_only_with_dependencies(
-            lo,
-            binding_span,
-            &local,
-            &module,
-            &exported,
-            vec![require_dependency],
-        );
-    }
-}
-
-fn object_pattern_projections<'a>(
+pub(super) fn object_pattern_projections<'a>(
     lo: &Lowering<'a>,
     pattern: TsNode<'a>,
 ) -> Option<Vec<(TsNode<'a>, String, String)>> {
@@ -421,8 +462,7 @@ fn object_pattern_projections<'a>(
 fn object_pattern_projection(lo: &Lowering, node: TsNode) -> Option<(String, String)> {
     match node.kind() {
         "shorthand_property_identifier_pattern" => {
-            let name = lo.text(node).to_string();
-            Some((name.clone(), name))
+            Some((lo.text(node).to_string(), lo.scoped_name(node).into_owned()))
         }
         "pair_pattern" => {
             let kids = Lowering::named_children(node);
@@ -440,7 +480,7 @@ fn object_pattern_projection(lo: &Lowering, node: TsNode) -> Option<(String, Str
 fn binding_pattern_name(lo: &Lowering, node: TsNode) -> Option<String> {
     match node.kind() {
         "identifier" | "shorthand_property_identifier_pattern" | "property_identifier" => {
-            Some(lo.text(node).to_string())
+            Some(lo.scoped_name(node).into_owned())
         }
         _ => None,
     }
@@ -456,39 +496,8 @@ fn static_property_key(lo: &Lowering, node: TsNode) -> Option<String> {
     }
 }
 
-fn is_const_lexical_declaration(node: TsNode) -> bool {
-    node.kind() == "lexical_declaration"
-        && (0..node.child_count())
-            .any(|index| child_at(node, index).is_some_and(|child| child.kind() == "const"))
-}
-
-fn static_require_module<'a>(lo: &Lowering<'a>, value: TsNode<'a>) -> Option<(String, TsNode<'a>)> {
-    if value.kind() != "call_expression" {
-        return None;
-    }
-    let callee = value.child_by_field_name("function")?;
-    if callee.kind() != "identifier" || lo.text(callee) != "require" {
-        return None;
-    }
-    let args = value.child_by_field_name("arguments")?;
-    let args = Lowering::named_children(args);
-    let [arg] = args.as_slice() else {
-        return None;
-    };
-    let module = static_string_key(lo, *arg)?;
-    Some((module, callee))
-}
-
-fn js_require_shadowed_at(lo: &Lowering, require_callee: TsNode) -> bool {
-    js_binding_shadows_at(lo, require_callee, "require")
-}
-
-fn is_node_timers_promise_module(module: &str) -> bool {
-    matches!(module, "node:timers/promises" | "timers/promises")
-}
-
-fn is_node_timers_promise_export(exported: &str) -> bool {
-    matches!(exported, "setTimeout" | "setImmediate")
+pub(super) fn is_const_lexical_declaration(node: TsNode) -> bool {
+    node.kind() == "lexical_declaration" && node.children().any(|child| child.kind() == "const")
 }
 
 fn is_func_value(kind: &str) -> bool {
@@ -502,10 +511,6 @@ fn is_func_value(kind: &str) -> bool {
     )
 }
 
-fn node_has_async_modifier(node: TsNode) -> bool {
-    crate::lower::node_has_child_kind(node, "async")
-}
-
 /// Lower a function-valued expression as a named `Func` unit (params + body),
 /// registering it for detection. Mirrors `lower_func`/`lower_arrow` but takes the
 /// binding name explicitly (arrow/function expressions have no own name).
@@ -515,28 +520,7 @@ pub(super) fn lower_func_value(
     name: Option<nose_il::Symbol>,
 ) -> NodeId {
     let span = lo.span(node);
-    let is_async = node_has_async_modifier(node);
-    let mut kids = Vec::new();
-    if let Some(params) = node
-        .child_by_field_name("parameters")
-        .or_else(|| node.child_by_field_name("parameter"))
-    {
-        lower_params(lo, params, &mut kids);
-    }
-    let body = match node.child_by_field_name("body") {
-        Some(b) => lower_func_body(lo, b),
-        None => lo.empty_block(span),
-    };
-    if is_async {
-        kids.push(lo.protocol_boundary(
-            span,
-            SourceProtocolKind::AsyncFunction,
-            "async_function",
-            &[body],
-        ));
-    } else {
-        kids.push(body);
-    }
+    let kids = with_outer_names(lo, node, |lo| lower_params_and_body(lo, node));
     let func = lo.add(NodeKind::Func, Payload::None, span, &kids);
     lo.push_unit(func, UnitKind::Function, name);
     func
@@ -544,27 +528,33 @@ pub(super) fn lower_func_value(
 
 pub(super) fn lower_arrow(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
-    let is_async = node_has_async_modifier(node);
+    // Inside a function, a closure shares the names of that function.
+    let kids = match lo.global_decls.is_empty() {
+        true => with_outer_names(lo, node, |lo| lower_params_and_body(lo, node)),
+        false => lower_params_and_body(lo, node),
+    };
+    lo.add(NodeKind::Lambda, Payload::None, span, &kids)
+}
+
+fn lower_params_and_body(lo: &mut Lowering, function: TsNode) -> Vec<NodeId> {
     let mut kids = Vec::new();
-    if let Some(params) = node
+    if let Some(params) = function
         .child_by_field_name("parameters")
-        .or_else(|| node.child_by_field_name("parameter"))
+        .or_else(|| function.child_by_field_name("parameter"))
     {
         lower_params(lo, params, &mut kids);
     }
-    let body = match node.child_by_field_name("body") {
-        Some(b) => lower_func_body(lo, b),
-        None => lo.empty_block(span),
-    };
-    if is_async {
-        kids.push(lo.protocol_boundary(
-            span,
-            SourceProtocolKind::AsyncFunction,
-            "async_function",
-            &[body],
-        ));
-    } else {
-        kids.push(body);
-    }
-    lo.add(NodeKind::Lambda, Payload::None, span, &kids)
+    kids.push(match function.child_by_field_name("body") {
+        // The grammar reads `(x) => { a: 1 }` as an object, but it is a body with a label.
+        Some(body) if function.kind() == "arrow_function" && body.kind() == "object" => {
+            let parts = Lowering::named_children(body);
+            let parts: Vec<_> = parts.into_iter().map(|it| lower_expr(lo, it)).collect();
+            let span = lo.span(body);
+            let labels = lo.raw("labeled_statement", span, &parts);
+            lo.add(NodeKind::Block, Payload::None, span, &[labels])
+        }
+        Some(body) => lower_modified_func_body(lo, function, body),
+        None => lo.empty_block(lo.span(function)),
+    });
+    kids
 }
