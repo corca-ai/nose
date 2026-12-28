@@ -59,7 +59,7 @@ impl<'a> UnchangedSource<'a> {
         let mut files: HashMap<&str, File> = HashMap::new();
         for (entry, accepted) in baseline.entries.iter().enumerate() {
             for member in &accepted.members {
-                if let (Some(start), Some(end)) = (member.key.start_line, member.key.end_line) {
+                if let Some((start, end)) = member.key.lines() {
                     let file = files.entry(&member.key.file).or_default();
                     file.accepted.push(Lines {
                         start,

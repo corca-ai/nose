@@ -6,18 +6,33 @@ break.
 
 ## [Unreleased]
 
-- **The reported duplicates change in this release.** With `--fail-on new` or `--fail-on any`, CI can
-  fail after the upgrade although your code is the same. Review what is new, then write the baseline
-  again with `--write-baseline`. The order of the list changes as well.
+### Upgrading from 0.22
+
+nose finds more in this release, and its `exact` is stricter. The same code gives another report.
+
+| If you use | What happens | What to do |
+|---|---|---|
+| `--fail-on new` with a baseline | It can fail although your code is the same. | Review what is new, then run the same command with `--write-baseline` instead of `--fail-on new`. The old file still works until then. |
+| `--fail-on any` | It can fail where it passed: the default list is about a third longer. | Fix or [ignore](docs/structured-ignores.md) what is new, or start with a [baseline](docs/continuous-integration.md#baselines--incremental-adoption). |
+| `family_id` in `nose.ignore.json` | All ids are different. An old one still applies until the lines of the code move. | Run `nose query` once. It prints the new id for each old one that still applies. |
+| A script that reads the exit status | An error, such as a missing file, is now 2. Only a gate that found something is 1. | Handle 2 as an error. |
+| A script that keeps family or member ids | All ids are different. | Collect them again. |
+| `--cache-dir` | The cache is rebuilt once. | Nothing. |
+
+### All changes
+
 - Keep a family accepted if every line of it is source that a baseline has accepted and nobody has
   changed, also if another version of nose groups it differently. A baseline now also records the
   version that wrote it, and `--fail-on new` says if it was another one. Existing files stay valid.
 - Keep accepted duplicates accepted when their lines move. One line added at the top of a file used
   to make `--fail-on new` report all of its duplicates again. Existing baselines work without being
   written again. One more copy in the same file is still reported.
+- Keep them accepted as well when their file is renamed, moved or split. A copy of a file that is
+  still there is reported.
 - Family ids now stand for the source and no longer for line numbers, so an entry of
   `nose.ignore.json` stays valid when lines are added above. All ids are different from before.
-  Entries with an old id still apply as long as the lines are the same.
+  Entries with an old id still apply as long as the lines are the same, and nose prints the new id
+  for each. If a gate fails, nose also names the entries whose id names no family any more.
 - Exit with 2 instead of 1 if nose cannot do its work, such as for a missing baseline or a wrong
   path. 1 now always means that a requested gate found something.
 - Record the settings of the analysis in a baseline, and name the ones that differ if

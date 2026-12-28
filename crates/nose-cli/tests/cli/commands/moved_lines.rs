@@ -82,3 +82,28 @@ fn a_finding_and_an_error_have_different_exit_statuses() {
         assert_eq!(status, Some(2), "{text}");
     }
 }
+
+#[test]
+fn a_baseline_follows_a_renamed_file_but_reports_a_copied_one() {
+    let project = two_copies("moved_file");
+    accept(&project);
+    let path = |name: &str| project.path().join(name);
+    fs::rename(path("orders.py"), path("purchases.py")).unwrap();
+    let (status, text) = nose_in(&project, &GATE);
+    assert_eq!(status, Some(0), "{text}");
+    fs::copy(path("purchases.py"), path("orders.py")).unwrap();
+    let (status, text) = nose_in(&project, &GATE);
+    assert_eq!(status, Some(1), "{text}");
+}
+
+#[test]
+fn an_ignore_entry_that_lost_its_family_is_named_when_a_gate_fails() {
+    let project = two_copies("moved_unused");
+    let entry = "{\"ignores\":[{\"family_id\":\"0123456789abcdef\",\"reason\":\"kept apart\"}]}";
+    project.write("nose.ignore.json", entry);
+    let (status, text) = nose_in(&project, &["--fail-on", "any"]);
+    assert_eq!(status, Some(1), "{text}");
+    assert!(text.contains("ignores[0] (kept apart)"), "{text}");
+    let (_, text) = nose_in(&project, &[]);
+    assert!(!text.contains("kept apart"), "{text}");
+}

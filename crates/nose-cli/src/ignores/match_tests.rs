@@ -14,7 +14,7 @@ fn loc(file: &str, lang: &str) -> Loc {
     })
 }
 
-fn family(langs: &[&str]) -> RefactorFamily {
+pub(super) fn family(langs: &[&str]) -> RefactorFamily {
     family_with_locations(
         &langs
             .iter()
@@ -57,7 +57,7 @@ pub(super) fn family_with_locations(locations: &[(String, &str)]) -> RefactorFam
     }
 }
 
-fn ignore_set(tag: &str, body: &str) -> super::IgnoreSet {
+pub(super) fn ignore_set(tag: &str, body: &str) -> super::IgnoreSet {
     let thread_name = std::thread::current()
         .name()
         .unwrap_or("test")

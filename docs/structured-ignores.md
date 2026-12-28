@@ -109,15 +109,16 @@ copy is added or removed, and when its file or symbol is renamed: the decision i
 another look.
 
 Versions up to 0.22.1 derived IDs from line numbers. Entries with such an ID still apply as long
-as the lines are the same, so replace them with the new ID when convenient.
+as the lines are the same. `nose query` prints a warning with the new ID for each of them.
+
+When a `--fail-on` gate fails, nose also names the entries whose ID names no family of the analysis.
+The finding may be one that was ignored before its code was edited. Without a failure nose does not
+mention them, since an analysis of a part of the project does not see every family.
 
 Baseline comparison also records member source digests, so it can keep reshaped
 accepted families hidden and classify edited accepted members as `changed`.
-Structured ignores that select by `family_id` are
-more exact: refresh them after large code motion or after upgrading from older
-nose versions whose IDs omitted span and fragment metadata. Use `paths` and
-`languages` selectors when the acceptance decision should survive routine movement
-inside a file.
+Structured ignores that select by `family_id` are more exact. Use `paths` and
+`languages` selectors when the decision should also survive edits of the code.
 
 `nose query`'s human rows carry only a short family handle in each drill link. That prefix
 works with `nose query … id=` (which accepts any unambiguous prefix) but is *not* a valid

@@ -179,7 +179,7 @@ fn dashboard_snapshot(
     path_arg: &str,
     mut dataset: QueryDataset,
 ) -> Result<Value> {
-    let baseline = activate_query_families(args, &mut dataset)?;
+    let baseline = activate_query_families(args, &mut dataset)?.baseline;
     let overrides = query_surface_overrides(&mut dataset);
     let opportunities = query_opportunities(&dataset.families, &overrides);
     discard_accepted_coverage(&mut dataset.families);

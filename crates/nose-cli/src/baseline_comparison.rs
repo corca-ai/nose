@@ -5,8 +5,10 @@ use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 mod accepted_source;
 mod moved;
+mod renamed;
 mod unchanged;
 use moved::follow_moved_source;
+use renamed::follow_renamed_files;
 use unchanged::UnchangedSource;
 
 #[derive(serde::Serialize)]
@@ -119,6 +121,7 @@ impl BaselineComparison {
         families: &[nose_detect::RefactorFamily],
     ) -> Result<Self> {
         let mut sources = baseline::SourceDigests::default();
+        follow_renamed_files(&mut baseline, families, &mut sources);
         follow_moved_source(&mut baseline, families, &mut sources);
         let indexes = BaselineIndexes::build(&baseline.entries);
         let mut unchanged_source = UnchangedSource::of(&baseline);

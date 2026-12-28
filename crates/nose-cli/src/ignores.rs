@@ -12,6 +12,9 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+mod ids;
+pub(crate) use ids::IdUse;
+
 mod paths;
 
 pub(crate) const DEFAULT_IGNORE_FILE: &str = "nose.ignore.json";

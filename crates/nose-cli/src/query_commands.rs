@@ -165,15 +165,29 @@ fn ensure_query_fail_on_is_valid(args: &QueryArgs) -> Result<()> {
     Ok(())
 }
 
+/// What the accepted state of a project had to say about an analysis.
+pub(super) struct Activation {
+    pub(super) baseline: Option<BaselineComparison>,
+    pub(super) ignored_ids: crate::ignores::IdUse,
+}
+
+/// Leave out the families that a baseline or an ignore file accepts.
 pub(super) fn activate_query_families(
     args: &QueryArgs,
     dataset: &mut QueryDataset,
-) -> Result<Option<BaselineComparison>> {
-    let baseline_comparison = apply_query_baseline(args, &dataset.settings, &mut dataset.families)?;
+) -> Result<Activation> {
     let ignore_set = dataset.settings.ignore_set.take();
+    let ignored_ids = ignore_set
+        .as_ref()
+        .map(|set| set.id_use(&dataset.families))
+        .unwrap_or_default();
+    let baseline = apply_query_baseline(args, &dataset.settings, &mut dataset.families)?;
     dataset.families =
         partition_ignored(std::mem::take(&mut dataset.families), ignore_set.as_ref());
-    Ok(baseline_comparison)
+    Ok(Activation {
+        baseline,
+        ignored_ids,
+    })
 }
 
 fn query_needs_spotclass(q: &Query) -> bool {
@@ -418,9 +432,10 @@ fn run_regular_query(args: QueryArgs, terms: &[String], q: &Query, path_arg: &st
     if args.write_baseline {
         return write_query_baseline(&args, &dataset.settings, &dataset.families);
     }
-    let baseline_comparison = time_stage("query_activate", || {
+    let activation = time_stage("query_activate", || {
         activate_query_families(&args, &mut dataset)
     })?;
+    activation.ignored_ids.warn_old_ids();
     let overrides = time_stage("query_surface", || query_surface_overrides(&mut dataset));
     if query_needs_spotclass(q) {
         time_stage("query_spot", || {
@@ -479,7 +494,7 @@ fn run_regular_query(args: QueryArgs, terms: &[String], q: &Query, path_arg: &st
         semantic_packs: &semantic_packs_json,
         overrides: &overrides,
         opp: &opp,
-        baseline_comparison: baseline_comparison.as_ref(),
+        baseline_comparison: activation.baseline.as_ref(),
         since,
     };
     let gate = time_stage("query_gate", || query_gate(&output));
@@ -489,6 +504,9 @@ fn run_regular_query(args: QueryArgs, terms: &[String], q: &Query, path_arg: &st
     }
     if let Some(failure) = gate? {
         eprintln!("{failure}");
+        if let Some(note) = activation.ignored_ids.unused_note() {
+            eprintln!("{note}");
+        }
         std::process::exit(1);
     }
     Ok(())

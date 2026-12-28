@@ -7,7 +7,17 @@ use crate::baseline::{Baseline, SourceDigests};
 use nose_detect::RefactorFamily;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-type Lines = (u32, u32);
+pub(super) type Lines = (u32, u32);
+
+/// The places of the families in each file.
+pub(super) fn reported_places(families: &[RefactorFamily]) -> HashMap<&str, BTreeSet<Lines>> {
+    let mut places: HashMap<&str, BTreeSet<Lines>> = HashMap::new();
+    for loc in families.iter().flat_map(|family| &family.locations) {
+        let lines = (loc.start_line, loc.end_line);
+        places.entry(&loc.file).or_default().insert(lines);
+    }
+    places
+}
 
 /// Give each accepted place whose source is elsewhere in its file the lines that it has now.
 ///
@@ -17,19 +27,14 @@ pub(super) fn follow_moved_source(
     families: &[RefactorFamily],
     sources: &mut SourceDigests,
 ) {
-    let mut current: HashMap<&str, BTreeSet<Lines>> = HashMap::new();
-    for loc in families.iter().flat_map(|family| &family.locations) {
-        let places = current.entry(&loc.file).or_default();
-        places.insert((loc.start_line, loc.end_line));
-    }
     let mut accepted: HashMap<&str, BTreeMap<Lines, &str>> = HashMap::new();
     for member in baseline.entries.iter().flat_map(|entry| &entry.members) {
-        if let (Some(start), Some(end)) = (member.key.start_line, member.key.end_line) {
+        if let Some(lines) = member.key.lines() {
             let places = accepted.entry(&member.key.file).or_default();
-            places.insert((start, end), &member.source_digest);
+            places.insert(lines, &member.source_digest);
         }
     }
-    let moved: HashMap<String, HashMap<Lines, Lines>> = current
+    let moved: HashMap<String, HashMap<Lines, Lines>> = reported_places(families)
         .into_iter()
         .filter_map(|(file, places)| {
             let moves = moves_in_file(file, accepted.get(file)?, &places, sources);
@@ -42,11 +47,8 @@ pub(super) fn follow_moved_source(
         .flat_map(|entry| &mut entry.members)
     {
         let key = &mut member.key;
-        let (Some(start), Some(end)) = (key.start_line, key.end_line) else {
-            continue;
-        };
-        let moves = moved.get(&key.file);
-        if let Some(&(start, end)) = moves.and_then(|moves| moves.get(&(start, end))) {
+        let moves = moved.get(&key.file).zip(key.lines());
+        if let Some(&(start, end)) = moves.and_then(|(moves, lines)| moves.get(&lines)) {
             (key.start_line, key.end_line) = (Some(start), Some(end));
         }
     }

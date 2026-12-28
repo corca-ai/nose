@@ -152,8 +152,9 @@ digest. That means a family can reshape — for example, a three-copy accepted
 family becomes an accepted two-copy family — without firing the gate, while an
 edited member is reported again as `changed`. Lines that are added or removed around a
 copy do not matter: nose finds accepted source again elsewhere in its file. It counts the
-copies, so one more copy in the same file is reported. A copy that moves to another file, or
-whose file is renamed, is reported as well. A family is hidden too if every line
+copies, so one more copy in the same file is reported. If a file is
+gone, nose looks for its source in files that the baseline does not know, so renaming, moving
+or splitting a file does not fire the gate. Moving a copy into a file that was there before does. A family is hidden too if every line
 of it lies in accepted members whose source is unchanged: its duplication was
 there when the baseline was written. One line that was not accepted, such as in a
 further copy, is enough to report it. Run without `--baseline` to see all families.

@@ -53,6 +53,12 @@ pub(crate) struct MemberKey {
     pub reason_code: Option<String>,
 }
 
+impl MemberKey {
+    pub(crate) fn lines(&self) -> Option<(u32, u32)> {
+        self.start_line.zip(self.end_line)
+    }
+}
+
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct AcceptedMember {
     pub key: MemberKey,

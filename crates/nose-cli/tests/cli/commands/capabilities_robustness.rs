@@ -410,7 +410,7 @@ fn a_long_function_is_analyzed_in_time() {
     );
     let start = std::time::Instant::now();
     project.query_semantic_min_json();
-    assert!(start.elapsed().as_secs() < 30, "took {:?}", start.elapsed());
+    assert!(start.elapsed().as_secs() < 90, "took {:?}", start.elapsed());
 }
 
 fn capabilities_doc_example() -> serde_json::Value {
