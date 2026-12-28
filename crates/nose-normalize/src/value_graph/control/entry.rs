@@ -34,6 +34,7 @@ impl<'a> Builder<'a> {
         self.seed_param_value_domains(root);
         timer.mark_seed();
         self.seed_immutable_bindings(root, context);
+        self.start_outside();
         timer.mark_immutable();
         match context {
             Some(context) => {

@@ -313,6 +313,7 @@ pub(super) struct Builder<'a> {
     /// targets are alpha-renamed to `Cid`; this map reconnects safe top-level literal
     /// data (`const table = {...}`) to free uses inside the function.
     pub(super) global_env: FxHashMap<Symbol, ValueId>,
+    pub(super) outside: Outside,
     /// The unit's interprocedural inline registry: pure, file-local
     /// functions/methods (shared per file via [`ValueFingerprintContext`], or
     /// owned on the context-free path). Calls may consume an entry only through
@@ -392,6 +393,8 @@ pub(super) struct Builder<'a> {
     pub(super) early_reads: Vec<(ValueId, ValueId)>,
     /// When each variable was bound; see `held_reads.rs`.
     pub(super) reads: HeldReads,
+    /// For each value: whether a [`Self::read_earlier`] of it is another value.
+    pub(super) shows_read: Vec<bool>,
     pub(super) earlier_reads: FxHashMap<(ValueId, u32), ValueId>,
     /// The unit being built, and what `objects.rs` knows about its variables.
     pub(super) unit_root: Option<NodeId>,

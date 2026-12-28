@@ -176,7 +176,8 @@ fn syntax_mode_marks_a_run_over_tests_as_test_code() {
     let files: Files<'_> = &[("a.py", &tests), ("b.py", &shifted)];
     assert_eq!(
         families_after_edits("cache_syntax_scope", &["--mode", "syntax"], &[files]),
-        [1]
+        [2],
+        "the run over both tests, and that one test is like the other"
     );
     let project = TempProject::new("syntax_scope");
     for (path, content) in files {

@@ -979,3 +979,335 @@ fn items() -> Vec<Item> {
         Item { name: "a59".into(), text: "b59".into(), size: 59 },
     ]
 }
+=== other: order of effects, `let y = p?`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let n = 10 / d;
+let y = p?;
+Some(n + y) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let y = p?;
+let n = 10 / d;
+Some(n + y) }
+=== other: order of effects, `let y = p?`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let n = xs[0];
+let y = p?;
+Some(n + y) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let y = p?;
+let n = xs[0];
+Some(n + y) }
+=== same: order of effects, `let a = p?`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let y = p?;
+let n = 10 / d;
+Some(n + y) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let a = p?;
+let b = 10 / d;
+Some(b + a) }
+=== other: order of effects, `Some(10 / d + p?) }`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let y = p?;
+let n = 10 / d;
+Some(n + y) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+Some(10 / d + p?) }
+=== other: order of effects, `Some(p? + 10 / d) }`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+Some(10 / d + p?) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+Some(p? + 10 / d) }
+=== same: order of effects, `Some(10 / d + p?) }`
+pub fn aa(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+let n = 10 / d;
+let y = p?;
+Some(n + y) }
+pub fn bb(d: i32, xs: &[i32], p: Option<i32>) -> Option<i32> {
+Some(10 / d + p?) }
+=== other: code that sees names, `go(b)`
+pub fn aa(a: i32) -> i32 {
+go(a);
+dbg!(a) }
+pub fn bb(b: i32) -> i32 {
+go(b);
+dbg!(b) }
+=== other: code that sees names, `go(b)`
+pub fn aa(a: i32) -> &'static str {
+go(a);
+stringify!(a) }
+pub fn bb(b: i32) -> &'static str {
+go(b);
+stringify!(b) }
+=== other: value at that time, `macro_rules! k { () => { 2 } }`
+macro_rules! k { () => { 1 } }
+pub fn aa(a: i32) -> i32 {
+let b = go(a, k!());
+log(b);
+b }
+macro_rules! k { () => { 2 } }
+pub fn bb(a: i32) -> i32 {
+let b = go(a, k!());
+log(b);
+b }
+=== other: scope of a name, `let ys = xs.map(|b| b.go(1))`
+pub fn aa(xs: X) -> i32 {
+let ys = xs.map(|a| a.go(1));
+foo!(a, ys) }
+pub fn bb(xs: X) -> i32 {
+let ys = xs.map(|b| b.go(1));
+foo!(b, ys) }
+=== same: scope of a name, `let ys = xs.map(|b| b.go(1))`
+pub fn aa(xs: X, z: i32) -> i32 {
+let ys = xs.map(|a| a.go(1));
+foo!(z, ys) }
+pub fn bb(xs: X, z: i32) -> i32 {
+let ys = xs.map(|b| b.go(1));
+foo!(z, ys) }
+=== other: defined outside, `xs.iter().for_each(|x| n += x)`
+pub fn aa(xs: &[i32], mut n: i32) -> i32 {
+xs.iter().for_each(move |x| n += x);
+n }
+pub fn bb(xs: &[i32], mut n: i32) -> i32 {
+xs.iter().for_each(|x| n += x);
+n }
+=== other: defined outside, `let mut c = || { n += 1`
+pub fn aa(mut n: i32) -> i32 {
+let mut c = move || { n += 1;
+n };
+c();
+n }
+pub fn bb(mut n: i32) -> i32 {
+let mut c = || { n += 1;
+n };
+c();
+n }
+=== other: defined outside, `fn h() -> i32 { 200 }`, in two directories
+fn h() -> u8 { 200 }
+pub fn aa(n: i32) -> i32 {
+h().wrapping_add(100) as i32 + n }
+---
+fn h() -> i32 { 200 }
+pub fn bb(n: i32) -> i32 {
+h().wrapping_add(100) as i32 + n }
+=== other: defined outside, `const K: i32 = 200`, in two directories
+const K: u8 = 200;
+pub fn aa(n: i32) -> i32 {
+K.wrapping_add(100) as i32 + n }
+---
+const K: i32 = 200;
+pub fn bb(n: i32) -> i32 {
+K.wrapping_add(100) as i32 + n }
+=== other: scope of a name, `let y = if x > 3 {`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: i32) -> i32 {
+    let y = if x > 3 {
+        let a = g(x);
+        a * a + 2
+    } else {
+        9
+    };
+    y * 7 + a
+}
+
+fn bb(x: i32) -> i32 {
+    let y = if x > 3 {
+        let b = g(x);
+        b * b + 2
+    } else {
+        9
+    };
+    y * 7 + b
+}
+=== other: scope of a name, `let mut y = 4`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: Option<i32>) -> i32 {
+    let mut y = 4;
+    if let Some(a) = x {
+        y = a * a + 2;
+    }
+    y * 7 + a
+}
+
+fn bb(x: Option<i32>) -> i32 {
+    let mut y = 4;
+    if let Some(b) = x {
+        y = b * b + 2;
+    }
+    y * 7 + b
+}
+=== other: scope of a name, `let y = match x {`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: Option<i32>) -> i32 {
+    let y = match x {
+        Some(a) => a * a + 2,
+        None => 4,
+    };
+    y * 7 + a
+}
+
+fn bb(x: Option<i32>) -> i32 {
+    let y = match x {
+        Some(b) => b * b + 2,
+        None => 4,
+    };
+    y * 7 + b
+}
+=== same: scope of a name, `let y = if x > 3 {`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: i32) -> i32 {
+    let y = if x > 3 {
+        let a = g(x);
+        a * a + 2
+    } else {
+        9
+    };
+    y * 7 + a
+}
+
+fn bb(x: i32) -> i32 {
+    let y = if x > 3 {
+        let b = g(x);
+        b * b + 2
+    } else {
+        9
+    };
+    y * 7 + a
+}
+=== same: scope of a name, `let mut y = 4`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: Option<i32>) -> i32 {
+    let mut y = 4;
+    if let Some(a) = x {
+        y = a * a + 2;
+    }
+    y * 7 + a
+}
+
+fn bb(x: Option<i32>) -> i32 {
+    let mut y = 4;
+    if let Some(b) = x {
+        y = b * b + 2;
+    }
+    y * 7 + a
+}
+=== same: scope of a name, `let y = match x {`
+static a: i32 = 1;
+static b: i32 = 2;
+
+fn aa(x: Option<i32>) -> i32 {
+    let y = match x {
+        Some(a) => a * a + 2,
+        None => 4,
+    };
+    y * 7 + a
+}
+
+fn bb(x: Option<i32>) -> i32 {
+    let y = match x {
+        Some(b) => b * b + 2,
+        None => 4,
+    };
+    y * 7 + a
+}
+=== other: read by an inner function, `let x = 2`
+fn aa(p: i32) -> i32 {
+  let x = 1;
+  fn inner(f: i32) -> i32 { memo(f); f }
+  inner(x) + memo(p)
+}
+fn bb(p: i32) -> i32 {
+  let x = 2;
+  fn inner(f: i32) -> i32 { memo(f); f }
+  inner(x) + memo(p)
+}
+=== other: read by an inner function, `let x = 2`
+fn aa(p: i32) -> i32 {
+  let x = 1;
+  let g = |f| { memo(f, x); f };
+  go(g, p)
+}
+fn bb(p: i32) -> i32 {
+  let x = 2;
+  let g = |f| { memo(f, x); f };
+  go(g, p)
+}
+=== other: a variable and what it hides, `let min = min(a, b)`
+use std::cmp::{max, min};
+pub fn aa(a: i32, b: i32) -> i32 {
+  let max = max(a, b);
+  log(max, a);
+  max
+}
+pub fn bb(a: i32, b: i32) -> i32 {
+  let min = min(a, b);
+  log(min, a);
+  min
+}
+=== other: a variable and what it hides, `let mut min = min(a, b)`
+use std::cmp::{max, min};
+pub fn aa(a: i32, b: i32) -> i32 {
+  let mut max = max(a, b);
+  max += b;
+  log(max, a);
+  max
+}
+pub fn bb(a: i32, b: i32) -> i32 {
+  let mut min = min(a, b);
+  min += b;
+  log(min, a);
+  min
+}
+=== other: a variable and what it hides, `if let Some(seek) = seek(a, b) {`
+pub fn aa(a: i32, b: i32) -> i32 {
+  if let Some(find) = find(a, b) {
+    log(find, a);
+    return find;
+  }
+  a
+}
+pub fn bb(a: i32, b: i32) -> i32 {
+  if let Some(seek) = seek(a, b) {
+    log(seek, a);
+    return seek;
+  }
+  a
+}
+=== other: a variable and what it hides, `let r = min(a, b)`
+static KK: i32 = 1;
+pub fn aa(a: i32, b: i32) -> i32 {
+  let r = max(a, b);
+  let max = b;
+  log(max, a);
+  max + r
+}
+pub fn bb(a: i32, b: i32) -> i32 {
+  let r = min(a, b);
+  let min = b;
+  log(min, a);
+  min + r
+}
+=== same: the body of a helper and its call
+pub fn aa(x: i64, y: i64) -> i64 {
+    let total = x + y;
+    total * total + 1
+}
+---
+fn square_plus_one(value: i64) -> i64 {
+    value * value + 1
+}
+
+pub fn bb(x: i64, y: i64) -> i64 {
+    let total = x + y;
+    square_plus_one(total)
+}

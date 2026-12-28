@@ -1,6 +1,7 @@
 //! Hashes of whole IL subtrees, for constructs that are compared as they are written.
 use super::imported_names::imported_name;
 use super::*;
+use nose_il::Variable;
 
 impl<'a> Builder<'a> {
     pub(super) fn valued_subtree_hash(&mut self, expr: NodeId) -> u64 {
@@ -23,30 +24,28 @@ impl<'a> Builder<'a> {
         env: &FxHashMap<u32, ValueId>,
     ) -> (u64, Vec<ValueId>) {
         let js = is_js(self.il);
-        let mut variables: FxHashMap<u32, (u32, u32)> = FxHashMap::default();
+        let mut variables: FxHashMap<Variable, (u32, u32)> = FxHashMap::default();
         let mut order = Vec::new();
         let mut hash = 0;
-        let mut stack = vec![expr];
-        while let Some(node) = stack.pop() {
-            let kids = self.il.children(node);
-            if let Payload::Cid(cid) = self.il.node(node).payload {
+        for (node, variable) in self.il.mentions(expr) {
+            if let Some(variable) = variable {
                 let next = order.len() as u32;
-                let (number, count) = variables.entry(cid).or_insert((next, 0));
+                let (number, count) = variables.entry(variable).or_insert((next, 0));
                 *count += 1;
                 if *number == next {
-                    order.push(cid);
+                    order.push(variable);
                 }
                 hash = combine(hash, self.il.kind(node) as u64);
                 hash = combine(hash, u64::from(*number));
             } else {
                 hash = combine(hash, own_hash(self.il, self.interner, node, js));
             }
-            hash = combine(hash, kids.len() as u64);
-            stack.extend(kids.iter().rev());
+            hash = combine(hash, self.il.children(node).len() as u64);
         }
         let mut values = Vec::new();
-        for cid in order {
-            let (number, count) = variables[&cid];
+        for variable in order.into_iter().filter(|it| it.function == 0) {
+            let (number, count) = variables[&variable];
+            let cid = variable.cid;
             if let Some(&value) = env.get(&cid) {
                 values.push(value);
                 hash = combine(hash, u64::from(number));
@@ -61,9 +60,16 @@ impl<'a> Builder<'a> {
     fn mentions_in_unit(&mut self, cid: u32) -> u32 {
         let mentions = self.unit_mentions.get_or_insert_with(|| {
             let mut mentions: FxHashMap<u32, u32> = FxHashMap::default();
-            for node in self.il.below(self.unit_root.unwrap_or(self.il.root)) {
-                if let Payload::Cid(cid) = self.il.node(node).payload {
-                    *mentions.entry(cid).or_default() += 1;
+            let unit = self.unit_root.unwrap_or(self.il.root);
+            // The unit itself is no inner function.
+            let parts = match self.il.kind(unit) {
+                NodeKind::Func => self.il.children(unit),
+                _ => std::slice::from_ref(&unit),
+            };
+            let all = parts.iter().flat_map(|&part| self.il.mentions(part));
+            for variable in all.filter_map(|(_, variable)| variable) {
+                if variable.function == 0 {
+                    *mentions.entry(variable.cid).or_default() += 1;
                 }
             }
             mentions

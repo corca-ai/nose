@@ -13,14 +13,21 @@ pub struct ReviewValueFingerprint {
     pub unproven: Vec<u64>,
 }
 
+pub struct UnitFingerprints {
+    pub features: FingerprintLawBundle,
+    pub review: Option<ReviewValueFingerprint>,
+    /// The parameters that no value depends on.
+    pub unused_params: Vec<Span>,
+    /// Where the constants and functions outside the unit stand whose values it has taken over.
+    pub outside: Vec<(u32, u32)>,
+}
+
 /// Build the detection features and, only when the unit has unproven operations, their
 /// review values. Labels do not depend on file order, byte offsets or paths, so neither
 /// does operand ordering. Equal source occurrences remain separate within the unit;
 /// repeated uses of one span share a label.
 ///
 /// `header` holds statements that run before `root` and belong to the same source region.
-///
-/// The spans are those of parameters that no value depends on.
 ///
 /// The returned features still hold the position-free hashes. A caller that compares
 /// units must first make every `unproven` hash distinct per unit.
@@ -30,32 +37,35 @@ pub fn value_fingerprint_with_review(
     header: &[NodeId],
     interner: &Interner,
     context: Option<&ValueFingerprintContext>,
-) -> (
-    FingerprintLawBundle,
-    Option<ReviewValueFingerprint>,
-    Vec<Span>,
-) {
+) -> UnitFingerprints {
     if let Some((v, l, r)) = crate::declarative_fingerprint(il, root, interner) {
-        return (
-            (v, l, r, Vec::new(), Vec::new(), (false, Vec::new(), false)),
-            None,
-            Vec::new(),
-        );
+        return UnitFingerprints {
+            features: (v, l, r, Vec::new(), Vec::new(), (false, Vec::new(), false)),
+            review: None,
+            unused_params: Vec::new(),
+            outside: Vec::new(),
+        };
     }
     let mut builder = Builder::for_context(il, interner, context);
     builder.occurrence_ids = Some(FxHashMap::default());
     builder.region_header = header.to_vec();
     builder.build_unit_with_context(root, context);
     let unproven = (!builder.unproven_keys.is_empty()).then(|| builder.unproven_hashes());
-    let unused = builder.unused_parameters(root);
-    let bundle = api::finish_fingerprint_law_bundle(builder);
+    let unused_params = builder.unused_parameters(root);
+    let outside = std::mem::take(&mut builder.outside).into_used();
+    let features = api::finish_fingerprint_law_bundle(builder);
     let review = unproven.map(|unproven| ReviewValueFingerprint {
-        values: bundle.0.clone(),
-        returns: bundle.2.clone(),
-        cond_sinks: bundle.5 .1.clone(),
+        values: features.0.clone(),
+        returns: features.2.clone(),
+        cond_sinks: features.5 .1.clone(),
         unproven,
     });
-    (bundle, review, unused)
+    UnitFingerprints {
+        features,
+        review,
+        unused_params,
+        outside,
+    }
 }
 
 impl Builder<'_> {

@@ -48,6 +48,7 @@ mod model;
 mod objects;
 mod ops;
 mod output;
+mod outside;
 mod protocol;
 mod pure_callable;
 mod review;
@@ -71,8 +72,9 @@ pub use api::{
     FingerprintBundle, FingerprintLawBundle, ANCHOR_MIN_WEIGHT, CONTAINMENT_ANCHOR_MIN_WEIGHT,
 };
 pub use context::ValueFingerprintContext;
+use outside::Outside;
 pub use protocol::ProtocolWords;
-pub use review::{value_fingerprint_with_review, ReviewValueFingerprint};
+pub use review::{value_fingerprint_with_review, ReviewValueFingerprint, UnitFingerprints};
 pub use value_dag::{
     bin_is_commutative, value_dag, FileReferents, ValueDag, VgNode, VgOp, VgReferent, VgSink,
     VgSinkKind, VG_PROTOCOL_AWAIT,

@@ -3,11 +3,12 @@
 //! Such a function still does the same as another one with the same source if every name in it
 //! means the same there. The IL keeps the names; where it may not, the source is asked.
 use super::*;
+use locals::Locals;
+use std::cell::LazyCell;
 
 /// The outer names of `root` and how it uses them, or `None` if one may be missing.
 pub(super) fn every_name(il: &Il, interner: &Interner, root: NodeId) -> Option<Vec<(String, Use)>> {
     let mut names = Vec::new();
-    let mut inner: FxHashSet<&str> = FxHashSet::default();
     let mut unread = Vec::new();
     for node in nodes_of(il, root) {
         let kids = il.children(node);
@@ -32,9 +33,7 @@ pub(super) fn every_name(il: &Il, interner: &Interner, root: NodeId) -> Option<V
                 }
                 let caught = caught_names(il, interner, node).into_iter();
                 names.extend(caught.map(|name| (interner.intern(&name), Use::Read)));
-                inner.insert(interner.resolve(name));
             }
-            (_, Payload::Cid(_)) => inner.extend(variable(il, node)),
             _ => {}
         }
     }
@@ -46,18 +45,19 @@ pub(super) fn every_name(il: &Il, interner: &Interner, root: NodeId) -> Option<V
     names.dedup();
     let source = il.source.as_deref()?.bytes();
     let reserved = reserved(il.meta.lang);
+    let locals = LazyCell::new(|| Locals::of(il, interner, root));
     for node in unread {
         let span = il.node(node).span;
         let text = source.get(span.start_byte as usize..span.end_byte as usize)?;
         let text = std::str::from_utf8(text).ok()?;
-        let is_known = |word: &str| {
+        let is_known = |at: usize, word: &str| {
             let is_name = |name: &(String, Use)| {
                 let mut parts = name.0.split(|c: char| !c.is_alphanumeric() && c != '_');
                 parts.any(|part| part == word)
             };
             word.starts_with(|c: char| c.is_ascii_digit())
                 || reserved.split(' ').any(|it| it == word)
-                || inner.contains(word)
+                || locals.has(word, span.start_byte + at as u32)
                 || names.iter().any(is_name)
         };
         let mut words = same_source::words(text);
@@ -73,32 +73,13 @@ pub(super) fn every_name(il: &Il, interner: &Interner, root: NodeId) -> Option<V
                 || at == 0 && tag.split('_').next() == Some(word)
         };
         let is_safe = |(at, word): (usize, &str)| {
-            !is_code[at] || text[..at].ends_with('.') || is_syntax(at, word) || is_known(word)
+            !is_code[at] || text[..at].ends_with('.') || is_syntax(at, word) || is_known(at, word)
         };
         if !words.all(is_safe) {
             return None;
         }
     }
     Some(names)
-}
-
-/// The name of a local variable where `node` uses it or, for a parameter, declares it.
-/// `cid_names` does not tell: the variables of each function are numbered from 0.
-pub(super) fn variable(il: &Il, node: NodeId) -> Option<&str> {
-    let span = il.node(node).span;
-    let source = il.source.as_deref()?.bytes();
-    let text = source.get(span.start_byte as usize..span.end_byte as usize)?;
-    let text = std::str::from_utf8(text).ok()?;
-    if il.kind(node) != NodeKind::Param {
-        let is_word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
-        return (!text.is_empty() && text.chars().all(is_word)).then_some(text);
-    }
-    let text = text.split(['=', '[']).next()?;
-    let mut words = same_source::words(text).map(|(_, word)| word);
-    match il.meta.lang {
-        Lang::C | Lang::Java => words.last(),
-        _ => words.find(|word| !matches!(*word, "mut" | "ref" | "var" | "let" | "inout")),
-    }
 }
 
 /// Whether the file has a function called `name`.

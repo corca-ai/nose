@@ -16,7 +16,7 @@ use nose_il::UnitKind;
 /// builder boundaries.
 pub struct ValueFingerprintContext {
     module: ModuleSeedContext,
-    function_bindings: Vec<(Symbol, u64)>,
+    function_bindings: Vec<(Symbol, u64, NodeId)>,
     /// Per-file pure-inline candidates (see [`InlineCandidate`]);
     /// shared by every unit builder instead of rebuilding the registry per unit.
     inline_candidates: Vec<InlineCandidate>,
@@ -333,6 +333,7 @@ impl<'a> Builder<'a> {
             if mutated {
                 continue;
             }
+            self.start_outside();
             let value = self.eval(kids[1], &env);
             let binding_domain =
                 nose_semantics::domain_evidence_for_binding_lhs(self.il, self.interner, kids[0]);
@@ -354,7 +355,7 @@ impl<'a> Builder<'a> {
             if let Payload::Cid(cid) = self.il.node(kids[0]).payload {
                 env.insert(cid, value);
             }
-            self.global_env.insert(name, value);
+            self.define_outside(name, value, stmt);
         }
     }
 
@@ -367,7 +368,7 @@ impl<'a> Builder<'a> {
         self.seed_function_binding_hashes(&bindings);
     }
 
-    fn collect_function_binding_hashes(&mut self) -> Vec<(Symbol, u64)> {
+    fn collect_function_binding_hashes(&mut self) -> Vec<(Symbol, u64, NodeId)> {
         let mut bindings = Vec::new();
         // Names rebound at module scope (`global name; name = ...`) — not content-keyable
         // for the same reason as decorated defs: the name's runtime value is not its `def`
@@ -398,16 +399,17 @@ impl<'a> Builder<'a> {
                 || self.pure_callable_shape(unit.root)
             {
                 let hash = self.valued_subtree_hash(unit.root);
-                bindings.push((name, hash));
+                bindings.push((name, hash, unit.root));
             }
         }
         bindings
     }
 
-    fn seed_function_binding_hashes(&mut self, bindings: &[(Symbol, u64)]) {
-        for &(name, hash) in bindings {
+    fn seed_function_binding_hashes(&mut self, bindings: &[(Symbol, u64, NodeId)]) {
+        for &(name, hash, function) in bindings {
             let value = self.mk(ValOp::Lambda(hash), vec![]);
-            self.global_env.insert(name, value);
+            self.start_outside();
+            self.define_outside(name, value, function);
         }
     }
 

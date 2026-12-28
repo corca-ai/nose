@@ -89,6 +89,13 @@ fn analyze_scope(il: &Il, interner: &Interner, root: NodeId, a: &mut Analysis) {
         }
     }
 
+    // An inner function reads the variable whenever it is called.
+    for &inner in &nested_funcs {
+        for capture in il.captures_of(inner) {
+            *use_count.entry(capture.cid).or_default() += 2;
+        }
+    }
+
     let mut captured = FxHashSet::default();
     for node in il.below_in_scope(root) {
         match il.kind(node) {

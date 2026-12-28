@@ -30,6 +30,7 @@ impl<'a> Builder<'a> {
             // `foo` agree. Without this, distinct globals collapsed to one cid.
             Payload::Name(s) => {
                 if let Some(&v) = self.global_env.get(&s) {
+                    self.use_outside_name(s);
                     return v;
                 }
                 let name = self.interner.resolve(s);

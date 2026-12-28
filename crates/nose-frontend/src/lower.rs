@@ -245,6 +245,8 @@ pub(crate) struct Lowering<'a> {
     pub java_type_fields: Vec<crate::java::JavaFieldDomains>,
     /// The names that a Java file declares, imports and assigns, read when a method needs them.
     pub java_file_names: std::cell::OnceCell<Box<crate::java::JavaFileNames>>,
+    /// The bytes of the methods around the current place.
+    pub java_methods: Vec<std::ops::Range<usize>>,
     /// The names that follow an `&` in a C file, read when it declares a global variable.
     pub c_names_after_ampersand: std::cell::OnceCell<rustc_hash::FxHashSet<Symbol>>,
     /// Constructor callees of a Java file that already have a class identity.
@@ -301,6 +303,7 @@ impl<'a> Lowering<'a> {
             js_shadowing: crate::js_ts::JsShadowing::default(),
             java_type_fields: Vec::new(),
             java_file_names: std::cell::OnceCell::new(),
+            java_methods: Vec::new(),
             c_names_after_ampersand: std::cell::OnceCell::new(),
             java_constructors: rustc_hash::FxHashSet::default(),
             global_decls: Vec::new(),

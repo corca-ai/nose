@@ -18,6 +18,30 @@ break.
 - Never reuse cached results of another version of nose. Each cache key now holds a digest of the
   sources nose is built from. Before, a number had to be raised by hand for each change of the
   analysis, and a missed one brought back old results.
+- Fix `exact` claims for functions that differ in what happens around a point that can suspend or
+  leave the function (`await`, `yield`, Rust's `?`, Swift's `try`): a value read, a call or a
+  division before or after it.
+- Fix `exact` claims for functions that differ only in the name of a local variable, if other code
+  sees that name: `locals()`, `eval`, `dir()`, Ruby's `binding`, a C macro with `#v`, Rust's
+  `dbg!` and `stringify!`.
+- Fix `exact` claims for functions with the same source if a name in it stands for something else at
+  each place: a Python default or decorator whose variable is set again in between, and a C or Rust
+  macro that is defined again, also one that another macro uses.
+- Fix `exact` claims that mixed up a local variable with something outside of the same name. A
+  variable of a block, lambda or loop now has its name only there (`xs.map(a => a.go()); a`), in Java
+  and Ruby a call `max(a, b)` no longer counts as the variable `max`, and a variable that only an
+  inner function reads is compared too.
+- Fix `exact` claims for functions that use a constant or function of another type in each file,
+  such as `K / 2` with `const K float64 = 3` and with `const K = 3`, and for Rust closures that
+  differ in `move` if they change what they capture.
+- Report `if (c) return a; return b` and `return c ? a : b` as `exact` also when `a` or `b` calls
+  something.
+- Show a family that repeats something within one place, also if that place as a whole is like
+  another one. The larger family used to hide it.
+- Show duplicates that were folded away under an entry about something else. An overlapping family
+  is now folded only under a visible one that has at least half of its places. Before, two common
+  places were enough, also through a chain of other folded families, so a family of 66 places
+  could disappear behind one that showed two of them.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.

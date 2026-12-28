@@ -1,6 +1,6 @@
 //! Source text that lowering saw but that no IL node stands for.
 use crate::intern::{FNV_OFFSET_BASIS, FNV_PRIME};
-use crate::{stable_symbol_hash, Span};
+use crate::{stable_symbol_hash, Il, Lang, Span};
 use serde::{Deserialize, Serialize};
 
 /// What unread source text says, as far as an equality claim depends on it.
@@ -173,6 +173,65 @@ impl UnreadDigest {
         }
         digest
     }
+
+    /// Add what the source of `definitions` says, from which the unit at `range` takes values.
+    /// Its `unused` parameters have no part in them.
+    pub fn add_outside(
+        &mut self,
+        il: &Il,
+        range: (u32, u32),
+        unused: &[Span],
+        definitions: &[(u32, u32)],
+    ) {
+        let is_unused = |at: u32| {
+            unused
+                .iter()
+                .any(|s| (s.start_byte..s.end_byte).contains(&at))
+        };
+        let is_number = |text: u64| {
+            let others = ["string", "String", "str", "boolean", "Bool"].into_iter();
+            // In C a `bool` is a number.
+            let mut others = others.chain((il.meta.lang != Lang::C).then_some("bool"));
+            !others.any(|other| stable_symbol_hash(other) == text)
+        };
+        let types = |(start, end): (u32, u32)| {
+            let first = il.unread.partition_point(|piece| piece.start_byte < start);
+            let inside = il.unread[first..].iter();
+            let inside = inside.take_while(move |it| it.start_byte < end);
+            let types = inside.filter(|it| it.kind == UnreadKind::Meaning);
+            let types = types.filter(|it| !is_unused(it.start_byte));
+            types.map(|it| it.text).filter(|&text| is_number(text))
+        };
+        for &(start, end) in definitions {
+            let definition = (statement_start(il, start), end);
+            let outside = Self::of(&il.unread, definition, &[], None);
+            // With one type in all, nothing converts a number on its way.
+            let first = types(range).next();
+            let mut all = types(definition).chain(types(range));
+            if outside.meaning != 0 && !all.all(|it| Some(it) == first) {
+                self.meaning = unread_hash(self.meaning, outside.meaning);
+            }
+            let others = [
+                (&mut self.binding, outside.binding),
+                (&mut self.assumed, outside.assumed),
+            ];
+            for (own, other) in others {
+                if other != 0 {
+                    *own = unread_hash(*own, other);
+                }
+            }
+        }
+    }
+}
+
+/// Where the statement around `at` starts: the type in `static final double K = 3;` stands before
+/// what the IL has of it.
+fn statement_start(il: &Il, at: u32) -> u32 {
+    let source = il.source.as_deref();
+    let before = source.and_then(|source| source.bytes().get(..at as usize));
+    let ends = |byte: &u8| matches!(byte, b';' | b'{' | b'}' | b'\n');
+    let start = before.and_then(|before| before.iter().rposition(ends));
+    start.map_or(0, |start| start as u32 + 1)
 }
 
 /// Fold `next` into the hash of what came before it.

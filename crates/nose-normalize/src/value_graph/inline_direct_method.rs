@@ -4,7 +4,6 @@
 //! module only evaluates a non-async single returned expression, and closes if that
 //! expression refers to receiver context such as `this`, `super`, or `self`.
 
-use super::inline::INLINE_MAX_DEPTH;
 use super::*;
 use nose_il::UnitKind;
 use nose_semantics::direct_method_call_target_span_at_call;
@@ -16,22 +15,7 @@ pub(in crate::value_graph) fn eval_direct_method_return_call(
 ) -> Option<ValueId> {
     let kids = builder.il.children(call).to_vec();
     let (root, target) = direct_method_return_target_for_call(builder, call)?;
-    if target.params.len() != kids.len().saturating_sub(1) {
-        return None;
-    }
-    if builder.inline_stack.len() >= INLINE_MAX_DEPTH || builder.inline_stack.contains(&root) {
-        return None;
-    }
-    let plan = crate::call_args::keyword_arg_binding_plan(builder.il, &target.params, &kids[1..])?;
-    let mut fenv: FxHashMap<u32, ValueId> = FxHashMap::default();
-    for (pc, arg) in plan {
-        let v = builder.eval(arg, env);
-        fenv.insert(pc, v);
-    }
-    builder.inline_stack.push(root);
-    let value = builder.inline_eval_pure_body(target.body, &mut fenv);
-    builder.inline_stack.pop();
-    value
+    builder.eval_inlined(root, &target, &kids, env)
 }
 
 fn direct_method_return_target_for_call(

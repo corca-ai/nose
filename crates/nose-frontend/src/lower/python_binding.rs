@@ -1,6 +1,7 @@
 //! What Python source says about how names get their values, and the IL does not.
 use super::flat_tree::FlatTree;
 mod decorators;
+mod defaults;
 use super::*;
 use nose_il::{builtin_decoration, UnreadKind, UnreadSource};
 
@@ -26,6 +27,7 @@ pub(super) fn record_python_binding(il: &mut Il, tree: &FlatTree, src: &[u8]) {
         found.append(&mut decorated);
     }
     decorators::record_scoped(tree, src, &mut found);
+    defaults::record(tree, src, &mut found);
     if !found.is_empty() {
         let unread = &mut il.edit().unread;
         unread.append(&mut found);

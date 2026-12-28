@@ -6,17 +6,8 @@ use super::meaning::{Lookup, Meaning};
 use super::*;
 use nose_il::{is_language_name, scopes_around, unread_hash, Beyond, NameScope};
 
-/// Methods whose result depends on where the call stands.
-const OF_PLACE: &[&str] = &[
-    "__dir__",
-    "autoload",
-    "binding",
-    "caller",
-    "caller_locations",
-    "eval",
-    "local_variables",
-    "require_relative",
-];
+/// Methods whose result depends on the directory of the file.
+const OF_PLACE: &[&str] = &["__dir__", "autoload", "require_relative"];
 
 impl Lookup<'_> {
     pub(super) fn ruby(&self, root: NodeId, name: &str) -> Option<Meaning> {

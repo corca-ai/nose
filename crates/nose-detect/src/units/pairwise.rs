@@ -16,6 +16,8 @@ pub(super) fn exact_terms(
 /// What is known about a unit before the question whether another one can be equal.
 pub(super) struct Known<'a> {
     unused_params: &'a [Span],
+    /// The definitions that its value takes over from outside.
+    outside: &'a [(u32, u32)],
     proven: bool,
     /// The number of its syntax nodes.
     nodes: usize,
@@ -25,13 +27,14 @@ pub(super) struct Known<'a> {
 
 impl<'a> Known<'a> {
     pub(super) fn new(
-        unused_params: &'a [Span],
+        (unused_params, outside): (&'a [Span], &'a [(u32, u32)]),
         proven: bool,
         nodes: usize,
         review: &Option<nose_normalize::ReviewValueFingerprint>,
     ) -> Self {
         Self {
             unused_params,
+            outside,
             proven,
             nodes,
             has_unproven: review.is_some(),
@@ -51,6 +54,7 @@ pub(super) fn conditions(
     let range = (span.start_byte, span.end_byte);
     let name = unit.name.map(|name| ctx.interner.symbol_hash(name));
     let mut unread = UnreadDigest::of(&ctx.il.unread, range, known.unused_params, name);
+    unread.add_outside(ctx.il, range, known.unused_params, known.outside);
     let rich = exact_value_rich(value.len());
     // The values do not show that `x.into()` does what the type of its result says.
     let chooses = || crate::strict_exact::chooses_by_type(ctx.il, ctx.interner, unit.root);

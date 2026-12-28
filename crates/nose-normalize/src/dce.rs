@@ -36,11 +36,15 @@ fn analyze_scope(il: &Il, root: NodeId, drop: &mut FxHashMap<u32, bool>) {
     let mut def_vars: FxHashSet<u32> = FxHashSet::default();
     let mut nested: Vec<NodeId> = Vec::new();
     crate::collect_scope(il, root, &mut def_vars, &mut params, &mut nested);
-    let read: FxHashSet<u32> = il
+    let mut read: FxHashSet<u32> = il
         .below_in_scope(root)
         .filter(|node| !def_vars.contains(&node.0))
         .filter_map(|node| il.var_cid(node))
         .collect();
+
+    for &inner in &nested {
+        read.extend(il.captures_of(inner).map(|it| it.cid));
+    }
 
     // Drop-eligible: an Assign whose lhs cid is never read and is not a param.
     for node in il.below_in_scope(root) {

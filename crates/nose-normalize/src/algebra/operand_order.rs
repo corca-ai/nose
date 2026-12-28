@@ -3,14 +3,15 @@
 //! `log(a) > log(b)` and `log(b) < log(a)` have equal values, but they run the two calls in a
 //! different order. Sorting or mirroring operands must keep that order when it can be observed.
 
+use crate::state_reads::{has_effect, runs_unknown_code};
 use crate::variable_writes::Writes;
-use nose_il::{Builtin, Il, Interner, NodeId, NodeKind, Op, Payload};
+use nose_il::{Il, Interner, NodeId, NodeKind, Op, Payload};
 use rustc_hash::FxHashSet;
 
 /// Whether evaluating `operands` in another order gives the same values and effects: at most
 /// one of them has an effect, and then no other one can observe it.
 pub(super) fn any_order(il: &Il, interner: &Interner, operands: &[NodeId]) -> bool {
-    let mut effectful = operands.iter().filter(|&&n| has_effect(il, n));
+    let mut effectful = operands.iter().filter(|&&n| changes_something(il, n));
     let Some(first) = effectful.next() else {
         return true;
     };
@@ -34,16 +35,12 @@ pub(super) fn any_side_first(il: &Il, interner: &Interner, sides: &[NodeId]) -> 
 }
 
 fn has_call(il: &Il, node: NodeId) -> bool {
-    crate::state_reads::is_unknown_call(il, node) || children_any(il, node, has_call)
+    runs_unknown_code(il, node) || children_any(il, node, has_call)
 }
 
-fn has_effect(il: &Il, node: NodeId) -> bool {
-    match (il.kind(node), il.node(node).payload) {
-        (NodeKind::Call, Payload::Builtin(Builtin::Print | Builtin::Append)) => true,
-        (NodeKind::Call, Payload::Builtin(_)) => children_any(il, node, has_effect),
-        (NodeKind::Call | NodeKind::Assign | NodeKind::Throw | NodeKind::Raw, _) => true,
-        _ => children_any(il, node, has_effect),
-    }
+/// Whether evaluating `node` has an effect or changes a variable.
+fn changes_something(il: &Il, node: NodeId) -> bool {
+    has_effect(il, node) || il.below(node).any(|node| il.kind(node) == NodeKind::Assign)
 }
 
 /// Whether an effect that runs before instead of after `node` can change its outcome: it reads

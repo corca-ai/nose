@@ -55,7 +55,7 @@ impl<'a> Builder<'a> {
             v = self.keep_store_order(expr, v);
         }
         if self.reads_before_call.contains(&expr) {
-            v = self.read_before_call(v);
+            v = self.read_before_call(expr, v);
         }
         if let Some(spans) = &mut self.witness_spans {
             spans.observe(v, self.il.node(expr).span);

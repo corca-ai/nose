@@ -8,7 +8,7 @@
 //! counts as a use of the call nor gives a unit content of its own.
 
 use super::*;
-use crate::state_reads::{fails_itself, may_fail};
+use crate::state_reads::{checks_operations, fails_itself, may_fail};
 use std::rc::Rc;
 
 mod conditions;
@@ -21,6 +21,8 @@ use placing::keep_unplaced;
 
 /// Nodes one search for a call's position may visit; a call it misses gets its marker.
 const PLACE_BUDGET: usize = 1 << 10;
+/// Calls that wait for a use at one time.
+const WAITING_BUDGET: usize = 1 << 7;
 
 #[derive(Default)]
 pub(super) struct CallHistory {
@@ -278,11 +280,8 @@ impl<'a> Builder<'a> {
             let nullable = self.reads_member(node) && self.is_nullable(self.il.children(node)[0]);
             if nullable || fails_itself(self.il, node) && !self.reads_go_map(node) {
                 let value = self.eval(node, env);
-                let node = &self.nodes[value as usize];
-                let is_element =
-                    |&at: &ValueId| matches!(self.nodes[at as usize].op, ValOp::Idx(_));
-                let fails = match node.op {
-                    ValOp::Index => !node.args.get(1).is_some_and(is_element),
+                let fails = match self.nodes[value as usize].op {
+                    ValOp::Index => !self.is_loop_element(value),
                     ValOp::Bin(_) => true,
                     ValOp::Field(_) | ValOp::Call(1..) => nullable,
                     _ => false,
@@ -293,6 +292,22 @@ impl<'a> Builder<'a> {
             }
         }
         failing
+    }
+
+    /// `xs[i]` in a loop over the indices of `xs`.
+    fn is_loop_element(&self, value: ValueId) -> bool {
+        let index = self.nodes[value as usize].args.get(1);
+        index.is_some_and(|&at| matches!(self.nodes[at as usize].op, ValOp::Idx(_)))
+    }
+
+    /// Whether `value` is a division or an element that ends the function when there is no such
+    /// divisor or element.
+    fn is_failing_operation(&self, value: ValueId) -> bool {
+        let node = &self.nodes[value as usize];
+        match node.op {
+            ValOp::Index => checks_operations(self.il.meta.lang) && !self.is_loop_element(value),
+            _ => is_division(&node.op) && matches!(self.own_failure_point(value), Some(Some(_))),
+        }
     }
 
     fn nodes_of_unit(&self) -> impl Iterator<Item = NodeId> + 'a {
@@ -337,6 +352,7 @@ impl<'a> Builder<'a> {
         within: &FxHashMap<ValueId, Vec<ValueId>>,
         fails: bool,
     ) {
+        self.settle_oldest_calls();
         let guard = self.path_cond();
         let conditions: Rc<[ValueId]> = self.conjuncts(&self.path).into();
         let loops: Rc<[ValueId]> = self.calls.loops[..].into();
@@ -360,6 +376,16 @@ impl<'a> Builder<'a> {
                 repeated: false,
                 fails,
             });
+        }
+    }
+
+    /// Every use of a value looks through all calls that wait for one. When there are too many, the
+    /// older half gets its markers, which says more than is needed and never less.
+    fn settle_oldest_calls(&mut self) {
+        if self.calls.waiting.len() >= WAITING_BUDGET {
+            let recent = self.calls.waiting.split_off(WAITING_BUDGET / 2);
+            let oldest = std::mem::replace(&mut self.calls.waiting, recent);
+            self.mark_calls(oldest);
         }
     }
 

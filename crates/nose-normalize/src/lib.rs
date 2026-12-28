@@ -59,7 +59,7 @@ pub use value_graph::{
     value_fingerprint_lits_anchors_laws_with_context, value_fingerprint_lits_anchors_with_context,
     value_fingerprint_lits_with_context, value_fingerprint_with_review, value_graph_opaque_census,
     Anchor, Anchors, FingerprintBundle, FingerprintLawBundle, ReviewValueFingerprint,
-    ValueFingerprintContext, ANCHOR_MIN_WEIGHT, CONTAINMENT_ANCHOR_MIN_WEIGHT,
+    UnitFingerprints, ValueFingerprintContext, ANCHOR_MIN_WEIGHT, CONTAINMENT_ANCHOR_MIN_WEIGHT,
 };
 pub use value_graph::{
     bin_is_commutative, is_pure_callable, value_dag, FileReferents, ProtocolWords, ValueDag,
@@ -157,10 +157,8 @@ pub(crate) fn continues_loop(il: &Il, node: NodeId) -> bool {
 /// Side-effect-free for normalization rewrites that move or drop expressions.
 pub(crate) fn is_pure(il: &Il, node: NodeId) -> bool {
     match il.kind(node) {
-        NodeKind::Call | NodeKind::HoF | NodeKind::Assign | NodeKind::Throw => false,
-        // `x?`, `await x` and other operators that the IL has no node for: they can leave the
-        // function or let other code run. A literal has no operand.
-        NodeKind::Raw => il.children(node).is_empty(),
+        NodeKind::HoF | NodeKind::Assign | NodeKind::Throw => false,
+        NodeKind::Call | NodeKind::Raw => false,
         _ => il.children(node).iter().all(|&c| is_pure(il, c)),
     }
 }

@@ -382,3 +382,217 @@ func bb(w *Group) {
 }
 
 func main() { bb(nil) }
+=== other: defined outside, `const K = 3`, in two directories
+package p
+const K float64 = 3
+func aa(n int) float64 {
+x := K / 2;
+return float64(x) + float64(n) }
+---
+package p
+const K = 3
+func bb(n int) float64 {
+x := K / 2;
+return float64(x) + float64(n) }
+=== other: defined outside, `func h(x int) int { return 3 }`, in two directories
+package p
+func h(x int) int8 { return 3 }
+func aa(n int) int {
+x := h(n);
+x += 127;
+return int(x) * 2 }
+---
+package p
+func h(x int) int { return 3 }
+func bb(n int) int {
+x := h(n);
+x += 127;
+return int(x) * 2 }
+=== other: scope of a name, `if b := g(x); b > 3 {`
+package p
+var a = 1
+var b = 2
+
+func aa(x int) int {
+	if a := g(x); a > 3 {
+		x += a * 2
+	}
+	x = x * 7
+	return x + a
+}
+
+func bb(x int) int {
+	if b := g(x); b > 3 {
+		x += b * 2
+	}
+	x = x * 7
+	return x + b
+}
+=== other: scope of a name, `t := 0`
+package p
+var a = 1
+var b = 2
+
+func aa(xs []int) int {
+	t := 0
+	for _, a := range xs {
+		t += a * 2
+	}
+	t = t * 7
+	return t + a
+}
+
+func bb(xs []int) int {
+	t := 0
+	for _, b := range xs {
+		t += b * 2
+	}
+	t = t * 7
+	return t + b
+}
+=== same: scope of a name, `if b := g(x); b > 3 {`
+package p
+var a = 1
+var b = 2
+
+func aa(x int) int {
+	if a := g(x); a > 3 {
+		x += a * 2
+	}
+	x = x * 7
+	return x + a
+}
+
+func bb(x int) int {
+	if b := g(x); b > 3 {
+		x += b * 2
+	}
+	x = x * 7
+	return x + a
+}
+=== same: scope of a name, `t := 0`
+package p
+var a = 1
+var b = 2
+
+func aa(xs []int) int {
+	t := 0
+	for _, a := range xs {
+		t += a * 2
+	}
+	t = t * 7
+	return t + a
+}
+
+func bb(xs []int) int {
+	t := 0
+	for _, b := range xs {
+		t += b * 2
+	}
+	t = t * 7
+	return t + a
+}
+=== other: read by an inner function, `x := 2`
+package p
+func aa(p int) func(int) int {
+  x := 1
+  return func(f int) int {
+    memo(f, x)
+    return f
+  }
+}
+func bb(p int) func(int) int {
+  x := 2
+  return func(f int) int {
+    memo(f, x)
+    return f
+  }
+}
+=== other: a variable and what it hides, `min := min(a, b)`
+package p
+func aa(a, b int) int {
+  max := max(a, b)
+  log(max, a)
+  return max
+}
+func bb(a, b int) int {
+  min := min(a, b)
+  log(min, a)
+  return min
+}
+=== other: a variable and what it hides, `var min = min(a, b)`
+package p
+func aa(a, b int) int {
+  var max = max(a, b)
+  log(max, a)
+  return max
+}
+func bb(a, b int) int {
+  var min = min(a, b)
+  log(min, a)
+  return min
+}
+=== other: a variable and what it hides, `if min := min(a, b); min > 3 {`
+package p
+func aa(a, b int) int {
+  if max := max(a, b); max > 3 {
+    log(max, a)
+    return max
+  }
+  return a
+}
+func bb(a, b int) int {
+  if min := min(a, b); min > 3 {
+    log(min, a)
+    return min
+  }
+  return a
+}
+=== other: a variable and what it hides, `mm := mm + a`
+package p
+var kk = 1
+var mm = 2
+func aa(a, b int) int {
+  kk := kk + a
+  log(kk, a)
+  return kk
+}
+func bb(a, b int) int {
+  mm := mm + a
+  log(mm, a)
+  return mm
+}
+=== other: a variable and what it hides, `r := run(mm, a)`
+package p
+var kk = 1
+var mm = 2
+func aa(a, b int) int {
+  r := run(kk, a)
+  kk := b
+  log(kk, a)
+  return kk + r
+}
+func bb(a, b int) int {
+  r := run(mm, a)
+  mm := b
+  log(mm, a)
+  return mm + r
+}
+=== same: the body of a helper and its call
+package p
+
+func aa(x int, y int) int {
+	total := x + y
+	return total*total + 1
+}
+---
+package p
+
+func squarePlusOne(value int) int {
+	return value*value + 1
+}
+
+func bb(x int, y int) int {
+	total := x + y
+	return squarePlusOne(total)
+}

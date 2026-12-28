@@ -1,33 +1,28 @@
 //! Functions with the same source in the same scope do the same, whatever the source means.
 use super::*;
+use locals::Locals;
 
 mod code_lines;
 mod local_names;
 
-/// Words that stand for the function itself, its place, or a variable that it keeps to itself.
-fn is_own(lang: Lang, word: &str, before: &str, after: &str) -> bool {
-    match word {
-        "__LINE__"
-        | "__COUNTER__"
-        | "__func__"
-        | "__FUNCTION__"
-        | "__PRETTY_FUNCTION__"
-        | "__method__"
-        | "__callee__" => true,
-        "line" | "column" | "function" => before.ends_with('#') || after.starts_with('!'),
-        // `arguments.callee` is the function itself.
-        "callee" => before.ends_with("arguments."),
-        "super" => lang == Lang::Ruby,
-        // Not the lifetime, and not a table that nobody changes.
-        "static" => !(before.ends_with('\'') || lang == Lang::C && is_constant(after)),
-        _ => false,
-    }
+/// The source of the function at `root`.
+pub(super) fn text_of(il: &Il, root: NodeId) -> Option<&str> {
+    // The file may be far longer than the function, so only the part in question becomes text.
+    let source = il.source.as_deref().filter(|source| source.is_text())?;
+    let span = il.node(root).span;
+    let bytes = source.bytes();
+    let text = bytes.get(span.start_byte as usize..span.end_byte as usize)?;
+    std::str::from_utf8(text).ok()
 }
 
-/// Whether `static` stands before something constant; `const char *a` can point elsewhere later.
-fn is_constant(after: &str) -> bool {
-    let declared = after.split(['=', ';']).next().unwrap_or("");
-    declared.trim_start().starts_with("const ") && !declared.contains(['*', '('])
+/// Where the `text` of a function has its `name`.
+pub(super) fn own_name<'t>(text: &'t str, name: Option<&str>) -> Option<(usize, &'t str)> {
+    // `def self.empty?`
+    let name = name.map(|name| name.trim_end_matches(['?', '!', '=']));
+    words(text).find(|(at, word)| {
+        let before = text[..*at].trim_end_matches("self.");
+        Some(*word) == name && !before.ends_with('.')
+    })
 }
 
 /// A hash of the source of `root` without its `name`, or `None` if a copy could do something else.
@@ -36,30 +31,15 @@ pub(super) fn digest(
     interner: &Interner,
     root: NodeId,
     name: Option<&str>,
-    is_redefined: impl Fn(&str) -> bool,
+    sees: Sees,
 ) -> Option<u64> {
     let lang = il.meta.lang;
-    // The file may be far longer than the function, so only the part in question becomes text.
     let source = il.source.as_deref().filter(|source| source.is_text())?;
     let source = source.bytes();
     let span = il.node(root).span;
-    let text = source.get(span.start_byte as usize..span.end_byte as usize)?;
-    let text = std::str::from_utf8(text).ok()?;
-    // `def self.empty?`
-    let name = name.map(|name| name.trim_end_matches(['?', '!', '=']));
-    let named = |(at, word): &(usize, &str)| {
-        let before = text[..*at].trim_end_matches("self.");
-        Some(*word) == name && !before.ends_with('.')
-    };
-    let own = words(text).find(named);
-    // `static` before the name is about access or the type, and equal in both.
-    let inside = own.map_or(0, |(at, word)| at + word.len());
-    let refused = words(text).any(|(at, word)| {
-        is_redefined(word)
-            || (word != "static" || at > inside)
-                && is_own(lang, word, &text[..at], &text[at + word.len()..])
-    });
-    if refused {
+    let text = text_of(il, root)?;
+    let own = own_name(text, name);
+    if sees == Sees::Itself {
         return None;
     }
     const SAME_SOURCE: u64 = 0x5A3E_50CE;
@@ -84,7 +64,10 @@ pub(super) fn digest(
             code.push_str(line);
             code.push('\n');
         }
-        let locals = local_names::of(il, interner, root);
+        let locals = match sees {
+            Sees::Nothing => Locals::of(il, interner, root).only(lang, text, span.start_byte),
+            _ => FxHashSet::default(),
+        };
         let code = local_names::numbered(lang, &code, &locals);
         hash = nose_il::unread_hash(hash, stable_symbol_hash(&code));
         return Some(nose_il::unread_hash(hash, head.len() as u64));

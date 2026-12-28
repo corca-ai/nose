@@ -61,6 +61,8 @@ impl<'a> Builder<'a> {
         let ty = self.value_domain_of(&op, &args);
         let unproven = self.is_unproven_node(&op, &args);
         self.unproven.push(unproven);
+        let shows_read = self.shows_read_within(&op, &args);
+        self.shows_read.push(shows_read);
         self.nodes.push(ValNode { op, args });
         self.vhash.push(h);
         self.vty.push(ty);

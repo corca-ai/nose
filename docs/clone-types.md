@@ -66,6 +66,9 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   may use it in `exact` functions. An import relative to the file counts with its place:
   `from .a import go`, `import "./a"` and `use super::a` name the same only in files of the same
   directory (for `..`, of the same parent directory), and `use crate::a` only in one crate.
+- **Names of local variables** do not count, unless other code can see them: Python's `locals()`,
+  Ruby's `binding`, `eval`, or a macro that turns its argument into text. A local variable has its
+  name only within its block, lambda or function; the same name elsewhere stands for something else.
 - **Known names** count by what they stand for, so functions of different files and types can be
   `exact`. nose looks a name up as the language does, from the function outwards. In Java, Rust,
   Swift, Go, C, Python and JavaScript it knows imports, constants with a written-out value and
@@ -84,6 +87,10 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   parent class of another file defines can hide a static import; nose does not see that.
   In Ruby nose knows classes that the file does not define, as names of the language, and calls on
   the object itself within one class; `super`, class variables and `eval` are not known.
+- **Definitions change.** If a file sets a variable or defines a macro again between two functions,
+  a default value, decorator or macro in them stands for something else, and they are not `exact`.
+  A constant or function of the file counts with its declared type, so `K / 2` is not the same for a
+  `float64` and an untyped `K`.
 - **Tables** such as `const known = new Set(["a", "b"])` count with their contents if the file sets
   them once and never changes them.
 - **`await`, `yield` and `try`** count with the place where they stand, like a call: they can

@@ -8,9 +8,13 @@ use crate::span::{FileId, FileMeta, Span};
 use crate::unit::Unit;
 use serde::{Deserialize, Serialize};
 
+mod captures;
+mod contents;
 mod evidence_index;
 mod waiting;
 mod walk;
+pub use captures::{Capture, Variable};
+pub use contents::IlContents;
 use evidence_index::EvidenceIndex;
 mod evidence_edit;
 pub use evidence_edit::EvidenceEdit;
@@ -66,42 +70,6 @@ pub struct Il {
     /// existing records invalidates the index automatically. Never serialized.
     #[serde(skip)]
     evidence_index: std::sync::RwLock<Option<EvidenceIndex>>,
-}
-
-/// Arena contents. Mutable access through [`Il`] invalidates all derived indexes.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct IlContents {
-    pub nodes: Vec<Node>,
-    pub edges: Vec<NodeId>,
-    pub root: NodeId,
-    pub file: FileId,
-    pub meta: FileMeta,
-    pub units: Vec<Unit>,
-    /// `cid_names[cid]` is the original identifier name a canonical id came from,
-    /// for human-readable reports. Empty before alpha-renaming.
-    pub cid_names: Vec<Symbol>,
-    /// Byte ranges (start, end) of units dropped by inline `// nose-ignore`. Set at
-    /// lowering; consulted by the contiguous channel so suppressed code is excluded
-    /// there too (the structural channel excludes it by dropping the unit). Not
-    /// preserved across normalization (which rebuilds the arena) — only the raw IL
-    /// carries it, which is what the contiguous channel reads.
-    #[serde(default)]
-    pub suppressed: Vec<(u32, u32)>,
-    /// Pack-facing semantic evidence records keyed by stable source anchors.
-    /// Source-origin and parameter-domain proof is stored here directly; exact
-    /// consumers must not use side-table mirrors as alternate proof channels.
-    #[serde(default)]
-    pub evidence: Vec<EvidenceRecord>,
-    /// Source text no node stands for, in source order. Equal value fingerprints prove equal
-    /// behaviour only for units that agree on it.
-    #[serde(default)]
-    pub unread: Vec<crate::UnreadSource>,
-    /// Hashes of the names that the language gives a meaning and the file nowhere another one.
-    #[serde(default)]
-    pub global_names: Vec<u64>,
-    /// What the names of the file stand for, in source order; the first scope is the file.
-    #[serde(default)]
-    pub name_scopes: Vec<crate::NameScope>,
 }
 
 impl std::ops::Deref for Il {
@@ -163,6 +131,7 @@ impl Il {
                 unread: Vec::new(),
                 global_names: Vec::new(),
                 name_scopes: Vec::new(),
+                captures: Vec::new(),
             },
             scope_index: std::sync::OnceLock::new(),
             scope_parent_index: std::sync::OnceLock::new(),
@@ -226,6 +195,7 @@ impl Il {
         self.contents.global_names = known.global_names;
         self.contents.name_scopes = known.name_scopes;
         self.contents.cid_names = known.cid_names;
+        self.contents.captures = known.captures;
     }
 
     pub fn into_contents(self) -> IlContents {
@@ -572,25 +542,5 @@ impl Il {
             }
         }
         Ok(())
-    }
-}
-
-impl IlContents {
-    #[inline]
-    pub fn node(&self, id: NodeId) -> &Node {
-        &self.nodes[id.0 as usize]
-    }
-
-    #[inline]
-    pub fn kind(&self, id: NodeId) -> NodeKind {
-        self.nodes[id.0 as usize].kind
-    }
-
-    /// The child node ids of `id`, in order.
-    #[inline]
-    pub fn children(&self, id: NodeId) -> &[NodeId] {
-        let n = &self.nodes[id.0 as usize];
-        let s = n.child_start as usize;
-        &self.edges[s..s + n.child_len as usize]
     }
 }

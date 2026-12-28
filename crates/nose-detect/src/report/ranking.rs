@@ -277,6 +277,31 @@ fn may_cover(outer: &RefactorFamily, inner: &RefactorFamily) -> bool {
         && (!is_connected(outer) || is_connected(inner))
         && (!is_same_unit(inner) || same_sites(outer, inner))
         && !hides_proof(outer, inner)
+        && !holds_all_in_one(outer, inner)
+}
+
+/// Whether one site of `outer` has all sites of `inner`. Then `inner` repeats something within that
+/// site, and `outer`, which says that the whole site is like another one, says nothing about it.
+fn holds_all_in_one(outer: &RefactorFamily, inner: &RefactorFamily) -> bool {
+    let Some((first, rest)) = inner.locations.split_first() else {
+        return false;
+    };
+    let is_there = |site: &Loc| site.file == first.file;
+    let mut lines: Vec<_> = inner
+        .locations
+        .iter()
+        .map(|it| (it.start_line, it.end_line))
+        .collect();
+    lines.sort_unstable();
+    // A run of tokens that starts a few lines further down is no repetition.
+    let is_apart = lines.windows(2).all(|pair| pair[0].1 < pair[1].0);
+    is_apart
+        && inner.locations.len() > 1
+        && rest.iter().all(is_there)
+        && outer.locations.iter().any(|site| {
+            let mut inside = inner.locations.iter();
+            is_there(site) && inside.all(|it| overlap_frac(site, it) >= SUBSUME_COVER)
+        })
 }
 
 fn is_connected(family: &RefactorFamily) -> bool {

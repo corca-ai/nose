@@ -588,3 +588,502 @@ export function bb(xs: Box, z: Box) {
   z.go(xs);
   return xs.each((x) => done(x, z));
 }
+=== other: order of effects, `const x = await p`
+export async function aa(o: any, p: any, q: any) {
+const b = o.v;
+const x = await p;
+if (o.v !== b) return 0;
+return x;
+}
+export async function bb(o: any, p: any, q: any) {
+const x = await p;
+const b = o.v;
+if (o.v !== b) return 0;
+return x;
+}
+=== other: order of effects, `const y = await p`
+export async function aa(o: any, p: any, q: any) {
+return o.n + await p;
+}
+export async function bb(o: any, p: any, q: any) {
+const y = await p;
+return o.n + y;
+}
+=== other: order of effects, `const y = yield p`
+export function* aa(o: any, p: any, q: any) {
+const n = o.n;
+const y = yield p;
+return n + y;
+}
+export function* bb(o: any, p: any, q: any) {
+const y = yield p;
+const n = o.n;
+return n + y;
+}
+=== other: order of effects, `o.run()`
+export function* aa(o: any, p: any, q: any) {
+const y = yield;
+o.run();
+return y;
+}
+export function* bb(o: any, p: any, q: any) {
+o.run();
+const y = yield;
+return y;
+}
+=== other: order of effects, `const r = q.map((x: any) => o.go(x))`
+export function aa(o: any, p: any, q: any) {
+const n = o.n;
+const r = q.map((x: any) => o.go(x));
+return [n, r];
+}
+export function bb(o: any, p: any, q: any) {
+const r = q.map((x: any) => o.go(x));
+const n = o.n;
+return [n, r];
+}
+=== other: order of effects, `const g = o.go()`
+export function aa(o: any, p: any, q: any) {
+const n = o.n;
+return [n, n, o.go()];
+}
+export function bb(o: any, p: any, q: any) {
+const g = o.go();
+const n = o.n;
+return [n, n, g];
+}
+=== other: order of effects, `const y = await p`
+export async function aa(o: any, p: any, q: any) {
+return `${o.n} ${await p}`;
+}
+export async function bb(o: any, p: any, q: any) {
+const y = await p;
+return `${o.n} ${y}`;
+}
+=== same: order of effects, `const z = await p`
+export async function aa(o: any, p: any, q: any) {
+const y = await p;
+const n = q.length;
+return n + y;
+}
+export async function bb(o: any, p: any, q: any) {
+const z = await p;
+const k = q.length;
+return k + z;
+}
+=== same: order of effects, `return (await p) + 1`
+export async function aa(o: any, p: any, q: any) {
+const y = await p;
+return y + 1;
+}
+export async function bb(o: any, p: any, q: any) {
+return (await p) + 1;
+}
+=== other: code that sees names, `b.log(c)`
+export function aa(a: any, b: any) {
+b.log(a);
+return eval('a + 1');
+}
+export function bb(c: any, b: any) {
+b.log(c);
+return eval('a + 1');
+}
+=== other: scope of a name, `const ys = xs.map((b: any) => b.go(1))`
+let a = 1; let b = 2;
+export function aa(xs: any) {
+const ys = xs.map((a: any) => a.go(1));
+class Q { m() { return a;
+} } return new Q(ys);
+}
+export function bb(xs: any) {
+const ys = xs.map((b: any) => b.go(1));
+class Q { m() { return b;
+} } return new Q(ys);
+}
+=== other: scope of a name, `if (!cls) cls = B`
+import {A, B} from './c';
+export function aa(p: any, cls: any) {
+if (!cls) cls = A;
+return (f: any) => { memo(f, cls(p));
+return f;
+};
+}
+export function bb(p: any, cls: any) {
+if (!cls) cls = B;
+return (f: any) => { memo(f, cls(p));
+return f;
+};
+}
+=== other: scope of a name, `if (x > 2) {`
+let a = 1;
+let b = 2;
+
+function aa(x: number) {
+  if (x > 2) {
+    const a = g(x);
+    x += a * a;
+  }
+  x = x * 7;
+  return x + a;
+}
+
+function bb(x: number) {
+  if (x > 2) {
+    const b = g(x);
+    x += b * b;
+  }
+  x = x * 7;
+  return x + b;
+}
+=== other: scope of a name, `let t = 0`
+let a = 1;
+let b = 2;
+
+function aa(xs: number[]) {
+  let t = 0;
+  for (const a of xs) {
+    t += a * 3;
+  }
+  return t * 7 + a;
+}
+
+function bb(xs: number[]) {
+  let t = 0;
+  for (const b of xs) {
+    t += b * 3;
+  }
+  return t * 7 + b;
+}
+=== other: scope of a name, `const t = xs.map((b) => b.go(1, 2))`
+let a = 1;
+let b = 2;
+
+function aa(xs) {
+  const t = xs.map((a) => a.go(1, 2));
+  t.push(5);
+  return t.concat(a);
+}
+
+function bb(xs) {
+  const t = xs.map((b) => b.go(1, 2));
+  t.push(5);
+  return t.concat(b);
+}
+=== same: scope of a name, `if (x > 2) {`
+let a = 1;
+let b = 2;
+
+function aa(x: number) {
+  if (x > 2) {
+    const a = g(x);
+    x += a * a;
+  }
+  x = x * 7;
+  return x + a;
+}
+
+function bb(x: number) {
+  if (x > 2) {
+    const b = g(x);
+    x += b * b;
+  }
+  x = x * 7;
+  return x + a;
+}
+=== same: scope of a name, `let t = 0`
+let a = 1;
+let b = 2;
+
+function aa(xs: number[]) {
+  let t = 0;
+  for (const a of xs) {
+    t += a * 3;
+  }
+  return t * 7 + a;
+}
+
+function bb(xs: number[]) {
+  let t = 0;
+  for (const b of xs) {
+    t += b * 3;
+  }
+  return t * 7 + a;
+}
+=== same: scope of a name, `const t = xs.map((b) => b.go(1, 2))`
+let a = 1;
+let b = 2;
+
+function aa(xs) {
+  const t = xs.map((a) => a.go(1, 2));
+  t.push(5);
+  return t.concat(a);
+}
+
+function bb(xs) {
+  const t = xs.map((b) => b.go(1, 2));
+  t.push(5);
+  return t.concat(a);
+}
+=== other: read by an inner function, `const x = 2`
+function aa(p) {
+  const x = 1;
+  function inner(f) {
+    memo(f, x);
+    return f;
+  }
+  return inner;
+}
+function bb(p) {
+  const x = 2;
+  function inner(f) {
+    memo(f, x);
+    return f;
+  }
+  return inner;
+}
+=== other: read by an inner function, `const x = 2`
+function aa(p) {
+  const x = 1;
+  return function (f) {
+    memo(f, x);
+    return f;
+  };
+}
+function bb(p) {
+  const x = 2;
+  return function (f) {
+    memo(f, x);
+    return f;
+  };
+}
+=== other: read by an inner function, `const x = 2`
+function aa(p) {
+  const x = 1;
+  return { go(f) {
+    memo(f, x);
+    return f;
+  } };
+}
+function bb(p) {
+  const x = 2;
+  return { go(f) {
+    memo(f, x);
+    return f;
+  } };
+}
+=== other: read by an inner function, `memo(f, q)`
+function aa(p, q) {
+  log(p, q);
+  function inner(f) {
+    memo(f, p);
+    return f;
+  }
+  return inner;
+}
+function bb(p, q) {
+  log(p, q);
+  function inner(f) {
+    memo(f, q);
+    return f;
+  }
+  return inner;
+}
+=== other: read by an inner function, `const x = 2`
+function aa(p) {
+  const x = p.a;
+  {
+    const x = 1;
+    function inner(f) {
+      memo(f, x);
+      return f;
+    }
+    p.go(inner);
+  }
+  return x;
+}
+function bb(p) {
+  const x = p.a;
+  {
+    const x = 2;
+    function inner(f) {
+      memo(f, x);
+      return f;
+    }
+    p.go(inner);
+  }
+  return x;
+}
+=== other: read by an inner function, `const x = 2`
+function aa(p) {
+  function inner(f) {
+    memo(f, x);
+    return f;
+  }
+  const x = 1;
+  return inner;
+}
+function bb(p) {
+  function inner(f) {
+    memo(f, x);
+    return f;
+  }
+  const x = 2;
+  return inner;
+}
+=== other: read by an inner function, `x = 2`
+function aa(p) {
+  let x = 1;
+  function inner(f) {
+    memo(f, x);
+    return f;
+  }
+  x = 1;
+  return inner;
+}
+function bb(p) {
+  let x = 1;
+  function inner(f) {
+    memo(f, x);
+    return f;
+  }
+  x = 2;
+  return inner;
+}
+=== other: read by an inner function, `const x = p.b`
+function aa(p) {
+  const x = p.a;
+  log(x);
+  function inner(f) {
+    memo(f, x);
+    return f;
+  }
+  return inner;
+}
+function bb(p) {
+  const x = p.b;
+  log(x);
+  function inner(f) {
+    memo(f, x);
+    return f;
+  }
+  return inner;
+}
+=== other: read by an inner function, `memo(f, y)`
+function aa(p) {
+  const x = p.a;
+  const y = p.b;
+  function inner(f) {
+    memo(f, x);
+    return f;
+  }
+  return [inner, x, y];
+}
+function bb(p) {
+  const x = p.a;
+  const y = p.b;
+  function inner(f) {
+    memo(f, y);
+    return f;
+  }
+  return [inner, x, y];
+}
+=== other: read by an inner function, `const x = 2`
+function aa(p) {
+  const x = 1;
+  return () => {
+    function inner(f) {
+      memo(f, x);
+      return f;
+    }
+    return inner;
+  };
+}
+function bb(p) {
+  const x = 2;
+  return () => {
+    function inner(f) {
+      memo(f, x);
+      return f;
+    }
+    return inner;
+  };
+}
+=== other: a variable and what it hides, `const r = go(mm, a)`
+let kk = 1;
+let mm = 2;
+function aa(a, b) {
+  const r = go(kk, a);
+  if (a > 3) {
+    const kk = b;
+    log(kk, a);
+    return kk;
+  }
+  return r + kk;
+}
+function bb(a, b) {
+  const r = go(mm, a);
+  if (a > 3) {
+    const mm = b;
+    log(mm, a);
+    return mm;
+  }
+  return r + mm;
+}
+=== other: call in a condition, `const t = o.g(1, 2)`
+function aa(o) {
+  return o.f ? o.g(1, 2) : o.h;
+}
+function bb(o) {
+  const t = o.g(1, 2);
+  return o.f ? t : o.h;
+}
+=== other: call in a condition, `return o.f ? t : o.h`
+function aa(o) {
+  const c = o.f;
+  const t = o.g(1, 2);
+  return c ? t : o.h;
+}
+function bb(o) {
+  const t = o.g(1, 2);
+  return o.f ? t : o.h;
+}
+=== same: call in a condition, `if (o.f) return o.g(1, 2)`
+function aa(o) {
+  return o.f ? o.g(1, 2) : o.h;
+}
+function bb(o) {
+  if (o.f) return o.g(1, 2);
+  return o.h;
+}
+=== other: call in a condition, `const k = o.f`
+function aa(o) {
+  return [o.f ? o.g(1, 2) : o.h, o.f];
+}
+function bb(o) {
+  const k = o.f;
+  return [k ? o.g(1, 2) : o.h, k];
+}
+=== other: call in a condition, `return o.f ? [o.g(1, 2), o.f] : 3`
+function aa(o) {
+  const k = o.f;
+  return k ? [o.g(1, 2), k] : 3;
+}
+function bb(o) {
+  return o.f ? [o.g(1, 2), o.f] : 3;
+}
+=== other: call in a condition, `const n = o.n(3)`
+function aa(o, k) {
+  return (o.f ? o.g(1, 2) : k) + o.n(3);
+}
+function bb(o, k) {
+  const n = o.n(3);
+  return (o.f ? o.g(1, 2) : k) + n;
+}
+=== other: call in a condition, `const t = o.f ? o.g(1, 2) : 0`
+function aa(o, p) {
+  return p.n + (o.f ? o.g(1, 2) : 0);
+}
+function bb(o, p) {
+  const t = o.f ? o.g(1, 2) : 0;
+  return p.n + t;
+}

@@ -756,3 +756,236 @@ int bb(int a, int b) {
     int c = enable(a, b);
     return c + a + 1;
 }
+=== other: code that sees names, `SHOW(c)`
+#define SHOW(v) printf("%s=%d", #v, v)
+int aa(int a, int b) {
+SHOW(a);
+log_it(b);
+return b;
+}
+int bb(int c, int b) {
+SHOW(c);
+log_it(b);
+return b;
+}
+=== other: code that sees names, `SHOW2(c)`
+#define SHOW(v) printf("%s=%d", #v, v)
+#define SHOW2(v) SHOW(v)
+int aa(int a, int b) {
+SHOW2(a);
+log_it(b);
+return b;
+}
+int bb(int c, int b) {
+SHOW2(c);
+log_it(b);
+return b;
+}
+=== same: code that sees names, `return TWICE(c)`
+#define TWICE(v) ((v)+(v))
+int aa(int a, int b) {
+log_it(b);
+return TWICE(a);
+}
+int bb(int c, int b) {
+log_it(b);
+return TWICE(c);
+}
+=== other: value at that time, `#define K 2`
+#define K 1
+int aa(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+#undef K
+#define K 2
+int bb(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+=== other: value at that time, `# define K 2`
+#define K 1
+int aa(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+# undef K
+# define K 2
+int bb(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+=== other: value at that time, `#  define K 2`
+#define K 1
+int aa(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+  #  undef K
+  #  define K 2
+int bb(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+=== other: value at that time, `#define J 2`
+#define J 1
+#define K J
+int aa(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+#undef J
+#define J 2
+int bb(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+=== other: value at that time, `#define J 2`
+#define J 1
+#define L(x) J
+#define K \
+ L(3)
+int aa(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+#undef J
+#define J 2
+int bb(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+=== same: value at that time, `#define K J` for both
+#define J 1
+#define K J
+int aa(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+int bb(int a) {
+int b = go(a, K);
+log_it(b, a);
+return b;
+}
+=== other: defined outside, `static const int K = 3`, in two directories
+static const double K = 3;
+double aa(int n) {
+return n / K + 1;
+}
+---
+static const int K = 3;
+double bb(int n) {
+return n / K + 1;
+}
+=== other: defined outside, `static int h(int x) { return 3; }`, in two directories
+static double h(int x) { return 3; }
+double aa(int n) {
+return n / h(n) + 1;
+}
+---
+static int h(int x) { return 3; }
+double bb(int n) {
+return n / h(n) + 1;
+}
+=== other: scope of a name, `if (x > 3) {`
+extern int a, b;
+
+int aa(int x) {
+    if (x > 3) {
+        int a = g(x);
+        x += a * a;
+    }
+    x = x * 7;
+    return x + a;
+}
+
+int bb(int x) {
+    if (x > 3) {
+        int b = g(x);
+        x += b * b;
+    }
+    x = x * 7;
+    return x + b;
+}
+=== other: scope of a name, `int t = 0`
+extern int a, b;
+
+int aa(int x) {
+    int t = 0;
+    for (int a = 0; a < x; a++) {
+        t += a * 5;
+    }
+    return t * 7 + a;
+}
+
+int bb(int x) {
+    int t = 0;
+    for (int b = 0; b < x; b++) {
+        t += b * 5;
+    }
+    return t * 7 + b;
+}
+=== same: scope of a name, `if (x > 3) {`
+extern int a, b;
+
+int aa(int x) {
+    if (x > 3) {
+        int a = g(x);
+        x += a * a;
+    }
+    x = x * 7;
+    return x + a;
+}
+
+int bb(int x) {
+    if (x > 3) {
+        int b = g(x);
+        x += b * b;
+    }
+    x = x * 7;
+    return x + a;
+}
+=== same: scope of a name, `int t = 0`
+extern int a, b;
+
+int aa(int x) {
+    int t = 0;
+    for (int a = 0; a < x; a++) {
+        t += a * 5;
+    }
+    return t * 7 + a;
+}
+
+int bb(int x) {
+    int t = 0;
+    for (int b = 0; b < x; b++) {
+        t += b * 5;
+    }
+    return t * 7 + a;
+}
+=== other: a variable and what it hides, `int r = go(mm, a)`
+int kk = 1;
+int mm = 2;
+int aa(int a, int b) {
+  int r = go(kk, a);
+  int kk = b;
+  log_it(kk, a);
+  return kk + r;
+}
+int bb(int a, int b) {
+  int r = go(mm, a);
+  int mm = b;
+  log_it(mm, a);
+  return mm + r;
+}

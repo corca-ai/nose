@@ -88,7 +88,7 @@ impl<'a> Builder<'a> {
             _ => start,
         };
         for &kid in kids {
-            if self.il.kind(kid) == NodeKind::Lambda {
+            if matches!(self.il.kind(kid), NodeKind::Lambda | NodeKind::Func) {
                 // The callback of a known `map` or `filter` has run when the call returns.
                 if self.il.kind(node) != NodeKind::HoF {
                     let start = start.unwrap_or(self.il.node(kid).span.start_byte);

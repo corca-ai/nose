@@ -242,3 +242,141 @@ func bb(by: Int, s: String?) -> String {
   return "\(t) and \(by)"
 }
 let L = "b"
+=== other: order of effects, `let y = try p.v`
+func aa(_ d: Int, _ p: P) throws -> Int {
+let n = 10 / d;
+let y = try p.v;
+return n + y }
+func bb(_ d: Int, _ p: P) throws -> Int {
+let y = try p.v;
+let n = 10 / d;
+return n + y }
+=== other: defined outside, `func h(_ x: Int) -> Int { return 3 }`, in two directories
+func h(_ x: Int) -> Double { return 3 }
+func aa(_ n: Int) -> Double {
+return Double(h(n) / 2) + 1 }
+---
+func h(_ x: Int) -> Int { return 3 }
+func bb(_ n: Int) -> Double {
+return Double(h(n) / 2) + 1 }
+=== other: scope of a name, `var y = 4`
+var a = 1
+var b = 2
+
+func aa(x: Int?) -> Int {
+    var y = 4
+    if let a = x {
+        y = a * a + 2
+    }
+    return y * 7 + a
+}
+
+func bb(x: Int?) -> Int {
+    var y = 4
+    if let b = x {
+        y = b * b + 2
+    }
+    return y * 7 + b
+}
+=== other: scope of a name, `let t = xs.map { b in b * 3 + 1 }`
+var a = 1
+var b = 2
+
+func aa(xs: [Int]) -> [Int] {
+    let t = xs.map { a in a * 3 + 1 }
+    t.go(9)
+    return t.add(a)
+}
+
+func bb(xs: [Int]) -> [Int] {
+    let t = xs.map { b in b * 3 + 1 }
+    t.go(9)
+    return t.add(b)
+}
+=== same: scope of a name, `let t = xs.map { b in b * 3 + 1 }`
+var a = 1
+var b = 2
+
+func aa(xs: [Int]) -> [Int] {
+    let t = xs.map { a in a * 3 + 1 }
+    t.go(9)
+    return t.add(a)
+}
+
+func bb(xs: [Int]) -> [Int] {
+    let t = xs.map { b in b * 3 + 1 }
+    t.go(9)
+    return t.add(a)
+}
+=== other: read by an inner function, `let x = 2`
+func aa(_ p: Int) -> (Int) -> Int {
+  let x = 1
+  func inner(_ f: Int) -> Int {
+    memo(f, x)
+    return f
+  }
+  return inner
+}
+func bb(_ p: Int) -> (Int) -> Int {
+  let x = 2
+  func inner(_ f: Int) -> Int {
+    memo(f, x)
+    return f
+  }
+  return inner
+}
+=== other: a variable and what it hides, `let min = min(a, b)`
+func aa(_ a: Int, _ b: Int) -> Int {
+  let max = max(a, b)
+  log(max, a)
+  return max
+}
+func bb(_ a: Int, _ b: Int) -> Int {
+  let min = min(a, b)
+  log(min, a)
+  return min
+}
+=== other: a variable and what it hides, `guard let seek = seek(a, b) else { return a …`
+func aa(_ a: Int, _ b: Int) -> Int {
+  guard let find = find(a, b) else { return a }
+  log(find, a)
+  return find
+}
+func bb(_ a: Int, _ b: Int) -> Int {
+  guard let seek = seek(a, b) else { return a }
+  log(seek, a)
+  return seek
+}
+=== other: a variable and what it hides, `let r = run(a) { min(a, b) }`
+func aa(_ a: Int, _ b: Int) -> Int {
+  let r = run(a) { max(a, b) }
+  if a > 3 {
+    let max = b
+    log(max, a)
+    return max
+  }
+  return r
+}
+func bb(_ a: Int, _ b: Int) -> Int {
+  let r = run(a) { min(a, b) }
+  if a > 3 {
+    let min = b
+    log(min, a)
+    return min
+  }
+  return r
+}
+=== same: the body of a helper and its call
+func aa(_ x: Int, _ y: Int) -> Int {
+    let total = x + y
+    return total * total + 1
+}
+---
+func squarePlusOne(_ value: Int) -> Int {
+    return value * value + 1
+}
+
+func bb(_ x: Int, _ y: Int) -> Int {
+    let total = x + y
+    return squarePlusOne(total)
+}

@@ -2,64 +2,6 @@ use super::FileOpportunityBucket;
 use rustc_hash::FxHashMap;
 use std::cmp::Ordering;
 
-pub(super) fn opportunity_root(primary_index: &[Option<usize>], mut index: usize) -> usize {
-    while let Some(primary) = primary_index[index] {
-        index = primary;
-    }
-    index
-}
-
-pub(super) fn direct_suppression_forest(
-    family_count: usize,
-    direct_pairs: &[(usize, usize)],
-) -> (Vec<Option<usize>>, Vec<usize>) {
-    fn find(parent: &mut [usize], mut index: usize) -> usize {
-        while parent[index] != index {
-            parent[index] = parent[parent[index]];
-            index = parent[index];
-        }
-        index
-    }
-
-    let mut union_parent: Vec<usize> = (0..family_count).collect();
-    let mut adjacent = vec![Vec::new(); family_count];
-    for &(left, right) in direct_pairs {
-        let left_root = find(&mut union_parent, left);
-        let right_root = find(&mut union_parent, right);
-        let (root, child) = (left_root.min(right_root), left_root.max(right_root));
-        union_parent[child] = root;
-        adjacent[left].push(right);
-        adjacent[right].push(left);
-    }
-    for neighbors in &mut adjacent {
-        neighbors.sort_unstable();
-        neighbors.dedup();
-    }
-    let mut roots = Vec::new();
-    for index in 0..family_count {
-        if find(&mut union_parent, index) == index {
-            roots.push(index);
-        }
-    }
-    let mut direct_parent = vec![None; family_count];
-    let mut visited = vec![false; family_count];
-    for &root in &roots {
-        let mut queue = std::collections::VecDeque::from([root]);
-        visited[root] = true;
-        while let Some(current) = queue.pop_front() {
-            for &neighbor in &adjacent[current] {
-                if visited[neighbor] {
-                    continue;
-                }
-                visited[neighbor] = true;
-                direct_parent[neighbor] = Some(current);
-                queue.push_back(neighbor);
-            }
-        }
-    }
-    (direct_parent, roots)
-}
-
 pub(super) fn accepted_obligations_covered(
     primary: &nose_detect::RefactorFamily,
     slice: &nose_detect::RefactorFamily,

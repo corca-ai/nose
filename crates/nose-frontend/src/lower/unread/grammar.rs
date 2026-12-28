@@ -65,7 +65,10 @@ impl Kind {
                 matches!(kind, "generic_type" | "array_type"),
             ),
             (Self::ARRAY, kind == "array_type"),
-            (Self::INERT, matches!(kind, "throws" | "lifetime")),
+            (
+                Self::INERT,
+                matches!(kind, "throws" | "lifetime" | "visibility_modifier"),
+            ),
             (
                 Self::DEFAULT,
                 lang == Lang::Ruby && matches!(kind, "keyword_parameter" | "optional_parameter"),

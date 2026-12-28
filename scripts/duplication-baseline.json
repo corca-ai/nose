@@ -136,6 +136,44 @@
       ]
     },
     {
+      "fingerprint": "314abcf092c675aebfb0a64f661d384a5b24ef5c8ab8d51cbc7f069386aa6cd8",
+      "display_family_id": "620879c7168b248d",
+      "scope": "prod",
+      "witness": "subdag",
+      "members": [
+        {
+          "file": "crates/nose-frontend/src/c/expressions.rs",
+          "symbol": "lower_unary",
+          "region_key": "a25ff6c0280bec81e286a120ae14ea241af4f7117e56e189eafd2bd9f5c5ad26",
+          "enclosing": null,
+          "shared_subdag_offsets": [
+            9,
+            14
+          ]
+        },
+        {
+          "file": "crates/nose-frontend/src/java/expressions.rs",
+          "symbol": "lower_unary",
+          "region_key": "fb13eeea92cb1aa198606b4c91a11d47872b6dd7c086b3f97694428dd994913e",
+          "enclosing": null,
+          "shared_subdag_offsets": [
+            9,
+            14
+          ]
+        },
+        {
+          "file": "crates/nose-frontend/src/ruby/expressions.rs",
+          "symbol": "lower_unary",
+          "region_key": "b5a78c848ba3bfa1e459e39d516dc64f8883ce2ebd9cc0c21d2b57ef4f249f89",
+          "enclosing": null,
+          "shared_subdag_offsets": [
+            8,
+            14
+          ]
+        }
+      ]
+    },
+    {
       "fingerprint": "31a4c892deaccc54c723c0d7a38349a22d6044b2ed35e99dc8535097d1d0ef2b",
       "display_family_id": "62b365e33e18d2f0",
       "scope": "prod",
@@ -322,7 +360,7 @@
     },
     {
       "fingerprint": "5494723338bc2c7012464cf09d5d59123fb49767eee48ae57563dff012d26dce",
-      "display_family_id": "4964f89a9fce8b7a",
+      "display_family_id": "bb11e78897274a02",
       "scope": "test",
       "witness": "similar",
       "members": [
@@ -486,6 +524,28 @@
       ]
     },
     {
+      "fingerprint": "5d4c9173270a0b0b43128c0d3723273a9ef20f24d7cb77c528e5f0d0789ca73e",
+      "display_family_id": "117ea7496a47614a",
+      "scope": "prod",
+      "witness": "subdag",
+      "members": [
+        {
+          "file": "crates/nose-semantics/src/packs/exact_registry.rs",
+          "symbol": "SemanticPackExternalExactRegistry",
+          "region_key": "f1df5c4062ce5788f87ad84cf29dce8f8a441fe57bd5ae09ba336c48bb29ed5b",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        },
+        {
+          "file": "crates/nose-semantics/src/packs/near_registry.rs",
+          "symbol": "SemanticPackNearRegistry",
+          "region_key": "215b8b376baa476021bc6a51db06b5ff4d88d179ab943090e3f4d7266cb915f9",
+          "enclosing": null,
+          "shared_subdag_offsets": null
+        }
+      ]
+    },
+    {
       "fingerprint": "5e3266cd9527378afe89503993b87d1e579859fc2f19cbd154cdc07e53728596",
       "display_family_id": "74a279f8d7343987",
       "scope": "prod",
@@ -636,34 +696,6 @@
       ]
     },
     {
-      "fingerprint": "8c4dc93e84eced363235b24adfcfa8d7f22424eccb54b8eee1636fbae9750caa",
-      "display_family_id": "1fb7b9122b52df54",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-normalize/src/value_graph/stdlib/collections.rs",
-          "symbol": "proven_java_collection_factory_value",
-          "region_key": "7d9488a16c8ba95e43ae3bfa202f52aea99215cea032ac42ed2fc1d1ae41f314",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            11,
-            16
-          ]
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/stdlib/map_factories.rs",
-          "symbol": null,
-          "region_key": "58cf7fa74e5ff2181bb046123eb528b80174f70fb592d012273a1cf0f9c91e49",
-          "enclosing": null,
-          "shared_subdag_offsets": [
-            43,
-            48
-          ]
-        }
-      ]
-    },
-    {
       "fingerprint": "956465d907f11a2c3ed33ed36aeb9f51fad3c62c37083e4ba7dad1548b639bfd",
       "display_family_id": "60f0dd6d98436972",
       "scope": "prod",
@@ -686,59 +718,8 @@
       ]
     },
     {
-      "fingerprint": "a0e299f66e3ef7a1053ff236b1939cf803255479a76aab4fb7cf90ca10ae219a",
-      "display_family_id": "70fa4ab76620b7fb",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-semantics/src/packs/exact_registry.rs",
-          "symbol": "SemanticPackExternalExactRegistry",
-          "region_key": "f1df5c4062ce5788f87ad84cf29dce8f8a441fe57bd5ae09ba336c48bb29ed5b",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-semantics/src/packs/near_registry.rs",
-          "symbol": "report_with_influential",
-          "region_key": "392bcdaba520552c72f5c6f4e2ef914d5769ecd0b168ca354a80a29cc6ea9c08",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        }
-      ]
-    },
-    {
-      "fingerprint": "a10d7aeb46454d56c615f9ccc2735fe45d48614dfc7a03089da009c1fe48994a",
-      "display_family_id": "3a23859d61ce4b47",
-      "scope": "prod",
-      "witness": "subdag",
-      "members": [
-        {
-          "file": "crates/nose-normalize/src/value_graph/collections/defaults.rs",
-          "symbol": null,
-          "region_key": "2be2ed483d0e23252a37b5ba35f787872248f3acf67c62cb65814283059257b1",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/stdlib/collections.rs",
-          "symbol": null,
-          "region_key": "612ee7c7c7df88920afd9bf55c290fe6112e8b06539a6680438b4b3cf56b3f17",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        },
-        {
-          "file": "crates/nose-normalize/src/value_graph/stdlib/map_access.rs",
-          "symbol": null,
-          "region_key": "af631b2de29994f32a152f185f3034d0a97dd95607f0e988f7d87f185d1fe017",
-          "enclosing": null,
-          "shared_subdag_offsets": null
-        }
-      ]
-    },
-    {
       "fingerprint": "a7aa89218c55b1ad3b650deba2d54276f2f2ebf6022cbf7a4bb0cfc37f63037a",
-      "display_family_id": "91ce52d7409c7057",
+      "display_family_id": "624b20e9576a138b",
       "scope": "prod",
       "witness": "subdag",
       "members": [
@@ -882,7 +863,7 @@
     },
     {
       "fingerprint": "c6512034ccb0fbcdc9d3707d43125a2030af31064fe60ccc5bfee995dc4a29c9",
-      "display_family_id": "1ae662b9a7795547",
+      "display_family_id": "44566ea407e88747",
       "scope": "prod",
       "witness": "subdag",
       "members": [
@@ -1285,7 +1266,7 @@
       ]
     }
   ],
-  "budget": 38,
+  "budget": 37,
   "fingerprint_schema": "nose.duplication-review.v1",
   "generated_by": "target/release/nose query crates all top=0 --mode near --min-value 40 --format json",
   "min_value": 40,

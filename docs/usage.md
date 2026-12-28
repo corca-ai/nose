@@ -109,6 +109,8 @@ default families, folded default overlaps, and families on other surfaces. It al
 shows unfolded/folded totals for `all`, which widens surfaces but retains overlap
 folding. These counts follow baseline/ignore processing; saved analyses precede
 that processing and include folded overlaps. Markdown findings are separate.
+A family is folded under another one only if that one is visible, overlaps two or more of its
+places, and has something at half or more of them.
 
 To analyze disjoint trees in one run, pass every root explicitly:
 `nose query --root packages --root scripts [terms…]` (short: `-r`). When

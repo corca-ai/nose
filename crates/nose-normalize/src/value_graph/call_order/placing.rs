@@ -85,6 +85,7 @@ impl Builder<'_> {
             return placed;
         }
         let orders = self.orders_since(waiting);
+        let now = 2 * self.calls_so_far();
         // The calls in `value`, the last one to be evaluated first.
         let mut evaluated: Vec<(ValueId, u32)> = Vec::new();
         let mut by_value: Vec<(ValueId, usize)> = waiting
@@ -109,7 +110,10 @@ impl Builder<'_> {
                 break;
             }
             if !repeated {
-                evaluated.extend(orders.get(&v).map(|&order| (v, order)));
+                let order = orders.get(&v).copied();
+                // What fails here and was in no variable comes after all that is held.
+                let order = order.or_else(|| self.is_failing_operation(v).then_some(now));
+                evaluated.extend(order.map(|order| (v, order)));
                 let first = by_value.partition_point(|&(value, _)| value < v);
                 let held = by_value[first..].iter().take_while(|it| it.0 == v);
                 for &(_, index) in held {

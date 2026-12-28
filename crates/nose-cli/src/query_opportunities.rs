@@ -5,10 +5,7 @@ use std::cmp::Ordering;
 mod accepted_coverage;
 mod origin_hints;
 
-use accepted_coverage::{
-    accepted_edges_covered_by_roots, accepted_obligations_covered, direct_suppression_forest,
-    opportunity_root,
-};
+use accepted_coverage::{accepted_edges_covered_by_roots, accepted_obligations_covered};
 pub(crate) use origin_hints::hint_reasons;
 use origin_hints::origin_extract_hint;
 
@@ -25,11 +22,9 @@ pub(crate) fn total_dup_lines_refs(fs: &[&nose_detect::RefactorFamily]) -> u32 {
 /// visible roots.
 #[derive(Default)]
 pub(crate) struct OpportunityGroups {
-    /// Slice family id → its direct suppressor's family id. Syntax-only chains
-    /// may point through another slice; accepted evidence points to a covering
-    /// visible root.
+    /// Slice family id → the visible family it is folded under.
     pub(crate) primary_of: FxHashMap<String, String>,
-    /// Direct suppressor family id → slice family ids, in rank order.
+    /// Visible family id → its slice family ids, in rank order.
     pub(crate) slices_of: FxHashMap<String, Vec<String>>,
     /// Slice ids folded in the default surface. The all-surface fold forest
     /// remains stable when provenance moves a primary to another surface, but
@@ -41,12 +36,10 @@ pub(crate) struct OpportunityGroups {
 impl OpportunityGroups {
     /// Group `families`, which arrive in rank order. Two families overlap as slices when at least two
     /// distinct member pairs overlap by half of the shorter span. A fold is
-    /// allowed only when an earlier, still-visible primary also covers every
-    /// structural accepted-family obligation carried by the slice. Syntax-only
-    /// windows have no such obligation and retain the established folding
-    /// policy. Requiring direct obligation coverage prevents partial overlap or
-    /// an A-B-C bridge from hiding accepted endpoints the primary does not
-    /// represent.
+    /// allowed only under an earlier family that stays visible, overlaps at least half of the
+    /// slice's places itself, and covers every structural accepted-family obligation the slice
+    /// carries. Syntax-only windows have no such obligation. So neither a partial overlap nor
+    /// an A-B-C bridge hides places that the primary does not show.
     #[cfg(test)]
     pub(crate) fn from_ranked(families: &[&nose_detect::RefactorFamily]) -> Self {
         Self::from_ranked_with_default(families, |_| true)
@@ -112,31 +105,22 @@ impl OpportunityGroups {
                     && (!is_connected(families[i]) || is_connected(families[j]))
             })
             .collect();
-        // Presentation overlap is a graph, not an equivalence relation. A direct
-        // spanning forest keeps syntax-only suppression edges navigable without
-        // manufacturing a transitive C → A edge. Accepted carriers may instead
-        // point at the visible component root only when it covers every direct
-        // accepted edge; otherwise they become visible.
-        let (direct_parent, original_roots) =
-            direct_suppression_forest(families.len(), &direct_pairs);
+        // A slice folds under a family that stays visible and has most of the slice's places.
+        // Following overlaps from slice to slice would end at a family that shows none of them.
+        let direct_parent = visible_parents(families, &direct_pairs);
         let mut primary_index = direct_parent.clone();
         for (index, family) in families.iter().enumerate() {
             if family.accepted_coverage.is_empty() {
                 continue;
             }
-            let root = opportunity_root(&direct_parent, index);
-            primary_index[index] = (root != index
-                && accepted_obligations_covered(families[root], family))
-            .then_some(root);
+            primary_index[index] = direct_parent[index]
+                .filter(|&root| accepted_obligations_covered(families[root], family));
         }
         // A carrier rejected by its component root can still be redundant when
         // the old visible roots collectively cover each of its accepted edges.
         // Check exact edge pairs (never endpoint sites independently), then keep
         // only carriers that add at least one previously uncovered accepted edge.
-        let mut coverage_roots = vec![false; families.len()];
-        for root in original_roots {
-            coverage_roots[root] = true;
-        }
+        let mut coverage_roots: Vec<bool> = direct_parent.iter().map(Option::is_none).collect();
         for index in 0..families.len() {
             if primary_index[index].is_some()
                 || direct_parent[index].is_none()
@@ -217,7 +201,7 @@ fn overlapping_candidate_counts(
                 if b.start > a.end {
                     break;
                 }
-                if a.family == b.family || !intervals_half_overlap(a, b) {
+                if a.family == b.family || !half_overlap((a.start, a.end), (b.start, b.end)) {
                     continue;
                 }
                 let key = (a.family.min(b.family), a.family.max(b.family));
@@ -229,18 +213,6 @@ fn overlapping_candidate_counts(
         }
     }
     counts
-}
-
-fn intervals_half_overlap(a: MemberInterval, b: MemberInterval) -> bool {
-    let lo = a.start.max(b.start);
-    let hi = a.end.min(b.end);
-    if lo > hi {
-        return false;
-    }
-    let overlap = hi - lo + 1;
-    let len_a = a.end - a.start + 1;
-    let len_b = b.end - b.start + 1;
-    overlap * 2 >= len_a.min(len_b)
 }
 
 fn share_capped_file(a: &[&str], b: &[&str], capped_files: &FxHashSet<&str>) -> bool {
@@ -261,6 +233,48 @@ fn share_capped_file(a: &[&str], b: &[&str], capped_files: &FxHashSet<&str>) -> 
     false
 }
 
+/// For each family the best-ranked earlier one that it can fold under. `pairs` has the families
+/// that overlap, the better-ranked one first.
+fn visible_parents(
+    families: &[&nose_detect::RefactorFamily],
+    pairs: &[(usize, usize)],
+) -> Vec<Option<usize>> {
+    let mut parents = vec![None; families.len()];
+    let mut pairs = pairs.to_vec();
+    pairs.sort_unstable_by_key(|&(primary, slice)| (slice, primary));
+    for (primary, slice) in pairs {
+        if parents[slice].is_none()
+            && parents[primary].is_none()
+            && shows_most_of(families[primary], families[slice])
+        {
+            parents[slice] = Some(primary);
+        }
+    }
+    parents
+}
+
+/// Whether `primary` has something at half or more of the places of `slice`.
+fn shows_most_of(
+    primary: &nose_detect::RefactorFamily,
+    slice: &nose_detect::RefactorFamily,
+) -> bool {
+    let shown = |place: &&nose_detect::Loc| {
+        let mut sites = primary.locations.iter();
+        sites.any(|site| sites_half_overlap(site, place))
+    };
+    slice.locations.iter().filter(shown).count() * 2 >= slice.locations.len()
+}
+
+fn sites_half_overlap(a: &nose_detect::Loc, b: &nose_detect::Loc) -> bool {
+    a.file == b.file && half_overlap((a.start_line, a.end_line), (b.start_line, b.end_line))
+}
+
+/// Whether two line ranges have half of the shorter one in common.
+fn half_overlap(a: (u32, u32), b: (u32, u32)) -> bool {
+    let (lo, hi) = (a.0.max(b.0), a.1.min(b.1));
+    lo <= hi && (hi - lo + 1) * 2 >= (a.1 - a.0 + 1).min(b.1 - b.0 + 1)
+}
+
 /// Greedy one-to-one count of member pairs that overlap on the same file by
 /// at least half of the shorter span.
 fn overlapping_member_pairs(
@@ -271,18 +285,7 @@ fn overlapping_member_pairs(
     let mut pairs = 0;
     for a_loc in &a.locations {
         for (j, b_loc) in b.locations.iter().enumerate() {
-            if used[j] || a_loc.file != b_loc.file {
-                continue;
-            }
-            let lo = a_loc.start_line.max(b_loc.start_line);
-            let hi = a_loc.end_line.min(b_loc.end_line);
-            if lo > hi {
-                continue;
-            }
-            let overlap = hi - lo + 1;
-            let a_len = a_loc.end_line - a_loc.start_line + 1;
-            let b_len = b_loc.end_line - b_loc.start_line + 1;
-            if overlap * 2 >= a_len.min(b_len) {
+            if !used[j] && sites_half_overlap(a_loc, b_loc) {
                 used[j] = true;
                 pairs += 1;
                 break;

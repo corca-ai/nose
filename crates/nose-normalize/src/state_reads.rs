@@ -21,8 +21,61 @@ pub fn shows_when_read(il: &Il, name: &str) -> bool {
             .is_err()
 }
 
+/// Whether `test` holds for a node that runs when `node` is evaluated. A closure runs later, except
+/// for the ones that a known operation such as `map` calls itself.
+fn any_run(il: &Il, node: NodeId, test: fn(&Il, NodeId) -> bool) -> bool {
+    test(il, node)
+        || il.children(node).iter().any(|&kid| match il.kind(kid) {
+            NodeKind::Func => false,
+            NodeKind::Lambda => runs_closures(il, node) && runs_in_closure(il, kid, test),
+            _ => any_run(il, kid, test),
+        })
+}
+
+fn runs_in_closure(il: &Il, closure: NodeId, test: fn(&Il, NodeId) -> bool) -> bool {
+    let mut kids = il.children(closure).iter();
+    kids.any(|&kid| any_run(il, kid, test))
+}
+
+/// Whether `node` calls the closures among its operands before it has a value.
+pub(crate) fn runs_closures(il: &Il, node: NodeId) -> bool {
+    let known_call = matches!(il.node(node).payload, Payload::Builtin(_));
+    il.kind(node) == NodeKind::HoF || il.kind(node) == NodeKind::Call && known_call
+}
+
+/// Whether `node` itself runs code that is not known here or leaves the function for a while or for
+/// good: a call without a contract, `await x`, `yield`, `x?` and all else that the IL has no node
+/// for. All that asks what may happen between two places of the code goes by this.
+pub(crate) fn runs_unknown_code(il: &Il, node: NodeId) -> bool {
+    il.kind(node) == NodeKind::Raw || is_unknown_call(il, node)
+}
+
+/// Whether `node` itself, without its operands, does something that other code can notice.
+fn acts(il: &Il, node: NodeId) -> bool {
+    match (il.kind(node), il.node(node).payload) {
+        (NodeKind::Call, Payload::Builtin(Builtin::Print | Builtin::Append)) => true,
+        (NodeKind::ExprStmt | NodeKind::Throw, _) => true,
+        (NodeKind::Assign, _) => {
+            let target = il.children(node).first();
+            target.is_some_and(|&target| il.kind(target) != NodeKind::Var)
+        }
+        _ => runs_unknown_code(il, node),
+    }
+}
+
+/// Whether evaluating `node` does something that other code can notice.
+pub(crate) fn has_effect(il: &Il, node: NodeId) -> bool {
+    !matches!(il.kind(node), NodeKind::Func | NodeKind::Lambda) && any_run(il, node, acts)
+}
+
+/// What an operator does with the closure that it runs: whether that has an effect or reads state.
+pub(crate) fn use_of_closure(il: &Il, closure: NodeId) -> (bool, bool) {
+    let has = |test| runs_in_closure(il, closure, test);
+    (has(acts), has(reads_own_state))
+}
+
 fn reads_state(il: &Il, node: NodeId) -> bool {
-    reads_own_state(il, node) || any_child(il, node, reads_state)
+    any_run(il, node, reads_own_state)
 }
 
 /// Whether `node` reads state, not counting its operands.
@@ -31,17 +84,6 @@ pub(crate) fn reads_own_state(il: &Il, node: NodeId) -> bool {
     // A name without a number is a variable from outside.
     let outer = il.kind(node) == NodeKind::Var && matches!(il.node(node).payload, Payload::Name(_));
     membership || outer || matches!(il.kind(node), NodeKind::Field | NodeKind::Index)
-}
-
-fn has_effect(il: &Il, node: NodeId) -> bool {
-    let stores = |target: &NodeId| il.kind(*target) != NodeKind::Var;
-    match il.kind(node) {
-        NodeKind::Func | NodeKind::Lambda => false,
-        NodeKind::ExprStmt => true,
-        NodeKind::Call if is_unknown_call(il, node) => true,
-        NodeKind::Assign if il.children(node).first().is_some_and(stores) => true,
-        _ => any_child(il, node, has_effect),
-    }
 }
 
 /// Whether a part of a loop does something that a read in a later iteration may notice. A collection
@@ -68,12 +110,8 @@ pub(crate) fn iteration_has_effect(il: &Il, part: NodeId, building: &[u32]) -> b
     }
 }
 
-pub(crate) fn is_unknown_call(il: &Il, node: NodeId) -> bool {
+fn is_unknown_call(il: &Il, node: NodeId) -> bool {
     il.kind(node) == NodeKind::Call && !matches!(il.node(node).payload, Payload::Builtin(_))
-}
-
-fn any_unknown_call(il: &Il, node: NodeId) -> bool {
-    is_unknown_call(il, node) || any_child(il, node, any_unknown_call)
 }
 
 /// Whether evaluating `parts` in order runs a call before it comes to `place`, which could change
@@ -87,10 +125,10 @@ pub(crate) fn call_may_change_read(il: &Il, parts: &[NodeId], place: NodeId, rea
         if parts.any(|&part| reaches(il, part, place, called)) {
             // Go and C leave open whether an operand is read before a call after it.
             let unordered = matches!(il.meta.lang, Lang::Go | Lang::C);
-            *called |= unordered && parts.any(|&part| any_unknown_call(il, part));
+            *called |= unordered && parts.any(|&part| has_effect(il, part));
             return true;
         }
-        *called |= is_unknown_call(il, node);
+        *called |= acts(il, node);
         false
     }
     let mut called = false;
@@ -104,15 +142,20 @@ pub(crate) fn call_may_change_read(il: &Il, parts: &[NodeId], place: NodeId, rea
 /// Whether evaluating `node`, whose value nobody reads, can still raise an error: `xs[i]`
 /// past the end, `a / b` by zero.
 pub(crate) fn may_fail(il: &Il, node: NodeId) -> bool {
-    il.kind(node) != NodeKind::Lambda && (fails_itself(il, node) || any_child(il, node, may_fail))
+    il.kind(node) != NodeKind::Lambda && any_run(il, node, fails_itself)
+}
+
+/// Whether a missing element or a zero divisor ends the function.
+pub(crate) fn checks_operations(lang: Lang) -> bool {
+    matches!(
+        lang,
+        Lang::Python | Lang::Go | Lang::Java | Lang::Rust | Lang::Swift
+    )
 }
 
 /// The same for `node` alone, when its operands have their values.
 pub(crate) fn fails_itself(il: &Il, node: NodeId) -> bool {
-    let checked = matches!(
-        il.meta.lang,
-        Lang::Python | Lang::Go | Lang::Java | Lang::Rust | Lang::Swift
-    );
+    let checked = checks_operations(il.meta.lang);
     match (il.kind(node), il.node(node).payload) {
         (NodeKind::Index, _) => checked,
         (
@@ -141,8 +184,4 @@ fn is_nonzero_literal(il: &Il, node: NodeId) -> bool {
         Payload::LitFloat(_) => true,
         _ => false,
     }
-}
-
-fn any_child(il: &Il, node: NodeId, test: fn(&Il, NodeId) -> bool) -> bool {
-    il.children(node).iter().any(|&child| test(il, child))
 }

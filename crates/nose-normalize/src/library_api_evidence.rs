@@ -7,13 +7,11 @@ use recording::*;
 use ruby_redefinitions::ruby_sequence_hof_method_redefined_in_file;
 use static_globals::record_static_global_method_library_api;
 
-#[cfg(test)]
-use nose_il::EvidenceRecord;
 use nose_il::{
     stable_symbol_hash, Builtin, DomainEvidence, EvidenceAnchor, EvidenceEmitter, EvidenceId,
-    EvidenceKind, EvidenceStatus, HoFKind, Il, Interner, Lang, LibraryApiEvidenceKind, NodeId,
-    NodeKind, Payload, PromiseSettledValueEvidenceKind, PromiseSettlementChannel,
-    SequenceSurfaceKind, Symbol, SymbolEvidenceKind,
+    EvidenceKind, EvidenceRecord, EvidenceStatus, HoFKind, Il, Interner, Lang,
+    LibraryApiEvidenceKind, NodeId, NodeKind, Payload, PromiseSettledValueEvidenceKind,
+    PromiseSettlementChannel, SequenceSurfaceKind, Symbol, SymbolEvidenceKind,
 };
 use nose_semantics::{
     admitted_library_api_result_domain_for_call_record, builder_append_method_contract,
@@ -34,7 +32,7 @@ use nose_semantics::{
     JS_LIKE_BUILTIN_PROMISE_PRODUCER_ID, RUST_STDLIB_OPTION_PRODUCER_ID,
     RUST_STDLIB_RESULT_PRODUCER_ID,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 
 use crate::module_facts::top_level_statements_for;
@@ -229,10 +227,14 @@ fn record_builder_append_method_library_api(
 
 fn record_library_api_call_result_domains(il: &mut Il, interner: &Interner, call: NodeId) {
     let anchor = EvidenceAnchor::node(il.node(call).span, NodeKind::Call);
-    let domains: Vec<_> = il
-        .evidence_anchored_at(anchor.span())
-        .filter(|record| record.anchor == anchor)
-        .filter(|record| !call_result_domain_already_materialized(il, anchor, record.id))
+    // Lowering can give many calls one span, such as the comparisons of a Ruby `case`.
+    let of_call = || {
+        let records = il.evidence_anchored_at(anchor.span());
+        records.filter(|record| record.anchor == anchor)
+    };
+    let known: FxHashSet<EvidenceId> = of_call().filter_map(materialized_result_of).collect();
+    let domains: Vec<_> = of_call()
+        .filter(|record| !known.contains(&record.id))
         .filter_map(|record| {
             admitted_library_api_result_domain_for_call_record(il, interner, call, record)
                 .map(|domain| (record.id, domain))
@@ -243,17 +245,13 @@ fn record_library_api_call_result_domains(il: &mut Il, interner: &Interner, call
     }
 }
 
-fn call_result_domain_already_materialized(
-    il: &Il,
-    anchor: EvidenceAnchor,
-    api: EvidenceId,
-) -> bool {
-    il.evidence_anchored_at(anchor.span()).any(|record| {
-        record.anchor == anchor
-            && matches!(record.kind, EvidenceKind::Domain(_))
-            && record.status == EvidenceStatus::Asserted
-            && record.dependencies.as_slice() == [api]
-    })
+/// The evidence about a library call whose result domain is what `record` says.
+fn materialized_result_of(record: &EvidenceRecord) -> Option<EvidenceId> {
+    let is_domain = matches!(record.kind, EvidenceKind::Domain(_));
+    match record.dependencies.as_slice() {
+        &[api] if is_domain && record.status == EvidenceStatus::Asserted => Some(api),
+        _ => None,
+    }
 }
 
 fn builder_append_method_dependencies(

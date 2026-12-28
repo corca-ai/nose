@@ -1101,3 +1101,183 @@ class A {
  return by.size();
  }
 }
+=== other: defined outside, `static final int K = 3`, in two directories
+class A {
+ static final double K = 3;
+static double aa(int n) {
+return n / K + 1;
+}
+}
+---
+class A {
+ static final int K = 3;
+static double bb(int n) {
+return n / K + 1;
+}
+}
+=== other: defined outside, `static int h(int x) { return 3; }`, in two directories
+class A {
+ static long h(int x) { return 3; }
+static double aa(int n) {
+return n / h(n) * 2000000000;
+}
+}
+---
+class A {
+ static int h(int x) { return 3; }
+static double bb(int n) {
+return n / h(n) * 2000000000;
+}
+}
+=== other: scope of a name, `if (x > 3) {`
+class A {
+    int a = 1;
+    int b = 2;
+
+    int aa(int x) {
+        if (x > 3) {
+            int a = g(x);
+            x += a * a;
+        }
+        x = x * 7;
+        return x + a;
+    }
+
+    int bb(int x) {
+        if (x > 3) {
+            int b = g(x);
+            x += b * b;
+        }
+        x = x * 7;
+        return x + b;
+    }
+}
+=== other: scope of a name, `int t = 0`
+class A {
+    int a = 1;
+    int b = 2;
+
+    int aa(int[] xs) {
+        int t = 0;
+        for (int a : xs) {
+            t += a * 5;
+        }
+        return t * 7 + a;
+    }
+
+    int bb(int[] xs) {
+        int t = 0;
+        for (int b : xs) {
+            t += b * 5;
+        }
+        return t * 7 + b;
+    }
+}
+=== other: scope of a name, `try {`
+class A {
+    int a = 1;
+    int b = 2;
+
+    int aa(int x) {
+        try {
+            x = g(x * 3);
+        } catch (Exception a) {
+            h(a);
+        }
+        return x * 7 + a;
+    }
+
+    int bb(int x) {
+        try {
+            x = g(x * 3);
+        } catch (Exception b) {
+            h(b);
+        }
+        return x * 7 + b;
+    }
+}
+=== other: read by an inner function, `final int x = 2`
+class A {
+static Go aa(int p) {
+  final int x = 1;
+  return new Go() {
+    public int go(int f) {
+      memo(f, x);
+      return f;
+    }
+  };
+}
+static Go bb(int p) {
+  final int x = 2;
+  return new Go() {
+    public int go(int f) {
+      memo(f, x);
+      return f;
+    }
+  };
+}
+}
+=== other: a variable and what it hides, `int min = 0`
+class A {
+static int aa(int a, int b) {
+  int max = 0;
+  max = max(a, b) + max;
+  log(max, a);
+  return max;
+}
+static int bb(int a, int b) {
+  int min = 0;
+  min = min(a, b) + min;
+  log(min, a);
+  return min;
+}
+}
+=== other: a variable and what it hides, `int min = min(a, b)`
+class A {
+static int aa(int a, int b) {
+  int max = max(a, b);
+  log(max, a);
+  return max;
+}
+static int bb(int a, int b) {
+  int min = min(a, b);
+  log(min, a);
+  return min;
+}
+}
+=== other: a variable and what it hides, `int c = min(a, min)`
+class A {
+static int aa(int a, int max) {
+  int c = max(a, max);
+  log(c, a);
+  return c;
+}
+static int bb(int a, int min) {
+  int c = min(a, min);
+  log(c, a);
+  return c;
+}
+}
+=== other: a variable and what it hides, `int r = go(mm, a)`
+class A {
+  int kk = 1;
+  int mm = 2;
+int aa(int a, int b) {
+  int r = go(kk, a);
+  if (a > 3) {
+    int kk = b;
+    log(kk, a);
+    return kk;
+  }
+  return r + kk;
+}
+int bb(int a, int b) {
+  int r = go(mm, a);
+  if (a > 3) {
+    int mm = b;
+    log(mm, a);
+    return mm;
+  }
+  return r + mm;
+}
+}

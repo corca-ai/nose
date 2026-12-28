@@ -127,10 +127,10 @@ impl<'a> Builder<'a> {
 
     /// The value of an operand that is evaluated before a call beside it. It is what a variable
     /// bound to it before the statement holds.
-    pub(super) fn read_before_call(&mut self, value: ValueId) -> ValueId {
-        // Go and C leave open which of the two comes first.
+    pub(super) fn read_before_call(&mut self, expr: NodeId, value: ValueId) -> ValueId {
+        // Go and C leave open which of the two comes first, unless a variable has the value already.
         let at = match self.il.meta.lang {
-            Lang::Go | Lang::C => u32::MAX,
+            Lang::Go | Lang::C if self.il.var_cid(expr).is_none() => u32::MAX,
             _ => self.reads.effects,
         };
         self.read_earlier(value, at)
@@ -150,30 +150,19 @@ impl<'a> Builder<'a> {
     }
 
     fn read_earlier(&mut self, value: ValueId, at: u32) -> ValueId {
+        if !self.shows_read[value as usize] {
+            return value;
+        }
         if let Some(&done) = self.earlier_reads.get(&(value, at)) {
             return done;
         }
         let node = &self.nodes[value as usize];
         let (op, args) = (node.op.clone(), node.args.clone());
-        // What a loop made, once per element.
-        let of_loop = matches!(op, ValOp::Elem(_))
-            && matches!(self.nodes[args[0] as usize].op, ValOp::Opaque(_));
         let earlier = if self.reads_place(&op, &args) {
             let kind = self.sentinel_const(sentinel::READ_EARLIER);
             let at = self.int_const(at);
             self.mk(ValOp::Call(0), vec![kind, value, at])
-        } else if of_loop
-            || matches!(
-                op,
-                ValOp::Bin(_)
-                    | ValOp::Un(_)
-                    | ValOp::Phi
-                    | ValOp::Seq(_)
-                    | ValOp::KwArg(_)
-                    | ValOp::Opaque(_)
-                    | ValOp::Call(1..)
-            )
-        {
+        } else if self.is_made_of_parts(&op, &args) {
             let changed: Vec<ValueId> = args.iter().map(|&v| self.read_earlier(v, at)).collect();
             if changed == args {
                 value
@@ -185,6 +174,29 @@ impl<'a> Builder<'a> {
         };
         self.earlier_reads.insert((value, at), earlier);
         earlier
+    }
+
+    /// Whether a value of this kind is what a place held, or has a part that is.
+    pub(super) fn shows_read_within(&self, op: &ValOp, args: &[ValueId]) -> bool {
+        self.reads_place(op, args)
+            || self.is_made_of_parts(op, args)
+                && args.iter().any(|&part| self.shows_read[part as usize])
+    }
+
+    /// Whether the time of a read in a part of the value is that of the part.
+    fn is_made_of_parts(&self, op: &ValOp, args: &[ValueId]) -> bool {
+        match op {
+            // What a loop made, once per element.
+            ValOp::Elem(_) => matches!(self.nodes[args[0] as usize].op, ValOp::Opaque(_)),
+            ValOp::Bin(_)
+            | ValOp::Un(_)
+            | ValOp::Phi
+            | ValOp::Seq(_)
+            | ValOp::KwArg(_)
+            | ValOp::Opaque(_)
+            | ValOp::Call(1..) => true,
+            _ => false,
+        }
     }
 
     /// Whether the value is what a place held when it was evaluated.

@@ -314,23 +314,27 @@ fn unit_fingerprints(
     root: NodeId,
     header: &[NodeId],
     fragment: Option<FragmentKind>,
-) -> (
-    nose_normalize::FingerprintLawBundle,
-    Option<nose_normalize::ReviewValueFingerprint>,
-    Vec<Span>,
-) {
-    let (mut features, mut review, unused) = nose_normalize::value_fingerprint_with_review(
+) -> nose_normalize::UnitFingerprints {
+    let mut found = nose_normalize::value_fingerprint_with_review(
         ctx.il,
         root,
         header,
         ctx.interner,
         ctx.value_context,
     );
-    bind_optional_fragment_control_identity(ctx.il, root, fragment, &mut features.0);
-    if let Some(review) = &mut review {
+    bind_optional_fragment_control_identity(ctx.il, root, fragment, &mut found.features.0);
+    if let Some(review) = &mut found.review {
         bind_optional_fragment_control_identity(ctx.il, root, fragment, &mut review.values);
     }
-    (features, review, unused)
+    found
+}
+
+/// A declarative unit (a CSS rule, an HTML element) is a `Block`, but unlike an imperative block
+/// its value fingerprint IS its meaning (the canonical declaration set), so — like a dense
+/// functional one-liner — it may pass the size gate on the `value.len() >= EXACT_VALUE_MIN` floor
+/// rather than the syntactic floor.
+fn is_declarative(il: &Il, root: NodeId) -> bool {
+    matches!(il.kind(root), NodeKind::CssRule | NodeKind::HtmlElement)
 }
 
 fn gate_unit(
@@ -342,9 +346,9 @@ fn gate_unit(
         root,
         header,
         kind,
-        name: _,
         origin,
         fragment_kind,
+        ..
     } = unit_root;
     let exact_fragment = fragment_kind.is_some();
     let unit_start = unit_timer.start();
@@ -368,11 +372,7 @@ fn gate_unit(
         });
     };
 
-    // A declarative unit (a CSS rule; HTML element later) is a `Block`, but unlike an
-    // imperative block its value fingerprint IS its meaning (the canonical declaration
-    // set), so — like a dense functional one-liner — it may pass the size gate on the
-    // `value.len() >= EXACT_VALUE_MIN` floor below rather than the syntactic floor.
-    let declarative = matches!(ctx.il.kind(root), NodeKind::CssRule | NodeKind::HtmlElement);
+    let declarative = is_declarative(ctx.il, root);
     let syntactically_small = lines < ctx.min_lines || pre.len() < ctx.min_tokens;
     if skip_before_value_fingerprint(PreValueFingerprintGate {
         kind,
@@ -401,18 +401,13 @@ fn gate_unit(
     // literal-only multiset for data-table detection. Computed before the size
     // gate so the gate can consult semantic richness (below).
     let value_start = unit_timer.start();
-    let (
-        (
-            mut value,
-            lits,
-            returns,
-            anchors,
-            semantic_laws,
-            (pure_single_return, cond_sinks, used_length_contract),
-        ),
-        review_value,
+    let nose_normalize::UnitFingerprints {
+        features,
+        review: review_value,
         unused_params,
-    ) = unit_fingerprints(ctx, root, header, fragment_kind);
+        outside,
+    } = unit_fingerprints(ctx, root, header, fragment_kind);
+    let (mut value, lits, returns, anchors, semantic_laws, sinks) = features;
     let value_ms = UnitTimer::elapsed(value_start);
 
     // Size gate. A short unit normally isn't a meaningful clone — EXCEPT a
@@ -445,7 +440,12 @@ fn gate_unit(
         skip(unit_timer, safe_ms, value_ms);
         return None;
     }
-    let known = pairwise::Known::new(&unused_params, exact_safe, pre.len(), &review_value);
+    let known = pairwise::Known::new(
+        (&unused_params, &outside),
+        exact_safe,
+        pre.len(),
+        &review_value,
+    );
     let (unread, outer) = pairwise::conditions(ctx, &unit_root, &known, &mut value);
     Some(GatedUnit {
         span,
@@ -457,9 +457,9 @@ fn gate_unit(
         outer,
         lits,
         returns,
-        pure_single_return,
-        cond_sinks,
-        used_length_contract,
+        pure_single_return: sinks.0,
+        cond_sinks: sinks.1,
+        used_length_contract: sinks.2,
         anchors,
         semantic_laws,
         unit_start,

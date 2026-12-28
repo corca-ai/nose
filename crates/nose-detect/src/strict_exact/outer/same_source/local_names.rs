@@ -3,47 +3,6 @@ use super::*;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 
-/// The names of the variables that belong to the function at `root` alone.
-pub(super) fn of<'a>(il: &'a Il, interner: &'a Interner, root: NodeId) -> FxHashSet<&'a str> {
-    let mut stored = FxHashSet::default();
-    let mut names: FxHashMap<u32, Option<&str>> = FxHashMap::default();
-    let mut around = FxHashSet::default();
-    for node in nodes_of(il, root) {
-        let kids = il.children(node);
-        let kind = il.kind(node);
-        let target = match kind {
-            NodeKind::Param => Some(node),
-            NodeKind::Assign | NodeKind::Loop => kids.first().copied(),
-            _ => None,
-        };
-        let mut targets: Vec<NodeId> = target.into_iter().collect();
-        while let Some(target) = targets.pop() {
-            match (il.kind(target), il.node(target).payload) {
-                (NodeKind::Param | NodeKind::Var, Payload::Cid(cid)) => {
-                    stored.insert(cid);
-                }
-                (NodeKind::Seq, _) => targets.extend(il.children(target)),
-                _ => {}
-            }
-        }
-        match (kind, il.node(node).payload) {
-            (NodeKind::Var, Payload::Name(name)) => {
-                around.insert(interner.resolve(name));
-            }
-            (NodeKind::Var | NodeKind::Param, Payload::Cid(cid)) => {
-                let name = every_name::variable(il, node);
-                let known = *names.entry(cid).or_insert(name);
-                if known != name {
-                    names.insert(cid, None);
-                }
-            }
-            _ => {}
-        }
-    }
-    let names = stored.iter().filter_map(|cid| names.get(cid).copied()?);
-    names.filter(|name| !around.contains(name)).collect()
-}
-
 /// `code` with a number for each of the `names`, by its first place. A name that also stands
 /// somewhere else, such as in a string or as the name of a field, stays.
 pub(super) fn numbered<'c>(lang: Lang, code: &'c str, names: &FxHashSet<&str>) -> Cow<'c, str> {

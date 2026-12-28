@@ -637,3 +637,122 @@ def bb(by, a)
   end
   n
 end
+=== other: code that sees names, `ERB.new(T).result(binding)`
+class A
+def aa(a)
+  log(a)
+  ERB.new(T).result(binding)
+end
+def bb(b)
+  log(b)
+  ERB.new(T).result(binding)
+end
+end
+=== other: code that sees names, `eval('a + 1')`
+class A
+def aa(a)
+  log(a)
+  eval('a + 1')
+end
+def bb(b)
+  log(b)
+  eval('a + 1')
+end
+end
+=== other: code that sees names, `local_variables`
+class A
+def aa(a)
+  log(a)
+  local_variables
+end
+def bb(b)
+  log(b)
+  local_variables
+end
+end
+=== other: scope of a name, `ys = xs.map { |b| b.go(1) }`
+class A
+def aa(xs)
+  ys = xs.map { |a| a.go(1) }
+  case ys
+  in [1, *r] then a
+  else ys
+  end
+end
+def bb(xs)
+  ys = xs.map { |b| b.go(1) }
+  case ys
+  in [1, *r] then b
+  else ys
+  end
+end
+end
+=== other: scope of a name, `t = xs.map { |b| b.go(3) }`
+class A
+
+  def aa(xs)
+    t = xs.map { |a| a.go(3) }
+    t.push(7)
+    t.add(a)
+  end
+
+  def bb(xs)
+    t = xs.map { |b| b.go(3) }
+    t.push(7)
+    t.add(b)
+  end
+end
+=== same: scope of a name, `t = xs.map { |b| b.go(3) }`
+class A
+
+  def aa(xs)
+    t = xs.map { |a| a.go(3) }
+    t.push(7)
+    t.add(a)
+  end
+
+  def bb(xs)
+    t = xs.map { |b| b.go(3) }
+    t.push(7)
+    t.add(a)
+  end
+end
+=== other: read by an inner function, `x = 2`
+class A
+def aa(p)
+  x = 1
+  lambda { |f| memo(f, x) }
+end
+def bb(p)
+  x = 2
+  lambda { |f| memo(f, x) }
+end
+end
+=== other: a variable and what it hides, `min = 0`
+class A
+def aa(a, b)
+  max = 0
+  max = max(a, b) + max
+  log(max, a)
+  max
+end
+def bb(a, b)
+  min = 0
+  min = min(a, b) + min
+  log(min, a)
+  min
+end
+end
+=== other: a variable and what it hides, `c = min(a, min)`
+class A
+def aa(a, max)
+  c = max(a, max)
+  log(c, a)
+  c
+end
+def bb(a, min)
+  c = min(a, min)
+  log(c, a)
+  c
+end
+end

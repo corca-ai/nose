@@ -2610,3 +2610,12 @@ to match the reviewed set. New, missing and over-budget relations still fail.
 
 What is left between the frontends are tables that say how each language spells a construct. Walks
 over the value graph with a stop condition of their own stay as they are.
+
+## Outside definitions and effects of expressions (2026-12-27)
+
+What a unit uses from outside now has a part in its values, and one place says what running an
+expression can do. Two reviewed relations about collection factories ended. The pair of pack
+registries is now shown as the two types instead of a type and one method. One relation of old code
+shows up: `lower_unary` of C, Java and Ruby, each a table of how the language spells its operators.
+The budget moves from thirty-eight to thirty-seven to match the reviewed set. New, missing and
+over-budget relations still fail.

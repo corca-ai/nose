@@ -32,7 +32,7 @@ pub(super) fn record_scoped(tree: &FlatTree, src: &[u8], found: &mut Vec<UnreadS
     }
 }
 
-fn text<'s>(tree: &FlatTree, at: usize, src: &'s [u8]) -> &'s str {
+pub(super) fn text<'s>(tree: &FlatTree, at: usize, src: &'s [u8]) -> &'s str {
     let item = tree.items[at];
     std::str::from_utf8(&src[item.start_byte as usize..item.end_byte as usize]).unwrap_or("")
 }
@@ -46,7 +46,7 @@ fn field<'t>(tree: &FlatTree<'t>, at: usize) -> &'t str {
 
 /// How many values the code gives to the name or the place at `at` there: none, one, or any number
 /// when it says `global` or deletes it.
-fn bound_times(tree: &FlatTree, mut at: usize) -> usize {
+pub(super) fn bound_times(tree: &FlatTree, mut at: usize) -> usize {
     let is_name = tree.nodes[at].kind() == "identifier";
     loop {
         let above = tree.items[at].parent as usize;

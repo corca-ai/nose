@@ -267,7 +267,7 @@ fn existing_family_only_hides_a_same_unit_route_at_identical_sites() {
 }
 
 #[test]
-fn any_site_of_a_larger_family_can_hide_a_smaller_one() {
+fn a_larger_family_hides_a_smaller_one_that_says_nothing_else() {
     let group = |sites: [(u32, u32); 2]| Group {
         score: 1.0,
         members: sites
@@ -277,10 +277,16 @@ fn any_site_of_a_larger_family_can_hide_a_smaller_one() {
         abstraction_witness: None,
         witness: None,
     };
-    for inside in [[(1, 12), (15, 26)], [(50, 62), (70, 85)]] {
-        let ranked = rank_families(&report(vec![group([(1, 30), (50, 90)]), group(inside)]));
-        assert_eq!(ranked.len(), 1, "{inside:?}");
-    }
+    let shown = |inside: [(u32, u32); 2]| {
+        rank_families(&report(vec![group([(1, 30), (50, 90)]), group(inside)])).len()
+    };
+    assert_eq!(shown([(1, 12), (50, 62)]), 1);
+    assert_eq!(shown([(15, 26), (70, 85)]), 1);
+    // The larger family does not say that one of its sites repeats something.
+    assert_eq!(shown([(1, 12), (15, 26)]), 2);
+    assert_eq!(shown([(50, 62), (70, 85)]), 2);
+    // The same run once more, a few lines further down.
+    assert_eq!(shown([(1, 20), (4, 23)]), 1);
 }
 
 #[test]

@@ -372,6 +372,31 @@ fn deeply_nested_file_does_not_overflow() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Generated code has functions like these. Work that grows with the square of their length takes
+/// minutes here instead of a few seconds.
+#[test]
+fn a_long_function_is_analyzed_in_time() {
+    let project = TempProject::new("long_functions");
+    let lines =
+        |count: usize, line: &dyn Fn(usize) -> String| -> String { (0..count).map(line).collect() };
+    let tests = lines(8000, &|k| {
+        format!("\tif g(i) {{\n\t\tr = {}\n\t}}\n", k % 5)
+    });
+    let constants = lines(2000, &|k| format!("const K{k} float64 = {k}\n"));
+    let sums = lines(2000, &|k| format!("\tr += x * K{k}\n"));
+    project.write(
+        "tests.go",
+        &format!("package p\nfunc F(i int) int {{\n\tr := 0\n{tests}\treturn r\n}}\n"),
+    );
+    project.write(
+        "constants.go",
+        &format!("package q\n{constants}func F(x float64) float64 {{\n\tr := 0.0\n{sums}\treturn r\n}}\n"),
+    );
+    let start = std::time::Instant::now();
+    project.query_semantic_min_json();
+    assert!(start.elapsed().as_secs() < 30, "took {:?}", start.elapsed());
+}
+
 fn capabilities_doc_example() -> serde_json::Value {
     let docs_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

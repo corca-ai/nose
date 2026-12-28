@@ -68,22 +68,6 @@ impl Il {
         })
     }
 
-    /// The variables that `root` mentions, each as often as it does.
-    pub fn variables_in(&self, root: NodeId) -> impl Iterator<Item = u32> + '_ {
-        self.below(root).filter_map(|node| self.var_cid(node))
-    }
-
-    /// [`Self::variables_in`], each once, where it comes first.
-    pub fn distinct_variables_in(&self, root: NodeId) -> Vec<u32> {
-        let mut found = Vec::new();
-        for cid in self.variables_in(root) {
-            if !found.contains(&cid) {
-                found.push(cid);
-            }
-        }
-        found
-    }
-
     /// The name that `node` itself holds, or nothing.
     pub fn name_text<'a>(&self, node: NodeId, interner: &'a Interner) -> &'a str {
         match self.node(node).payload {
@@ -127,7 +111,10 @@ mod tests {
     #[test]
     fn nodes_come_in_the_order_of_the_source() {
         let (il, root) = sample();
-        assert_eq!(il.variables_in(root).collect::<Vec<_>>(), [1, 2, 3, 4]);
+        // The inner function numbers its own variables.
+        let parts = il.children(root).iter();
+        let variables = parts.flat_map(|&part| il.variables_in(part));
+        assert_eq!(variables.collect::<Vec<_>>(), [1, 2, 4]);
         let kinds = il.below(root).map(|node| il.kind(node));
         let expected = [
             NodeKind::Func,

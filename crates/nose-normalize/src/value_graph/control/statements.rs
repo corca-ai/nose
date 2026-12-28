@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::state_reads::has_effect;
 
 impl<'a> Builder<'a> {
     pub(in crate::value_graph) fn process_stmt(
@@ -136,7 +137,7 @@ impl<'a> Builder<'a> {
         }
         let calls = self.call_point();
         let value_first = matches!(self.il.meta.lang, Lang::Python | Lang::Rust);
-        if !value_first && has_call(self.il, kids[0]) {
+        if !value_first && has_effect(self.il, kids[0]) {
             // The calls in `d[f()] = v` run before `v` is read.
             self.eval(kids[0], env);
         }
@@ -192,7 +193,7 @@ impl<'a> Builder<'a> {
         if self.try_record_index_assign(stmt, rhs, env) {
             return;
         }
-        let rhs = self.held_before_target(kids[0], rhs, calls);
+        let rhs = self.held_before_target(kids, rhs, calls);
         // store into an index / computed target → an ordered effect. Element WRITES stay
         // ORDERED effects (order-sensitive — sound even when two indices alias at runtime).
         // Additionally version the `(base, index)` place for READ-forwarding (#337): a later
@@ -206,8 +207,8 @@ impl<'a> Builder<'a> {
                 let mut index = self.eval(ik[1], env);
                 let value_first = matches!(self.il.meta.lang, Lang::Python | Lang::Rust);
                 if !value_first && self.reads_before_call.contains(&kids[0]) {
-                    base = self.read_before_call(base);
-                    index = self.read_before_call(index);
+                    base = self.read_before_call(ik[0], base);
+                    index = self.read_before_call(ik[1], index);
                 }
                 let place = self.mk(ValOp::Index, vec![base, index]);
                 let st = self.mk(ValOp::Call(0), vec![place, rhs]);
@@ -222,13 +223,13 @@ impl<'a> Builder<'a> {
     }
 
     /// Python and Rust evaluate `f()` before `g()` in `xs[g()] = f()`, as if a variable held it.
-    fn held_before_target(&mut self, target: NodeId, rhs: ValueId, calls: CallPoint) -> ValueId {
+    fn held_before_target(&mut self, kids: &[NodeId], rhs: ValueId, calls: CallPoint) -> ValueId {
         let is_first = matches!(self.il.meta.lang, Lang::Python | Lang::Rust);
-        if !is_first || !has_call(self.il, target) {
+        if !is_first || !has_effect(self.il, kids[0]) {
             return rhs;
         }
         self.hold_calls(calls, rhs);
-        self.read_before_call(rhs)
+        self.read_before_call(kids[1], rhs)
     }
 
     pub(in crate::value_graph) fn process_if(
@@ -371,8 +372,4 @@ impl<'a> Builder<'a> {
             }
         }
     }
-}
-
-fn has_call(il: &Il, node: NodeId) -> bool {
-    il.kind(node) == NodeKind::Call || il.children(node).iter().any(|&kid| has_call(il, kid))
 }

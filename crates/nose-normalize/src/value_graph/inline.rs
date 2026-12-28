@@ -25,7 +25,7 @@ use nose_il::{Lang, UnitKind};
 use nose_semantics::direct_function_call_target_span_at_call;
 
 /// Nested-inline depth ceiling (cycles are excluded separately by the inline stack).
-pub(in crate::value_graph) const INLINE_MAX_DEPTH: usize = 3;
+const INLINE_MAX_DEPTH: usize = 3;
 
 /// A file-level inline candidate, computed ONCE per file by
 /// [`ValueFingerprintContext`] instead of per unit (the per-unit registry build
@@ -136,6 +136,17 @@ impl<'a> Builder<'a> {
         env: &FxHashMap<u32, ValueId>,
     ) -> Option<ValueId> {
         let (root, target) = self.inline_target_for_call(call)?;
+        self.eval_inlined(root, &target, kids, env)
+    }
+
+    /// The value of the function `root` for the arguments of a call, whose parts are `kids`.
+    pub(in crate::value_graph) fn eval_inlined(
+        &mut self,
+        root: NodeId,
+        target: &InlineFunction,
+        kids: &[NodeId],
+        env: &FxHashMap<u32, ValueId>,
+    ) -> Option<ValueId> {
         if target.params.len() != kids.len().saturating_sub(1) {
             return None;
         }
@@ -153,7 +164,10 @@ impl<'a> Builder<'a> {
             fenv.insert(pc, v);
         }
         self.inline_stack.push(root);
-        let value = self.inline_eval_pure_body(target.body, &mut fenv);
+        let value = self.with_outside(|builder| {
+            builder.use_outside(root);
+            builder.inline_eval_pure_body(target.body, &mut fenv)
+        });
         self.inline_stack.pop();
         value
     }
@@ -165,22 +179,7 @@ impl<'a> Builder<'a> {
     ) -> Option<ValueId> {
         let kids = self.il.children(call).to_vec();
         let (root, target) = self.direct_async_function_target_for_call(call)?;
-        if target.params.len() != kids.len().saturating_sub(1) {
-            return None;
-        }
-        if self.inline_stack.len() >= INLINE_MAX_DEPTH || self.inline_stack.contains(&root) {
-            return None;
-        }
-        let plan = crate::call_args::keyword_arg_binding_plan(self.il, &target.params, &kids[1..])?;
-        let mut fenv: FxHashMap<u32, ValueId> = FxHashMap::default();
-        for (pc, arg) in plan {
-            let v = self.eval(arg, env);
-            fenv.insert(pc, v);
-        }
-        self.inline_stack.push(root);
-        let value = self.inline_eval_pure_body(target.body, &mut fenv);
-        self.inline_stack.pop();
-        value
+        self.eval_inlined(root, &target, &kids, env)
     }
 
     pub(in crate::value_graph) fn eval_direct_function_return_call(
@@ -190,22 +189,7 @@ impl<'a> Builder<'a> {
     ) -> Option<ValueId> {
         let kids = self.il.children(call).to_vec();
         let (root, target) = self.direct_function_return_target_for_call(call)?;
-        if target.params.len() != kids.len().saturating_sub(1) {
-            return None;
-        }
-        if self.inline_stack.len() >= INLINE_MAX_DEPTH || self.inline_stack.contains(&root) {
-            return None;
-        }
-        let plan = crate::call_args::keyword_arg_binding_plan(self.il, &target.params, &kids[1..])?;
-        let mut fenv: FxHashMap<u32, ValueId> = FxHashMap::default();
-        for (pc, arg) in plan {
-            let v = self.eval(arg, env);
-            fenv.insert(pc, v);
-        }
-        self.inline_stack.push(root);
-        let value = self.inline_eval_pure_body(target.body, &mut fenv);
-        self.inline_stack.pop();
-        value
+        self.eval_inlined(root, &target, &kids, env)
     }
 
     /// Evaluate an admitted callee body in the caller's builder behind a sink fence.

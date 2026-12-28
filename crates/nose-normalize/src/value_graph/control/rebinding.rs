@@ -10,7 +10,7 @@
 
 use super::super::*;
 use super::loop_results::{INDEX_EXIT_KEY, LOOP_EXIT_KEY};
-use crate::state_reads::{is_unknown_call, reads_own_state};
+use crate::state_reads::{reads_own_state, runs_closures, runs_unknown_code, use_of_closure};
 use crate::variable_writes::{
     closure_writes, may_skip_operands, reference_argument, stored_references, written_variables,
 };
@@ -47,7 +47,11 @@ impl<'a> Builder<'a> {
         let readers = self.operand_readers.len();
         for (position, &kid) in kids.iter().enumerate() {
             read_later |= all.writes;
-            let used = self.note_operand_writes(kid);
+            let runs = self.il.kind(kid) == NodeKind::Lambda && runs_closures(self.il, node);
+            let mut used = self.note_operand_writes(kid);
+            if runs {
+                (used.calls, used.reads) = use_of_closure(self.il, kid);
+            }
             if used.calls {
                 if self.reads_before_call.is_empty() {
                     self.reads_before_call.reserve(64);
@@ -57,7 +61,9 @@ impl<'a> Builder<'a> {
             }
             // `a.b.push(f(x))` is `y = f(x); a.b.push(y)` by convention.
             let callee = position == 0 && self.il.kind(node) == NodeKind::Call;
-            if used.reads && !callee {
+            // Nothing is left of the condition when a branch runs, as after an `if` statement.
+            let condition = position == 0 && self.il.kind(node) == NodeKind::If;
+            if used.reads && !callee && !condition {
                 self.operand_readers.push(kid);
             }
             all.writes |= used.writes;
@@ -81,8 +87,9 @@ impl<'a> Builder<'a> {
                 all.writes || (is_call && kids.iter().any(|kid| passed(kid).is_some()))
             }
         };
-        all.reads |= reads_own_state(self.il, node);
-        all.calls |= is_unknown_call(self.il, node);
+        // What a variable holds may be a part of an object: `n = o.n; [n, o.go()]`.
+        all.reads |= reads_own_state(self.il, node) || self.il.var_cid(node).is_some();
+        all.calls |= runs_unknown_code(self.il, node);
         all
     }
 

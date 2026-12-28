@@ -87,5 +87,8 @@ pub(super) fn value_fingerprint_context_for_roots(
     interner: &Interner,
     root_count: usize,
 ) -> Option<nose_normalize::ValueFingerprintContext> {
-    (root_count > 1).then(|| nose_normalize::ValueFingerprintContext::new(il, interner))
+    // Without it, each constant of the file would be looked for in the whole file.
+    let has_many_statements = || il.children(il.root).len() > 32;
+    (root_count > 1 || has_many_statements())
+        .then(|| nose_normalize::ValueFingerprintContext::new(il, interner))
 }

@@ -41,6 +41,15 @@ impl JavaDeclaredTypes {
         nearest.is_some_and(|declared| !declared.is_field)
     }
 
+    /// Whether a parameter or a local variable with the `name` starts in `method`.
+    pub(super) fn has_local_in(&self, name: Symbol, method: &Range<usize>) -> bool {
+        let known = self.names.get(&name).map_or(&[][..], Vec::as_slice);
+        let first = known.partition_point(|it| it.scope.start < method.start);
+        let inside = known[first..].iter();
+        let mut inside = inside.take_while(|it| it.scope.start < method.end);
+        inside.any(|it| !it.is_field)
+    }
+
     /// Call it once, after the last [`Self::add`].
     pub(super) fn finish(&mut self) {
         let maps = [&mut self.names, &mut self.fields];

@@ -44,9 +44,11 @@ impl Walk<'_> {
             .take_while(|open| !open.kind.is(Kind::DEFINITION));
         let mut loops = around.filter(|open| open.kind.is(Kind::LOOP));
         loops.any(|open| {
-            let text = &self.src[open.span.0 as usize..open.span.1 as usize];
-            let has = |word: &[u8]| text.windows(word.len()).any(|at| at == word);
-            has(b"=>") || has(b"function")
+            *open.has_closure.get_or_init(|| {
+                let text = &self.src[open.span.0 as usize..open.span.1 as usize];
+                let has = |word: &[u8]| memchr::memmem::find(text, word).is_some();
+                has(b"=>") || has(b"function")
+            })
         })
     }
 
@@ -65,6 +67,8 @@ impl Walk<'_> {
                     token.position == 0 && self.is_operand_of_call()
                         || self.is_element_of_vec(token)
                 }
+                // The closure changes copies of the numbers around it.
+                Lang::Rust if text == "move" => true,
                 // `new A(x)` makes an object, `A(x)` calls a function.
                 Lang::JavaScript | Lang::TypeScript | Lang::Vue | Lang::Svelte => {
                     text == "new" && !self.makes_builtin(token)

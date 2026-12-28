@@ -6,14 +6,18 @@
 //! for that comparison and refuses the cases in which the place of a function matters.
 use super::*;
 use every_name::every_name;
+use macros::Macros;
 use nose_il::UnitKind;
 use parameters::parameter_forms;
 use parents::parents;
+use sees::Sees;
 use std::cell::{Cell, OnceCell, RefCell};
 
 mod decorators;
 mod every_name;
 mod following;
+mod locals;
+mod macros;
 mod meaning;
 mod member_code;
 mod parameters;
@@ -22,6 +26,7 @@ mod ruby;
 mod rust;
 pub(crate) use rust::chooses_by_type;
 mod same_source;
+mod sees;
 mod unread_names;
 
 /// The outer names of a function and the scope that gives them their meaning.
@@ -70,7 +75,7 @@ pub(crate) struct OuterRecorder {
     root: Cell<Option<NodeId>>,
     parents: OnceCell<Vec<Option<NodeId>>>,
     classes: OnceCell<FxHashSet<NodeId>>,
-    redefined: OnceCell<FxHashSet<String>>,
+    macros: OnceCell<Macros>,
     functions: meaning::Functions,
 }
 
@@ -166,41 +171,38 @@ impl OuterRecorder {
         name: Option<&str>,
     ) -> Option<u64> {
         let read = || {
-            let redefined = |word: &str| self.redefines(il, word);
-            same_source::digest(il, interner, root, name, redefined)
+            let sees = self.sees(il, root, name);
+            same_source::digest(il, interner, root, name, sees)
         };
         let mut known = self.functions.sources.borrow_mut();
         *known.entry(root).or_insert_with(read)
     }
 
-    /// Whether the text of the file defines `name` anew at some point.
-    fn redefines(&self, il: &Il, name: &str) -> bool {
-        let source = il
-            .source
-            .as_deref()
-            .map_or(&[][..], |source| source.bytes());
-        self.redefined
-            .get_or_init(|| redefined_names(il.meta.lang, source))
-            .contains(name)
+    /// What the function at `root` sees of itself.
+    fn sees(&self, il: &Il, root: NodeId, name: Option<&str>) -> Sees {
+        let Some(text) = same_source::text_of(il, root) else {
+            return Sees::Itself;
+        };
+        let own = same_source::own_name(text, name);
+        let inside = own.map_or(0, |(at, word)| at + word.len());
+        sees::of(il.meta.lang, text, inside, self.macros(il))
+    }
+
+    /// Which definition of each macro the function at `root` uses, 0 if that is the last one.
+    fn versions(&self, il: &Il, root: NodeId) -> u64 {
+        let text = same_source::text_of(il, root).unwrap_or("");
+        let place = il.node(root).span.start_byte;
+        self.macros(il).versions(text, place)
+    }
+
+    fn macros(&self, il: &Il) -> &Macros {
+        self.macros.get_or_init(|| {
+            let source = il.source.as_deref();
+            let source = source.map_or(&[][..], |source| source.bytes());
+            Macros::of(il.meta.lang, source)
+        })
     }
 }
-
-/// Names whose meaning depends on the function that uses them, not on the scope around it.
-const OWN_NAMES: &[&str] = &[
-    "__func__",
-    "__FUNCTION__",
-    "__PRETTY_FUNCTION__",
-    "__LINE__",
-    "__COUNTER__",
-    "__method__",
-    "__callee__",
-    "line",
-    "line!",
-    "column",
-    "column!",
-    "arguments",
-    "callee",
-];
 
 /// What an equal function in the same scope must share to do the same as `root`: the outer names
 /// and their uses, or else the source. The flag says that it is the source. With `few` values only
@@ -229,7 +231,12 @@ pub(crate) fn outer_names(
     facts.outer.decorated.set(decorated);
     let names = names_and_place(il, interner, facts, root, kind, name, few);
     facts.outer.decorated.set(None);
-    names
+    let (mut outer, by_source) = names?;
+    let versions = facts.outer.versions(il, root);
+    if versions != 0 {
+        outer.names = nose_il::unread_hash(outer.names, versions);
+    }
+    Some((outer, by_source))
 }
 
 fn names_and_place(
@@ -246,7 +253,16 @@ fn names_and_place(
         let plain = !facts.is_more_than_its_body(il.node(root).span);
         (shared && plain).then(|| facts.outer.source_of(il, interner, root, name))?
     };
+    let sees = facts.outer.sees(il, root, name);
+    if sees == Sees::Itself {
+        return None;
+    }
     let by_names = names_and_uses(il, interner, facts, root, kind, few);
+    let by_names = by_names.map(|names| Names {
+        // The source has the names of the variables.
+        is_unordered: names.is_unordered || sees == Sees::Variables,
+        ..names
+    });
     let by_source = few || by_names.is_none_or(|it| it.is_unordered);
     let known = by_names.filter(|it| it.reach != Reach::Class);
     if let Some(Names {
@@ -381,7 +397,7 @@ struct Names {
     /// A hash of the names, their uses and their meanings.
     names: u64,
     reach: Reach,
-    /// The function reads a variable between calls or writes, and nothing says when.
+    /// The function reads a variable between calls or writes, and nothing but its source says when.
     is_unordered: bool,
 }
 
@@ -427,10 +443,8 @@ fn names_and_uses(
     let is_unordered = by_source || names.iter().enumerate().any(varies) && changes_state(il, root);
     let js = matches!(il.meta.lang, Lang::JavaScript | Lang::TypeScript);
     let own = |name: &str| {
-        OWN_NAMES.contains(&name)
-            || name == "super" && il.meta.lang == Lang::Ruby
+        name == "super" && il.meta.lang == Lang::Ruby
             || name == "this" && js && kind != UnitKind::Method
-            || facts.outer.redefines(il, name.trim_end_matches('!'))
     };
     if names.iter().any(|(name, _)| own(name)) {
         return None;
@@ -521,24 +535,6 @@ fn changes_state(il: &Il, node: NodeId) -> bool {
         _ => false,
     };
     own || kids.iter().any(|&kid| changes_state(il, kid))
-}
-
-/// The names that the text of the file defines anew at some point, so that a place matters.
-fn redefined_names(lang: Lang, source: &[u8]) -> FxHashSet<String> {
-    let (keyword, once) = match lang {
-        Lang::C => ("#undef", false),
-        Lang::Rust => ("macro_rules!", true),
-        _ => return FxHashSet::default(),
-    };
-    let source = String::from_utf8_lossy(source);
-    let mut defined = FxHashSet::default();
-    let names = source.match_indices(keyword).filter_map(|(at, _)| {
-        let rest = source[at + keyword.len()..].trim_start();
-        let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_');
-        let name = rest[..end.unwrap_or(rest.len())].to_string();
-        (!once || !defined.insert(name.clone())).then_some(name)
-    });
-    names.collect()
 }
 
 /// Whether the implicit receiver is the type instead of an instance: Swift's `static func`,

@@ -85,6 +85,9 @@ impl Builder<'_> {
         let mut calls = self.use_calls(test);
         let made = self.calls.made.get(from.made..).unwrap_or_default();
         calls.extend(self.shown_of(test, made.iter().map(|&(_, value)| value)));
+        // Calls with one value wait for their next use as one.
+        let mut seen = FxHashSet::default();
+        calls.retain(|&call| seen.insert(call));
         let within = self.conditions_within(test, &calls);
         let with_conditions = |call| (call, within.get(&call).cloned().unwrap_or_default());
         let calls: Vec<_> = calls.into_iter().map(with_conditions).collect();
@@ -172,6 +175,7 @@ impl Builder<'_> {
         if calls.is_empty() {
             return;
         }
+        self.settle_oldest_calls();
         let guard = self.path_cond();
         let loops: Rc<[ValueId]> = self.calls.loops[..].into();
         for (value, within) in calls {
