@@ -113,12 +113,21 @@ pub(crate) fn query_gate_failure(
             }
         }
         let reportable_families = new_families + changed_families;
-        return Some(format!(
+        let mut message = format!(
             "\nnose: {} new and {} changed {} found (--fail-on new)",
             new_families,
             changed_families,
             channels.report_label(reportable_families)
-        ));
+        );
+        if let Some(version) = &comparison.other_version {
+            message.push_str(&format!(
+                "\nnote: {version} wrote this baseline, and this is nose {}. The code may be \
+                 unchanged and only the analysis better.\n      Review the findings, then accept \
+                 them with --write-baseline.",
+                env!("CARGO_PKG_VERSION")
+            ));
+        }
+        return Some(message);
     }
     (matches!(args.fail_on, Some(FailOn::Any)) && !reportable.is_empty()).then(|| {
         format!(

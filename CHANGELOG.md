@@ -6,8 +6,12 @@ break.
 
 ## [Unreleased]
 
-- **The reported duplicates change in this release.** If you use a `--baseline` file, you may have to
-  write it again with `--write-baseline`.
+- **The reported duplicates change in this release.** With `--fail-on new` or `--fail-on any`, CI can
+  fail after the upgrade although your code is the same. Review what is new, then write the baseline
+  again with `--write-baseline`. The order of the list changes as well.
+- Keep a family accepted if every line of it is source that a baseline has accepted and nobody has
+  changed, also if another version of nose groups it differently. A baseline now also records the version that wrote it, and `--fail-on new` says if it was another
+  one. Existing files stay valid.
 - Bind self-duplication approvals to region content and ownership instead of
   source positions. Unrelated line shifts retain approval; changed bodies need
   review even at unchanged positions. Keep new, missing and budget checks.

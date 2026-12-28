@@ -144,11 +144,19 @@ member identity and a source digest next to an auditable note. Later runs hide a
 current family only when every current member is already accepted with the same
 digest. That means a family can reshape — for example, a three-copy accepted
 family becomes an accepted two-copy family — without firing the gate, while an
-edited member is reported again as `changed`.
+edited member is reported again as `changed`. A family is hidden too if every line
+of it lies in accepted members whose source is unchanged: its duplication was
+there when the baseline was written. One line that was not accepted, such as in a
+further copy, is enough to report it. Run without `--baseline` to see all families.
+
+A newer nose may still find duplicates that an older one did not, so the gate can
+fail after an upgrade without a change of the code. The baseline records the
+`nose_version` that wrote it, and the failure message says if it was another one.
+Review what is new, then write the baseline again with the new version.
 
 The family id is still the `id=` handle and remains span- and path-sensitive (see
 [structured-ignores › Family IDs](structured-ignores.md#family-ids)), but the
-baseline decision is digest-backed: exact accepted members are `unchanged`,
+baseline decision is digest-backed: families made of accepted, unchanged source are `unchanged`,
 accepted-plus-new members are `changed`, missing accepted families are
 `resolved`, and unmatched current families are `new`. Baselines are valid for
 the detection mode they were written under, so pin `--mode` in CI and regenerate

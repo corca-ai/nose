@@ -2,6 +2,9 @@ use crate::baseline;
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 
+mod unchanged;
+use unchanged::UnchangedSource;
+
 #[derive(serde::Serialize)]
 pub(super) struct BaselineSummary {
     pub(super) path: String,
@@ -70,6 +73,8 @@ pub(super) struct BaselineComparison {
     pub(super) summary: BaselineSummary,
     pub(super) statuses: HashMap<u64, BaselineFamilyStatus>,
     pub(super) suppressed_keys: HashSet<u64>,
+    /// Set if another version of nose wrote the baseline: which one, as far as it is known.
+    pub(super) other_version: Option<String>,
 }
 
 struct BaselineIndexes {
@@ -107,13 +112,15 @@ impl BaselineComparison {
         families: &[nose_detect::RefactorFamily],
     ) -> Result<Self> {
         let indexes = BaselineIndexes::build(&baseline.entries);
+        let mut unchanged_source = UnchangedSource::of(baseline);
+        let mut sources = baseline::SourceDigests::default();
         let mut statuses = HashMap::new();
         let mut suppressed_keys = HashSet::new();
         let mut matched_baseline = HashSet::new();
 
         for family in families {
             let key = baseline::family_key(family);
-            let members = baseline::accepted_members(family)?;
+            let members = baseline::accepted_members(family, &mut sources)?;
             let member_count = members.len();
 
             if baseline
@@ -133,6 +140,12 @@ impl BaselineComparison {
             if accepted_member_count == member_count && member_count > 0 {
                 suppressed_keys.insert(key);
                 matched_baseline.extend(exact_member_matches);
+                continue;
+            }
+
+            if let Some(entries) = unchanged_source.holding(family, &mut sources) {
+                suppressed_keys.insert(key);
+                matched_baseline.extend(entries.iter().map(|&entry| baseline.entries[entry].key));
                 continue;
             }
 
@@ -170,7 +183,16 @@ impl BaselineComparison {
             },
             statuses,
             suppressed_keys,
+            other_version: other_version(baseline.written_by.as_deref()),
         })
+    }
+}
+
+fn other_version(written_by: Option<&str>) -> Option<String> {
+    match written_by {
+        Some(env!("CARGO_PKG_VERSION")) => None,
+        Some(version) => Some(format!("nose {version}")),
+        None => Some("an older version of nose".to_owned()),
     }
 }
 
