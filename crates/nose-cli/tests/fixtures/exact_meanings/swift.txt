@@ -380,3 +380,83 @@ func bb(_ x: Int, _ y: Int) -> Int {
     let total = x + y
     return squarePlusOne(total)
 }
+=== other: defer final
+class A { var l: [Int] = []; func go() -> Int { l.append(1); return 1 }; func end() { l.append(2) } }
+func aa(_ a: A) -> Int {
+    do {
+        defer { a.end() }
+        _ = a.go()
+    }
+    return a.go()
+}
+---
+class A { var l: [Int] = []; func go() -> Int { l.append(1); return 1 }; func end() { l.append(2) } }
+func bb(_ a: A) -> Int {
+    defer { a.end() }
+    _ = a.go()
+    return a.go()
+}
+=== other: defer final in one file
+class A { var l: [Int] = []; func go() -> Int { l.append(1); return 1 }; func end() { l.append(2) } }
+func aa(_ a: A) -> Int {
+    do {
+        defer { a.end() }
+        _ = a.go()
+    }
+    return a.go()
+}
+func bb(_ a: A) -> Int {
+    defer { a.end() }
+    _ = a.go()
+    return a.go()
+}
+=== other: lock defer
+func aa(_ lock: NSLock, _ a: A) -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return a.go()
+}
+---
+func bb(_ lock: NSLock, _ a: A) -> Int {
+    do {
+        lock.lock()
+        defer { lock.unlock() }
+    }
+    return a.go()
+}
+=== other: lock defer in one file
+func aa(_ lock: NSLock, _ a: A) -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return a.go()
+}
+func bb(_ lock: NSLock, _ a: A) -> Int {
+    do {
+        lock.lock()
+        defer { lock.unlock() }
+    }
+    return a.go()
+}
+=== other: array copy
+func aa(_ a: [Int], _ b: Int) -> Int {
+    var q = a
+    q[0] = b
+    return a[0] * 2 + q[1]
+}
+---
+func bb(_ p: [Int], _ b: Int) -> Int {
+    var a = p
+    a[0] = b
+    return a[0] * 2 + a[1]
+}
+=== other: array copy in one file
+func aa(_ a: [Int], _ b: Int) -> Int {
+    var q = a
+    q[0] = b
+    return a[0] * 2 + q[1]
+}
+func bb(_ p: [Int], _ b: Int) -> Int {
+    var a = p
+    a[0] = b
+    return a[0] * 2 + a[1]
+}

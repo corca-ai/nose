@@ -1087,3 +1087,46 @@ function bb(o, p) {
   const t = o.f ? o.g(1, 2) : 0;
   return p.n + t;
 }
+=== other: A
+function aa(o, a, b, xs) {
+    for (const i of xs) {
+        const t = a ? 0 : o.h(1);
+    }
+    return o.h(1);
+}
+---
+function bb(o, a, b, xs) {
+    for (const i of xs) {
+        const t = b ? 0 : o.h(1);
+    }
+    return o.h(1);
+}
+=== other: labeled block arrow
+function aa(xs) {
+  return xs.map((x) => { x: 1 });
+}
+---
+function bb(xs) {
+  return xs.map((x) => ({ x: 1 }));
+}
+=== other: labels
+function aa(x, f) {
+  a: { if (x) break a; f(1); }
+  return x;
+}
+---
+function bb(x, f) {
+  { f(1); }
+  return x;
+}
+=== other: a patched class
+function aa(a) {
+  const r = JSON.parse(a);
+  return [r, 1];
+}
+---
+JSON.parse = () => 1;
+function bb(a) {
+  const r = JSON.parse(a);
+  return [r, 1];
+}

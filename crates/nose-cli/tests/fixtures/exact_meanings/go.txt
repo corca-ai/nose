@@ -596,3 +596,76 @@ func bb(x int, y int) int {
 	total := x + y
 	return squarePlusOne(total)
 }
+=== other: array copy
+func aa(a [4]int, b int) int {
+	q := a
+	q[0] = b
+	return a[0] * 2
+}
+---
+func bb(a [4]int, b int) int {
+	a[0] = b
+	return a[0] * 2
+}
+=== other: array local
+func aa(b int) int {
+	a := [4]int{1, 2, 3, 4}
+	q := a
+	q[0] = b
+	return a[0] * 2 + q[1]
+}
+---
+func bb(b int) int {
+	a := [4]int{1, 2, 3, 4}
+	a[0] = b
+	return a[0] * 2 + a[1]
+}
+=== other: var array
+func aa(b int) int {
+	var a [4]int
+	q := a
+	q[0] = b
+	return a[0] * 2 + b
+}
+---
+func bb(b int) int {
+	var a [4]int
+	a[0] = b
+	return a[0] * 2 + b
+}
+=== other: array field
+type T struct{ a [4]int }
+func aa(t *T, b int) int {
+	q := t.a
+	q[0] = b
+	return t.a[0] * 2 + b
+}
+---
+type T struct{ a [4]int }
+func bb(t *T, b int) int {
+	t.a[0] = b
+	return t.a[0] * 2 + b
+}
+=== other: array assign other
+func aa(a [4]int, b int) int {
+	var q [4]int
+	q = a
+	q[0] = b
+	return a[0] * 2 + b
+}
+---
+func bb(a [4]int, b int) int {
+	a[0] = b
+	return a[0] * 2 + b
+}
+=== same: slice alias fair
+func aa(a []int, b int) int {
+	q := a
+	q[0] = b
+	return a[0] * 2
+}
+---
+func bb(a []int, b int) int {
+	a[0] = b
+	return a[0] * 2
+}

@@ -20,7 +20,20 @@ impl Builder<'_> {
         }
         self.forget_past_loops();
         self.settle_calls(None);
-        self.mark_lost_calls();
+        self.mark_lost_calls(0);
+    }
+
+    /// A class does the same as another one if each of its methods does, so what the calls of the
+    /// method number `position` say counts for the class as well.
+    pub(in crate::value_graph) fn keep_method_markers(
+        &mut self,
+        method: CallHistory,
+        position: usize,
+    ) {
+        for marker in method.markers {
+            let marker = self.call_marker(sentinel::CALL_ORDER, marker, position as u32);
+            self.calls.markers.push(marker);
+        }
     }
 
     pub(super) fn mark_calls(&mut self, mut waiting: Vec<WaitingCall>) {

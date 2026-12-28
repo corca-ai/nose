@@ -1,4 +1,5 @@
 //! What the node kinds and fields of the grammars mean to the unread-source pass.
+use super::telling::may_tell;
 use super::{FlatTree, Lang, TsNode};
 
 const CLOSURE_SIGNATURE: &str = "lambda_function_type";
@@ -43,7 +44,9 @@ impl Kind {
     pub(super) const MEMBER: Self = Self(1 << 24);
     /// Rust's `(x)` and `&x`, inside which `x` is still the operand of what is around.
     pub(super) const WRAPPER: Self = Self(1 << 25);
-    const KNOWN: Self = Self(1 << 26);
+    /// What `Walk::tell` looks at.
+    pub(super) const TELLING: Self = Self(1 << 26);
+    const KNOWN: Self = Self(1 << 27);
 
     pub(super) fn is(self, other: Self) -> bool {
         self.0 & other.0 != 0
@@ -97,6 +100,7 @@ impl Kind {
                 Self::PREPROCESSOR_IF,
                 matches!(kind, "preproc_if" | "preproc_elif"),
             ),
+            (Self::TELLING, may_tell(lang, kind)),
             (Self::EXPRESSION_STATEMENT, kind == "expression_statement"),
             (
                 Self::CALL,

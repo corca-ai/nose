@@ -11,7 +11,7 @@ impl<'a> Builder<'a> {
         node: NodeId,
         env: &mut FxHashMap<u32, ValueId>,
     ) {
-        for c in self.il.children(node).to_vec() {
+        for (position, c) in self.il.children(node).to_vec().into_iter().enumerate() {
             match self.il.kind(c) {
                 NodeKind::Func => {
                     let kids = self.il.children(c).to_vec();
@@ -38,13 +38,16 @@ impl<'a> Builder<'a> {
                     let is_fragment = std::mem::replace(&mut self.is_fragment, false);
                     let calls = std::mem::take(&mut self.calls);
                     let reads = std::mem::take(&mut self.reads);
+                    let sinks = self.sinks.len();
                     if let Some(&body) = kids.last() {
                         self.process_stmt(body, &mut menv);
                     }
                     self.forget_past_loops();
                     self.settle_calls(None);
+                    self.mark_lost_calls(sinks);
                     self.is_fragment = is_fragment;
-                    self.calls = calls;
+                    let method = std::mem::replace(&mut self.calls, calls);
+                    self.keep_method_markers(method, position);
                     self.reads = reads;
                     self.param_domain = saved_param_domain;
                     self.param_ty = saved_param_ty;

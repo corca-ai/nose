@@ -21,7 +21,7 @@ impl<'a> Builder<'a> {
             witness_spans: None,
             cur_span: None,
             unproven_keys: FxHashSet::default(),
-            hidden_operands: Vec::new(),
+            hidden_operands: Default::default(),
             unproven: Vec::new(),
             occurrence_ids: None,
             region_header: Vec::new(),

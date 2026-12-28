@@ -91,6 +91,13 @@ modeled semantic witness. Use `witness=copy-paste` or `witness=exact` to select 
   a default value, decorator or macro in them stands for something else, and they are not `exact`.
   A constant or function of the file counts with its declared type, so `K / 2` is not the same for a
   `float64` and an untyped `K`.
+- **The end of a Rust value** counts where a block holds the result of a call, and where a lock or a
+  borrow of the standard library is used without a variable. A temporary value of another type with
+  a `Drop` of its own may end elsewhere in functions that are `exact`.
+- **Changed libraries.** `JSON.parse = f` in a file keeps its functions from being `exact` to those of
+  others. nose does not see `Object.assign(JSON, ..)` or Python's `globals()["len"] = f`.
+- **Numbers of Java.** `return c ? a : b` counts as `if (c) return a; return b`, although the first one
+  converts both to one type if one is an `int` and the other a `double`.
 - **Tables** such as `const known = new Set(["a", "b"])` count with their contents if the file sets
   them once and never changes them.
 - **`await`, `yield` and `try`** count with the place where they stand, like a call: they can

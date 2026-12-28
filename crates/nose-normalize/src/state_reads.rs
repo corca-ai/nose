@@ -114,6 +114,23 @@ fn is_unknown_call(il: &Il, node: NodeId) -> bool {
     il.kind(node) == NodeKind::Call && !matches!(il.node(node).payload, Payload::Builtin(_))
 }
 
+/// Whether `target() = value()` evaluates the value first.
+pub(crate) fn assigns_value_first(lang: Lang) -> bool {
+    matches!(lang, Lang::Python | Lang::Rust)
+}
+
+/// The children of `node` in the order in which they are evaluated.
+pub(crate) fn in_evaluation_order(
+    il: &Il,
+    node: NodeId,
+) -> impl Iterator<Item = (usize, NodeId)> + '_ {
+    let kids = il.children(node);
+    let reversed = il.kind(node) == NodeKind::Assign && assigns_value_first(il.meta.lang);
+    let last = kids.len();
+    let place = move |at: usize| if reversed { last - 1 - at } else { at };
+    (0..last).map(move |at| (place(at), kids[place(at)]))
+}
+
 /// Whether evaluating `parts` in order runs a call before it comes to `place`, which could change
 /// what `read` returns there.
 pub(crate) fn call_may_change_read(il: &Il, parts: &[NodeId], place: NodeId, read: NodeId) -> bool {
@@ -121,11 +138,11 @@ pub(crate) fn call_may_change_read(il: &Il, parts: &[NodeId], place: NodeId, rea
         if node == place {
             return true;
         }
-        let mut parts = il.children(node).iter();
-        if parts.any(|&part| reaches(il, part, place, called)) {
+        let mut parts = in_evaluation_order(il, node).map(|(_, part)| part);
+        if parts.any(|part| reaches(il, part, place, called)) {
             // Go and C leave open whether an operand is read before a call after it.
             let unordered = matches!(il.meta.lang, Lang::Go | Lang::C);
-            *called |= unordered && parts.any(|&part| has_effect(il, part));
+            *called |= unordered && parts.any(|part| has_effect(il, part));
             return true;
         }
         *called |= acts(il, node);

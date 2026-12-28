@@ -1,5 +1,5 @@
 use super::super::*;
-use crate::state_reads::has_effect;
+use crate::state_reads::{assigns_value_first, has_effect};
 
 impl<'a> Builder<'a> {
     pub(in crate::value_graph) fn process_stmt(
@@ -136,7 +136,7 @@ impl<'a> Builder<'a> {
             return;
         }
         let calls = self.call_point();
-        let value_first = matches!(self.il.meta.lang, Lang::Python | Lang::Rust);
+        let value_first = assigns_value_first(self.il.meta.lang);
         if !value_first && has_effect(self.il, kids[0]) {
             // The calls in `d[f()] = v` run before `v` is read.
             self.eval(kids[0], env);
@@ -205,7 +205,7 @@ impl<'a> Builder<'a> {
             if ik.len() == 2 {
                 let mut base = self.eval(ik[0], env);
                 let mut index = self.eval(ik[1], env);
-                let value_first = matches!(self.il.meta.lang, Lang::Python | Lang::Rust);
+                let value_first = assigns_value_first(self.il.meta.lang);
                 if !value_first && self.reads_before_call.contains(&kids[0]) {
                     base = self.read_before_call(ik[0], base);
                     index = self.read_before_call(ik[1], index);
@@ -224,7 +224,7 @@ impl<'a> Builder<'a> {
 
     /// Python and Rust evaluate `f()` before `g()` in `xs[g()] = f()`, as if a variable held it.
     fn held_before_target(&mut self, kids: &[NodeId], rhs: ValueId, calls: CallPoint) -> ValueId {
-        let is_first = matches!(self.il.meta.lang, Lang::Python | Lang::Rust);
+        let is_first = assigns_value_first(self.il.meta.lang);
         if !is_first || !has_effect(self.il, kids[0]) {
             return rhs;
         }

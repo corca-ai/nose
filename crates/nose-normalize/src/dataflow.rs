@@ -21,7 +21,9 @@ use nose_il::{Il, IlBuilder, Interner, NodeId, NodeKind, Op, Payload};
 use nose_semantics::js_like_lang;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::state_reads::{call_may_change_read, effect_may_change_read, may_fail};
+use crate::state_reads::{
+    call_may_change_read, effect_may_change_read, in_evaluation_order, may_fail,
+};
 
 pub(crate) fn run(old: Il, interner: &Interner) -> Il {
     let mut analysis = Analysis::default();
@@ -210,11 +212,11 @@ fn find_inlines(il: &Il, node: NodeId, is_root: bool, scope: &Scope, a: &mut Ana
                 continue;
             }
             let mut beside = Writes::default();
-            for &part in strict_part(il, stmts[use_idx]) {
+            let parts = strict_part(il, stmts[use_idx]);
+            for &part in &parts {
                 beside.add(il, scope.interner, part, &scope.captured);
             }
-            let parts = strict_part(il, stmts[use_idx]);
-            if beside.change(il, rhs) || call_may_change_read(il, parts, u, rhs) {
+            if beside.change(il, rhs) || call_may_change_read(il, &parts, u, rhs) {
                 continue;
             }
             // `const g = a.k; g(x)` calls `a.k` without `this`, unlike `a.k(x)`.
@@ -297,13 +299,15 @@ fn calls(il: &Il, node: NodeId, variable: NodeId) -> bool {
         || kids.iter().any(|&kid| calls(il, kid, variable))
 }
 
-/// The part of `stmt` that runs before its own target is written and before any nested block.
-fn strict_part(il: &Il, stmt: NodeId) -> &[NodeId] {
-    let kids = il.children(stmt);
-    match (il.kind(stmt), kids) {
-        (NodeKind::Assign, [target, _]) if il.kind(*target) == NodeKind::Var => &kids[1..],
-        (NodeKind::If | NodeKind::Loop | NodeKind::Try, [_, ..]) => &kids[..1],
-        _ => kids,
+/// The parts of `stmt` that run before its own target is written and before any nested block, in
+/// the order in which they run.
+fn strict_part(il: &Il, stmt: NodeId) -> Vec<NodeId> {
+    match (il.kind(stmt), il.children(stmt)) {
+        (NodeKind::Assign, &[target, value]) if il.kind(target) == NodeKind::Var => vec![value],
+        (NodeKind::If | NodeKind::Loop | NodeKind::Try, &[first, ..]) => vec![first],
+        _ => in_evaluation_order(il, stmt)
+            .map(|(_, part)| part)
+            .collect(),
     }
 }
 

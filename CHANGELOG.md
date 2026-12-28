@@ -34,14 +34,28 @@ break.
 - Fix `exact` claims for functions that use a constant or function of another type in each file,
   such as `K / 2` with `const K float64 = 3` and with `const K = 3`, and for Rust closures that
   differ in `move` if they change what they capture.
+- Fix `exact` claims for code that differs in what lowering read without a trace: the end of a Rust
+  block that drops a guard, a guard that lives as long as its statement, `defer` in Swift's
+  `do { }`, the suffix of `1u16`, `#ifdef` and `#ifndef`, Java's `assert`, Python's `is` and `==`,
+  `a || b` as a number in C, a Go array that `q := a` copies, `x => { a: 1 }` and `x => ({ a: 1 })`,
+  Ruby's `"a": 1` and `"a" => 1`, and a file that sets `JSON.parse`.
+- Fix `exact` claims for classes whose methods differ in the order or number of their calls, for
+  a call in a loop that is made once more after it, for a division that can fail before a call, and
+  for `xs[p.y] = p.h()` in Python and Rust, where the right side runs first.
 - Report `if (c) return a; return b` and `return c ? a : b` as `exact` also when `a` or `b` calls
   something.
 - Show a family that repeats something within one place, also if that place as a whole is like
   another one. The larger family used to hide it.
 - Show duplicates that were folded away under an entry about something else. An overlapping family
-  is now folded only under a visible one that has at least half of its places. Before, two common
-  places were enough, also through a chain of other folded families, so a family of 66 places
-  could disappear behind one that showed two of them.
+  is now folded only under a visible one that shows at least half of the lines at at least half of
+  its places. Before, two common places were enough, also through a chain of other folded families,
+  so a family of 66 places could disappear behind one that showed two of them, and a copy of 100
+  lines behind a helper of nine lines in it.
+- Find a copy that starts within another copy, and keep copies of a part of a function apart from
+  copies of all of it. Both used to end up in one family of places with little in common, which
+  the default list leaves out.
+- The default list holds more families than before, about a quarter more in 18 projects, so
+  `--fail-on any` can fail where it passed.
 - Reduce cold-analysis proof lookup overhead with faster internal span and
   lexical indexes and direct resolution of positional evidence ids. Preserve
   sparse/duplicate-id precedence and live dependency validation.

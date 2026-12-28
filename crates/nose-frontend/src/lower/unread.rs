@@ -10,6 +10,7 @@ mod dropped;
 mod grammar;
 mod implied;
 mod read;
+mod telling;
 mod words;
 
 use super::flat_tree::{FlatNode, FlatTree};
@@ -211,6 +212,9 @@ impl<'a> Walk<'a> {
             None => (Role::Code, false, Kind::default(), 0),
         };
         let role = self.role(node, kind, field, outer_role, in_param);
+        if kind.is(Kind::TELLING) && role == Role::Code {
+            self.tell(at);
+        }
         let span = item.span();
         let is_leaf = !item.holds_named() || kind.is(Kind::TEXT);
         if !has_children || named && role != Role::Modifier && is_leaf {

@@ -253,16 +253,26 @@ fn visible_parents(
     parents
 }
 
-/// Whether `primary` has something at half or more of the places of `slice`.
+/// Whether `primary` shows half or more of the lines at half or more of the places of `slice`.
 fn shows_most_of(
     primary: &nose_detect::RefactorFamily,
     slice: &nose_detect::RefactorFamily,
 ) -> bool {
     let shown = |place: &&nose_detect::Loc| {
         let mut sites = primary.locations.iter();
-        sites.any(|site| sites_half_overlap(site, place))
+        sites.any(|site| site.file == place.file && shows_half_of(site, place))
     };
     slice.locations.iter().filter(shown).count() * 2 >= slice.locations.len()
+}
+
+/// Whether `site` has half or more of the lines of `place`. The length of `place` counts and not
+/// the shorter one: a helper of 9 lines overlaps a copy of 100 lines but does not show it.
+fn shows_half_of(site: &nose_detect::Loc, place: &nose_detect::Loc) -> bool {
+    let (lo, hi) = (
+        site.start_line.max(place.start_line),
+        site.end_line.min(place.end_line),
+    );
+    lo <= hi && (hi - lo + 1) * 2 > place.end_line - place.start_line
 }
 
 fn sites_half_overlap(a: &nose_detect::Loc, b: &nose_detect::Loc) -> bool {

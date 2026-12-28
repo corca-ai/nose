@@ -22,10 +22,12 @@ mod incremental;
 mod line_ranges;
 mod occurrences;
 mod run_floors;
+mod runs;
 mod whole_source;
 pub(crate) use incremental::{detect_incremental, IncrementalContiguousState};
 use line_ranges::LineRangeIndex;
 use occurrences::Occurrences;
+use runs::Runs;
 pub(crate) use whole_source::detect_whole_sources;
 
 /// One file's normalized-IL token stream, in source (pre-order) order.
@@ -165,16 +167,6 @@ fn kgrams(tags: &[u64], k: usize) -> Vec<u64> {
     out
 }
 
-/// How far two streams match forward from `(a, b)` (they share ≥ K tokens already).
-fn extend(sa: &Stream, a: usize, sb: &Stream, b: usize) -> usize {
-    let mut len = 0;
-    while a + len < sa.tags.len() && b + len < sb.tags.len() && sa.tags[a + len] == sb.tags[b + len]
-    {
-        len += 1;
-    }
-    len
-}
-
 const LINE_RANGE_BLOCK: usize = 64;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -217,12 +209,13 @@ impl LocSeed {
     }
 }
 
-fn intern_loc(
-    locs: &mut Vec<LocSeed>,
-    loc_id: &mut FxHashMap<(usize, u32, u32), usize>,
-    l: LocSeed,
-) -> usize {
-    let key = (l.stream, l.start_line, l.end_line);
+/// `(stream, first line, last line, lines of the run)`. A run with the header of a function gets
+/// the lines of the whole function, so without its own size a copy of the first ten lines and a
+/// copy of all of them would be one place, and their families one family.
+type LocKey = (usize, u32, u32, u32);
+
+fn intern_loc(locs: &mut Vec<LocSeed>, loc_id: &mut FxHashMap<LocKey, usize>, l: LocSeed) -> usize {
+    let key = (l.stream, l.start_line, l.end_line, l.lines);
     let id = *loc_id.entry(key).or_insert(locs.len());
     match locs.get_mut(id) {
         // Several runs can cover the same lines. Keep the largest, whichever came first.
@@ -259,8 +252,8 @@ fn loc_seed(
 /// Find maximal duplicated runs across all streams and cluster them into groups.
 /// A single forward pass keyed by k-gram hash: the first places of a k-gram are recorded; a
 /// later identical k-gram seeds a match against each of them, which is extended to its maximal
-/// length and (if large enough) emitted. After a match the pass skips past the longest, so the
-/// pass stays linear even on highly repetitive code.
+/// length and (if large enough) emitted. Within a match only runs that go on past its end count, and
+/// the work on them is limited, so the pass stays linear even on highly repetitive code.
 pub(crate) fn detect(
     streams: &[Stream],
     min_tokens: usize,
@@ -293,58 +286,32 @@ pub(in crate::contiguous) fn detect_primitives(
     // Emitted clone instances and the pairs linking them (for union-find clustering).
     let mut locs: Vec<LocSeed> = Vec::new();
     let mut pairs: Vec<(usize, usize)> = Vec::new();
-    // Dedup identical (file,start,end) instances to one node id.
-    let mut loc_id: FxHashMap<(usize, u32, u32), usize> = FxHashMap::default();
+    // Dedup identical instances to one node id.
+    let mut loc_id: FxHashMap<LocKey, usize> = FxHashMap::default();
     let seed = |stream: usize, from: usize, len: usize| {
         let range = ranges[stream].as_ref();
         let range = range.expect("a selected stream has a range index");
         loc_seed(stream, range, streams, from, from + len)
     };
 
-    let mut runs: Vec<((usize, usize), usize)> = Vec::new();
     for &si in stream_indices {
-        let g = &grams[si];
         let floors = run_floors::RunFloors::new(&streams[si]);
-        let mut i = 0;
-        while i < g.len() {
-            let key = (g[i], streams[si].lang);
-            runs.clear();
+        let mut runs = Runs::new(streams, grams, si);
+        for (i, &gram) in grams[si].iter().enumerate() {
+            let key = (gram, streams[si].lang);
             if floors.could_match(i, min_tokens, min_lines) {
-                for (sj, j) in seen.of(key) {
-                    let mut len = extend(&streams[sj], j, &streams[si], i);
-                    if sj == si {
-                        // A run that repeats at once would match itself, shifted.
-                        len = len.min(i - j);
-                    }
-                    // Require the run to contain at least one operation — a flat
-                    // name/field/literal list (prop list, destructure, import/enum list)
-                    // is not extractable logic, however literally it repeats.
-                    let ops = &streams[si].op;
-                    if len >= min_tokens && ops[i..(i + len).min(ops.len())].contains(&true) {
-                        runs.push(((sj, j), len));
-                    }
-                }
+                runs.find(i, seen.of(key), min_tokens);
+            } else {
+                runs.clear();
             }
-            // Copies that agree for different lengths are different families. In code that
-            // repeats itself, a shorter run inside a longer one is the same copy, shifted.
-            runs.sort_by_key(|&(_, len)| std::cmp::Reverse(len));
-            let longer = std::mem::take(&mut runs);
-            for &((sj, j), len) in &longer {
-                let shifted = |&((stream, from), n): &((usize, usize), usize)| {
-                    stream == sj && from < j + len && j < from + n
-                };
-                if !runs.iter().any(shifted) {
-                    runs.push(((sj, j), len));
-                }
-            }
-            let mut longest = 0;
-            for run in runs.chunk_by(|a, b| a.1 == b.1) {
+            let mut shortest = None;
+            for run in runs.by_length() {
                 let len = run[0].1;
                 let here = seed(si, i, len);
                 if here.lines < min_lines {
                     break;
                 }
-                longest = longest.max(len);
+                shortest = Some(len);
                 for &((sj, j), _) in run {
                     let there = intern_loc(&mut locs, &mut loc_id, seed(sj, j, len));
                     let here = intern_loc(&mut locs, &mut loc_id, here);
@@ -353,9 +320,12 @@ pub(in crate::contiguous) fn detect_primitives(
                     }
                 }
             }
-            seen.add(key, (si, i));
-            // Skip past the matched run in this stream.
-            i += longest.max(1);
+            if shortest.is_some() || !runs.is_covered(i) {
+                seen.add(key, (si, i));
+            }
+            if let Some(shortest) = shortest {
+                runs.accept(i, shortest);
+            }
         }
     }
 

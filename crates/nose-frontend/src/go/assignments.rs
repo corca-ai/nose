@@ -55,10 +55,16 @@ pub(super) fn lower_assign_like(lo: &mut Lowering, node: TsNode) -> NodeId {
                 lo.raw(&format!("compound_assignment {op_text}"), lspan, &[lhs2, r])
             }
         } else {
-            rights
+            let value = rights
                 .get(i)
                 .map(|n| lower_expr(lo, *n))
-                .unwrap_or_else(|| lo.empty_block(lspan))
+                .unwrap_or_else(|| lo.empty_block(lspan));
+            match rights.get(i) {
+                Some(right) if may_copy_array(lo, *l, *right) => {
+                    lo.raw("array_copy", lspan, &[value])
+                }
+                _ => value,
+            }
         };
         assigns.push(lo.add(NodeKind::Assign, Payload::None, lspan, &[lhs, rhs]));
     }
@@ -68,6 +74,77 @@ pub(super) fn lower_assign_like(lo: &mut Lowering, node: TsNode) -> NodeId {
         lo.add(NodeKind::Block, Payload::None, span, &assigns)
     }
 }
+/// Whether `q := a` may make a second array that `q[0] = b` changes later. For a slice both would
+/// be the same elements, but the type of `a` is often in another file.
+fn may_copy_array(lo: &Lowering, left: TsNode, right: TsNode) -> bool {
+    let reads_place = matches!(
+        right.kind(),
+        "identifier" | "selector_expression" | "index_expression"
+    );
+    reads_place
+        && left.kind() == "identifier"
+        && !is_slice_parameter(lo, right)
+        && is_stored_into_below(lo, left)
+}
+
+/// The function around `node`, and those around that.
+fn functions_around(node: TsNode) -> impl Iterator<Item = TsNode> {
+    std::iter::successors(node.parent(), |node| node.parent()).filter(|node| {
+        matches!(
+            node.kind(),
+            "function_declaration" | "method_declaration" | "func_literal"
+        )
+    })
+}
+
+fn is_slice_parameter(lo: &Lowering, variable: TsNode) -> bool {
+    let name = lo.text(variable);
+    let lists = functions_around(variable).filter_map(|it| it.child_by_field_name("parameters"));
+    let mut parameters = lists.flat_map(Lowering::named_children);
+    let declares = |parameter: &TsNode| {
+        let mut cursor = parameter.walk();
+        let mut names = parameter.children_by_field_name("name", &mut cursor);
+        names.any(|it| lo.text(it) == name)
+    };
+    let kind = parameters
+        .find(declares)
+        .and_then(|parameter| parameter.child_by_field_name("type"))
+        .map(|of| of.kind());
+    matches!(kind, Some("slice_type" | "map_type"))
+}
+
+/// Whether the function has a `q[i] = v` or `q[i]++` after `variable`, which is `q`.
+fn is_stored_into_below(lo: &Lowering, variable: TsNode) -> bool {
+    let Some(function) = functions_around(variable).next() else {
+        return false;
+    };
+    let element = format!("{}[", lo.text(variable));
+    let start = variable.end_byte();
+    let below = &lo.src[start..function.end_byte()];
+    memchr::memmem::find_iter(below, element.as_bytes()).any(|at| {
+        let (from, to) = (start + at, start + at + element.len());
+        let element = function.descendant_for_byte_range(from, to);
+        let Some(element) = element.filter(|it| it.kind() == "index_expression") else {
+            return false;
+        };
+        if element.start_byte() != from {
+            return false;
+        }
+        let mut outer = element.parent();
+        while let Some(of) = outer.filter(|it| it.kind() == "index_expression") {
+            outer = of.parent();
+        }
+        outer.is_some_and(|outer| match outer.kind() {
+            "inc_statement" | "dec_statement" => true,
+            "expression_list" => outer.parent().is_some_and(|statement| {
+                statement.kind() == "assignment_statement"
+                    && statement.child_by_field_name("left") == Some(outer)
+            }),
+            _ => false,
+        })
+    })
+}
+
 /// Whether `a, b = x, y` differs from `a = x; b = y`: Go reads every operand before it stores
 /// anything, so a later pair must not see an earlier store.
 fn parallel_assignment_overlaps(lo: &Lowering, lefts: &[TsNode], rights: &[TsNode]) -> bool {

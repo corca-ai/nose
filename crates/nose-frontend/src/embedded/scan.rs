@@ -221,6 +221,8 @@ fn is_word(b: u8) -> bool {
 
 /// Does `text` end with a keyword after which `/` starts a regex?
 fn ends_with_operator_word(text: &[u8]) -> bool {
+    // The longest of them has six letters, and a word can be a megabyte of data.
+    let text = &text[text.len().saturating_sub(7)..];
     let start = text.iter().rposition(|&b| !is_word(b)).map_or(0, |i| i + 1);
     matches!(
         &text[start..],

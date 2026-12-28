@@ -1281,3 +1281,124 @@ int bb(int a, int b) {
   return r + mm;
 }
 }
+=== other: A
+class C {
+int aa(O o, boolean a, boolean b, int n) {
+    for (int i = 0; i < n; i++) {
+        int t = a ? 0 : o.h(1);
+    }
+    return o.h(1);
+}
+}
+---
+class C {
+int bb(O o, boolean a, boolean b, int n) {
+    for (int i = 0; i < n; i++) {
+        int t = b ? 0 : o.h(1);
+    }
+    return o.h(1);
+}
+}
+=== other: A in one file
+class C {
+int aa(O o, boolean a, boolean b, int n) {
+    for (int i = 0; i < n; i++) {
+        int t = a ? 0 : o.h(1);
+    }
+    return o.h(1);
+}
+int bb(O o, boolean a, boolean b, int n) {
+    for (int i = 0; i < n; i++) {
+        int t = b ? 0 : o.h(1);
+    }
+    return o.h(1);
+}
+}
+=== other: assert 1
+class C {
+int aa(A a, int b) {
+    assert a.ok();
+    return b;
+}
+}
+---
+class C {
+int bb(A a, int b) {
+    a.ok();
+    return b;
+}
+}
+=== other: assert 1 in one file
+class C {
+int aa(A a, int b) {
+    assert a.ok();
+    return b;
+}
+int bb(A a, int b) {
+    a.ok();
+    return b;
+}
+}
+=== other: assert 2
+class C {
+int aa(A a, int b) {
+    assert a.ok();
+    return b;
+}
+}
+---
+class C {
+int bb(A a, int b) {
+    if (!a.ok()) throw new AssertionError();
+    return b;
+}
+}
+=== other: assert 2 in one file
+class C {
+int aa(A a, int b) {
+    assert a.ok();
+    return b;
+}
+int bb(A a, int b) {
+    if (!a.ok()) throw new AssertionError();
+    return b;
+}
+}
+=== other: assert 3
+class C {
+int aa(A a, int b) {
+    assert a.ok();
+    return b;
+}
+}
+---
+class C {
+int bb(A a, int b) {
+    assert a.ok() : b;
+    return b;
+}
+}
+=== other: assert 3 in one file
+class C {
+int aa(A a, int b) {
+    assert a.ok();
+    return b;
+}
+int bb(A a, int b) {
+    assert a.ok() : b;
+    return b;
+}
+}
+=== other: assert msg
+class C {
+int aa(int a, int b) { assert a > 0; return a * b + 1; }
+}
+---
+class C {
+int bb(int a, int b) { return a * b + 1; }
+}
+=== other: assert msg in one file
+class C {
+int aa(int a, int b) { assert a > 0; return a * b + 1; }
+int bb(int a, int b) { return a * b + 1; }
+}

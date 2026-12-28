@@ -18,7 +18,7 @@ mod loop_updates;
 mod loops;
 mod rebinding;
 mod reductions;
-mod returns;
+pub(in crate::value_graph) mod returns;
 mod statements;
 mod static_errors;
 mod try_stmt;

@@ -756,3 +756,24 @@ def bb(a, min)
   c
 end
 end
+=== other: call args
+def aa(a, b)
+  a.go("b": 1)
+end
+---
+def bb(a, b)
+  a.go("b" => 1)
+end
+=== other: div order5
+def aa(p, xs)
+  b = xs[p.y]
+  u = p.g(0)
+  t = 2 / b / u
+  p.g(2) - t
+end
+---
+def bb(p, xs)
+  b = xs[p.y]
+  t = 2 / b / p.g(0)
+  p.g(2) - t
+end

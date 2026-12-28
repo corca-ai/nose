@@ -1,6 +1,7 @@
 //! The calls of a loop, and calls that nothing shows.
 
 use super::*;
+use crate::value_graph::control::returns::PATH_COND_FORMULA_THRESHOLD;
 
 impl Builder<'_> {
     /// At the end of a loop body: a call held inside it is used by what the iteration leaves
@@ -113,8 +114,12 @@ impl Builder<'_> {
 
     /// Note `calls`, which run only when the path is taken and `within` holds.
     fn note_calls(&mut self, calls: &[ValueId], within: &[ValueId]) {
+        if calls.is_empty() {
+            return;
+        }
+        let around = [&self.path[..], &self.calls.loops[..], within];
+        let around = self.calls.paths.add(around.into_iter().flatten().copied());
         for &value in calls {
-            let around = [&self.path[..], &self.calls.loops[..], within].concat();
             self.calls.tested.push(TestedCall {
                 value,
                 position: self.effect_slot,
@@ -238,22 +243,30 @@ impl Builder<'_> {
 
     /// A call whose result decides nothing, as in `if f() { x = 1 }` with an `x` that nobody
     /// reads, still runs.
-    pub(super) fn mark_lost_calls(&mut self) {
+    /// The sinks from `since` on are those of the function.
+    pub(in crate::value_graph) fn mark_lost_calls(&mut self, since: usize) {
         let tested = std::mem::take(&mut self.calls.tested);
         if tested.is_empty() && self.calls.operands.is_empty() {
             return;
         }
         let mut shown = FxHashSet::default();
-        let sinks = self.sinks.iter().map(|sink| sink.value).collect();
+        let sinks = self.sinks[since..].iter().map(|sink| sink.value).collect();
         self.add_values(sinks, &mut shown);
         // The other markers do not say in which loops and branches a call runs.
         let markers = self.calls.markers.clone();
         for call in tested {
-            if shown.contains(&call.value) || self.makes_collection(call.value) {
+            // Another call with the same value would show for this one.
+            let is_only = self
+                .calls
+                .counts
+                .get(&call.value)
+                .is_none_or(|&count| count < 2);
+            if is_only && shown.contains(&call.value) || self.makes_collection(call.value) {
                 continue;
             }
             let marker = self.call_marker(sentinel::CALL_LOST, call.value, call.position);
-            let around = self.conjuncts(&call.around);
+            let around = self.calls.paths.conditions(call.around);
+            let around = self.conjuncts(&around);
             let marker = self.marked_with(marker, &around);
             self.calls.markers.push(marker);
             self.add_values(vec![marker], &mut shown);
@@ -297,8 +310,9 @@ impl Builder<'_> {
 
     pub(super) fn marked_with(&mut self, marker: ValueId, around: &[ValueId]) -> ValueId {
         let mut marker = marker;
-        for &condition in around {
-            let kind = self.sentinel_const(sentinel::CALL_LOST);
+        let kind = self.sentinel_const(sentinel::CALL_LOST);
+        let all = (around.len() >= PATH_COND_FORMULA_THRESHOLD).then(|| self.compact_all(around));
+        for &condition in all.as_ref().map_or(around, std::slice::from_ref) {
             marker = self.mk(ValOp::Call(0), vec![kind, marker, condition]);
         }
         marker

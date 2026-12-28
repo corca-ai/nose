@@ -8,15 +8,17 @@
 //! counts as a use of the call nor gives a unit content of its own.
 
 use super::*;
-use crate::state_reads::{checks_operations, fails_itself, may_fail};
+use crate::state_reads::{checks_operations, fails_itself, may_fail, runs_unknown_code};
 use std::rc::Rc;
 
 mod conditions;
 mod loops;
 mod nullable;
+mod paths;
 mod placing;
 
 use conditions::are_conditions;
+use paths::{PathId, Paths};
 use placing::keep_unplaced;
 
 /// Nodes one search for a call's position may visit; a call it misses gets its marker.
@@ -48,6 +50,7 @@ pub(super) struct CallHistory {
     markers: Vec<ValueId>,
     /// Calls in conditions and loops, which nothing may show in the end.
     tested: Vec<TestedCall>,
+    paths: Paths,
     /// What decides whether the bodies of the current loops run.
     loops: Vec<ValueId>,
     /// What calls read from an earlier iteration, and what that variable holds in the end.
@@ -63,7 +66,7 @@ struct TestedCall {
     /// The effects before it.
     position: u32,
     /// The branches and loops around it.
-    around: Vec<ValueId>,
+    around: PathId,
 }
 
 struct WaitingCall {
@@ -260,18 +263,40 @@ impl<'a> Builder<'a> {
         value: ValueId,
         env: &FxHashMap<u32, ValueId>,
     ) {
-        let failing = self.failures(expr, env);
+        let failing = self.failures_at(expr, env);
         if failing.is_empty() {
             return;
         }
-        let within = self.conditions_within(value, &failing);
+        let values: Vec<_> = failing.iter().map(|&(_, value)| value).collect();
+        let within = self.conditions_within(value, &values);
         let order = self.calls_so_far();
-        let failing: Vec<_> = failing.into_iter().map(|value| (value, order)).collect();
+        let calls = self.nodes_run_by(expr);
+        let calls: Vec<_> = calls.filter(|&it| runs_unknown_code(self.il, it)).collect();
+        let start = |node: NodeId| self.il.node(node).span.start_byte;
+        let failing: Vec<_> = failing
+            .into_iter()
+            .map(|(node, value)| {
+                // `2 / b / f()` fails before the call.
+                let end = self.il.node(node).span.end_byte;
+                let later = calls.iter().filter(|&&call| start(call) >= end).count();
+                (value, order.saturating_sub(later as u32))
+            })
+            .collect();
         self.wait_for_uses(&failing, &within, true);
     }
 
     /// The values in `expr` that end the function when there is no such element or divisor.
     pub(super) fn failures(&mut self, expr: NodeId, env: &FxHashMap<u32, ValueId>) -> Vec<ValueId> {
+        let failing = self.failures_at(expr, env).into_iter();
+        failing.map(|(_, value)| value).collect()
+    }
+
+    /// The same with the nodes that fail.
+    fn failures_at(
+        &mut self,
+        expr: NodeId,
+        env: &FxHashMap<u32, ValueId>,
+    ) -> Vec<(NodeId, ValueId)> {
         let mut failing = Vec::new();
         if !may_fail(self.il, expr) && !self.reads_nullable(expr) {
             return failing;
@@ -287,7 +312,7 @@ impl<'a> Builder<'a> {
                     _ => false,
                 };
                 if fails {
-                    failing.push(value);
+                    failing.push((node, value));
                 }
             }
         }

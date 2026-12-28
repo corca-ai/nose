@@ -87,7 +87,7 @@ impl Builder<'_> {
         let mut used = FxHashSet::default();
         for value in operands
             .chain(sinks)
-            .chain(self.hidden_operands.iter().copied())
+            .chain(self.hidden_operands.all.iter().copied())
         {
             if let ValOp::Input(position) = self.nodes[value as usize].op {
                 used.insert(position);
@@ -117,7 +117,14 @@ impl Builder<'_> {
     /// `key` replaces `operands` in a node without arguments, so the dependency that
     /// arguments would show must be recorded on the key.
     pub(super) fn inherit_unproven(&mut self, key: u64, operands: &[ValueId]) {
-        self.hidden_operands.extend_from_slice(operands);
+        // Lists of conditions mostly start like the one before.
+        let known = self.hidden_operands.last.iter().zip(operands);
+        let known = known
+            .take_while(|(known, operand)| known == operand)
+            .count();
+        self.hidden_operands.last.truncate(known);
+        self.hidden_operands.last.extend(&operands[known..]);
+        self.hidden_operands.all.extend(&operands[known..]);
         if operands
             .iter()
             .any(|&operand| self.unproven[operand as usize])

@@ -1311,3 +1311,271 @@ pub fn bb(x: i64, y: i64) -> i64 {
     let total = x + y;
     square_plus_one(total)
 }
+=== other: refcell final
+use std::cell::RefCell;
+pub fn aa(c: &RefCell<Vec<i32>>, n: i32) -> usize {
+    {
+        let mut v = c.borrow_mut();
+        v.push(n);
+    }
+    let w = c.borrow();
+    w.len() * 2
+}
+---
+use std::cell::RefCell;
+pub fn bb(c: &RefCell<Vec<i32>>, n: i32) -> usize {
+    let mut v = c.borrow_mut();
+    v.push(n);
+    let w = c.borrow();
+    w.len() * 2
+}
+=== other: known types mutex
+use std::sync::Mutex;
+pub fn aa(m: &Mutex<i32>, out: &mut Vec<i32>) {
+    {
+        let mut g = m.lock().unwrap();
+        *g += 1;
+    }
+    out.push(*m.lock().unwrap());
+}
+---
+use std::sync::Mutex;
+pub fn bb(m: &Mutex<i32>, out: &mut Vec<i32>) {
+    let mut g = m.lock().unwrap();
+    *g += 1;
+    out.push(*m.lock().unwrap());
+}
+=== other: known types mutex result
+use std::sync::Mutex;
+pub fn aa(m: &Mutex<i32>) -> i32 {
+    let a = {
+        let g = m.lock().unwrap();
+        *g + 1
+    };
+    let h = m.lock().unwrap();
+    a * *h
+}
+---
+use std::sync::Mutex;
+pub fn bb(m: &Mutex<i32>) -> i32 {
+    let g = m.lock().unwrap();
+    let a = *g + 1;
+    let h = m.lock().unwrap();
+    a * *h
+}
+=== other: own guard
+use std::cell::RefCell;
+struct T<'a>(&'a RefCell<Vec<i32>>, i32);
+impl Drop for T<'_> { fn drop(&mut self) { self.0.borrow_mut().push(self.1); } }
+fn enter(l: &RefCell<Vec<i32>>, n: i32) -> T<'_> { T(l, n) }
+pub fn aa(log: &RefCell<Vec<i32>>) {
+    { let _g = enter(log, 1); }
+    log.borrow_mut().push(2);
+}
+---
+use std::cell::RefCell;
+struct T<'a>(&'a RefCell<Vec<i32>>, i32);
+impl Drop for T<'_> { fn drop(&mut self) { self.0.borrow_mut().push(self.1); } }
+fn enter(l: &RefCell<Vec<i32>>, n: i32) -> T<'_> { T(l, n) }
+pub fn bb(log: &RefCell<Vec<i32>>) {
+    let _g = enter(log, 1);
+    log.borrow_mut().push(2);
+}
+=== other: loop guard 1
+fn aa(a: &A, xs: &[B]) {
+    for x in xs {
+        let _g = a.lock();
+        x.go();
+    }
+}
+---
+fn bb(a: &A, xs: &[B]) {
+    for x in xs {
+        { let _g = a.lock(); }
+        x.go();
+    }
+}
+=== other: loop guard 2
+fn aa(a: &A, xs: &[B]) {
+    for x in xs {
+        let _g = a.lock();
+        x.go();
+    }
+}
+---
+fn bb(a: &A, xs: &[B]) {
+    for x in xs {
+        let _ = a.lock();
+        x.go();
+    }
+}
+=== other: match temp
+fn aa(a: &A, b: &B) -> i32 {
+    match a.lock().get() { x => b.go(x) }
+}
+---
+fn bb(a: &A, b: &B) -> i32 {
+    let x = a.lock().get();
+    b.go(x)
+}
+=== other: if let temp 1
+fn aa(a: &A, b: &B) -> i32 {
+    if let Some(x) = a.lock().get() {
+        return b.go(x);
+    }
+    0
+}
+---
+fn bb(a: &A, b: &B) -> i32 {
+    let t = a.lock().get();
+    if let Some(x) = t {
+        return b.go(x);
+    }
+    0
+}
+=== other: if let temp 2
+fn aa(a: &A, b: &B) -> i32 {
+    if let Some(x) = a.lock().get() {
+        return b.go(x);
+    }
+    0
+}
+---
+fn bb(a: &A, b: &B) -> i32 {
+    let g = a.lock();
+    if let Some(x) = g.get() {
+        return b.go(x);
+    }
+    0
+}
+=== other: if cond temp
+fn aa(a: &A, b: &B) -> i32 {
+    if a.lock().ok() {
+        return b.go();
+    }
+    0
+}
+---
+fn bb(a: &A, b: &B) -> i32 {
+    let g = a.lock();
+    if g.ok() {
+        return b.go();
+    }
+    0
+}
+=== other: expression temp
+fn aa(a: &A, b: &B) -> i32 {
+    b.go(a.lock().get())
+}
+---
+fn bb(a: &A, b: &B) -> i32 {
+    let x = a.lock().get();
+    b.go(x)
+}
+=== other: suffix wrap
+pub fn aa(v: &[u32]) -> u32 {
+    let x = 200u8;
+    v[0] + x.wrapping_add(100) as u32
+}
+---
+pub fn bb(v: &[u32]) -> u32 {
+    let x = 200u32;
+    v[0] + x.wrapping_add(100) as u32
+}
+=== other: suffix wire
+pub fn aa(out: &mut Vec<u8>, s: &[u8]) {
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(s);
+}
+---
+pub fn bb(out: &mut Vec<u8>, s: &[u8]) {
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(s);
+}
+=== other: suffix wire plain
+pub fn aa(out: &mut Vec<u8>, s: &[u8]) {
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(s);
+}
+---
+pub fn bb(out: &mut Vec<u8>, s: &[u8]) {
+    out.extend_from_slice(&1.to_le_bytes());
+    out.extend_from_slice(s);
+}
+=== other: suffix div
+pub fn aa(v: &[u32]) -> bool {
+    let x = 0u8;
+    v.len() > 2 && !x == 255
+}
+---
+pub fn bb(v: &[u32]) -> bool {
+    let x = 0u16;
+    v.len() > 2 && !x == 255
+}
+=== other: shift suffix
+pub fn aa(a: u32) -> u64 {
+    (1u32 << a) as u64
+}
+---
+pub fn bb(a: u32) -> u64 {
+    (1u64 << a) as u64
+}
+=== other: suffix
+fn aa(a: &mut Vec<u8>) {
+    a.extend(1u16.to_be_bytes());
+}
+---
+fn bb(a: &mut Vec<u8>) {
+    a.extend(1u32.to_be_bytes());
+}
+=== other: idx store
+fn aa(p: &mut P, xs: &mut [i32]) {
+    let u = p.y;
+    xs[u] = p.h(0);
+}
+---
+fn bb(p: &mut P, xs: &mut [i32]) {
+    xs[p.y] = p.h(0);
+}
+=== other: div order5
+fn aa(p: &P, b: i32) -> i32 {
+  let u = p.g(0);
+  let t = 2 / b / u;
+  p.g(2) - t
+}
+---
+fn bb(p: &P, b: i32) -> i32 {
+  let t = 2 / b / p.g(0);
+  p.g(2) - t
+}
+=== other: let underscore 1
+pub fn aa(a: &Gate, x: &Gate) -> i32 {
+    let _ = a.lock();
+    x.go()
+}
+---
+pub fn bb(a: &Gate, x: &Gate) -> i32 {
+    let _g = a.lock();
+    x.go()
+}
+=== other: let underscore 2
+pub fn aa(a: &Gate, x: &Gate) -> i32 {
+    let _ = a.lock();
+    x.go()
+}
+---
+pub fn bb(a: &Gate, x: &Gate) -> i32 {
+    a.lock();
+    x.go()
+}
+=== other: array copy
+pub fn aa(a: [i32; 4], b: i32) -> i32 {
+    let mut q = a;
+    q[0] = b;
+    a[0] * 2 + q[1]
+}
+---
+pub fn bb(mut a: [i32; 4], b: i32) -> i32 {
+    a[0] = b;
+    a[0] * 2 + a[1]
+}

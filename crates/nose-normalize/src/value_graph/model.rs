@@ -148,6 +148,13 @@ pub(super) enum BuilderKind {
     Map,
 }
 
+#[derive(Default)]
+pub(super) struct HiddenOperands {
+    pub(super) all: Vec<ValueId>,
+    /// The operands that were added last.
+    pub(super) last: Vec<ValueId>,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct BuilderCandidate {
     pub(super) cid: u32,
@@ -206,7 +213,7 @@ pub(super) struct Builder<'a> {
     /// Operation keys that stand for an unproven operation or fold one in.
     pub(super) unproven_keys: FxHashSet<u64>,
     /// Operands that a key without arguments stands for; see `review.rs`.
-    pub(super) hidden_operands: Vec<ValueId>,
+    pub(super) hidden_operands: HiddenOperands,
     /// Per node: its hash depends on an unproven operation.
     pub(super) unproven: Vec<bool>,
     /// Label unproven occurrences by first use instead of by source position.

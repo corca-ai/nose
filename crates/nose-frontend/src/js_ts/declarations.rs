@@ -547,6 +547,14 @@ fn lower_params_and_body(lo: &mut Lowering, function: TsNode) -> Vec<NodeId> {
         lower_params(lo, params, &mut kids);
     }
     kids.push(match function.child_by_field_name("body") {
+        // The grammar reads `(x) => { a: 1 }` as an object, but it is a body with a label.
+        Some(body) if function.kind() == "arrow_function" && body.kind() == "object" => {
+            let parts = Lowering::named_children(body);
+            let parts: Vec<_> = parts.into_iter().map(|it| lower_expr(lo, it)).collect();
+            let span = lo.span(body);
+            let labels = lo.raw("labeled_statement", span, &parts);
+            lo.add(NodeKind::Block, Payload::None, span, &[labels])
+        }
         Some(body) => lower_modified_func_body(lo, function, body),
         None => lo.empty_block(lo.span(function)),
     });

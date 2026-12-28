@@ -989,3 +989,205 @@ int bb(int a, int b) {
   log_it(mm, a);
   return mm + r;
 }
+=== other: A
+int aa(int a, int b, int n) {
+    for (int i = 0; i < n; i++) {
+        int t = a ? 0 : h(1);
+    }
+    return h(1);
+}
+---
+int bb(int a, int b, int n) {
+    for (int i = 0; i < n; i++) {
+        int t = b ? 0 : h(1);
+    }
+    return h(1);
+}
+=== other: A in one file
+int aa(int a, int b, int n) {
+    for (int i = 0; i < n; i++) {
+        int t = a ? 0 : h(1);
+    }
+    return h(1);
+}
+int bb(int a, int b, int n) {
+    for (int i = 0; i < n; i++) {
+        int t = b ? 0 : h(1);
+    }
+    return h(1);
+}
+=== other: label block / or
+int aa(int a, int b) {
+    int r = a || b;
+    return r;
+}
+---
+int bb(int a, int b) {
+    int r = a ? a : b;
+    return r;
+}
+=== other: label block / or in one file
+int aa(int a, int b) {
+    int r = a || b;
+    return r;
+}
+int bb(int a, int b) {
+    int r = a ? a : b;
+    return r;
+}
+=== other: ifdef body 1
+int aa(int a, int b) {
+#ifdef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+---
+int bb(int a, int b) {
+#ifndef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+=== other: ifdef body 1 in one file
+int aa(int a, int b) {
+#ifdef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+int bb(int a, int b) {
+#ifndef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+=== other: ifdef body 2
+int aa(int a, int b) {
+#ifdef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+---
+int bb(int a, int b) {
+#ifdef Y
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+=== other: ifdef body 2 in one file
+int aa(int a, int b) {
+#ifdef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+int bb(int a, int b) {
+#ifdef Y
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+=== other: ifdef body 3
+int aa(int a, int b) {
+#ifdef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+---
+int bb(int a, int b) {
+    a = a * 2;
+    return a * 3 + b;
+}
+=== other: ifdef body 3 in one file
+int aa(int a, int b) {
+#ifdef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+int bb(int a, int b) {
+    a = a * 2;
+    return a * 3 + b;
+}
+=== other: ifdef body 4
+int aa(int a, int b) {
+#ifdef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+---
+int bb(int a, int b) {
+#if 0
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+=== other: ifdef body 4 in one file
+int aa(int a, int b) {
+#ifdef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+int bb(int a, int b) {
+#if 0
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+=== other: ifdef body 5
+int aa(int a, int b) {
+#ifdef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+---
+int bb(int a, int b) {
+#ifdef X
+    a = a * 2;
+#else
+    a = a * 5;
+#endif
+    return a * 3 + b;
+}
+=== other: ifdef body 5 in one file
+int aa(int a, int b) {
+#ifdef X
+    a = a * 2;
+#endif
+    return a * 3 + b;
+}
+int bb(int a, int b) {
+#ifdef X
+    a = a * 2;
+#else
+    a = a * 5;
+#endif
+    return a * 3 + b;
+}
+=== other: or in condition
+int aa(int a, int b) { if (a || b) return 1; return 0; }
+---
+int bb(int a, int b) { return a || b; }
+=== other: or in condition in one file
+int aa(int a, int b) { if (a || b) return 1; return 0; }
+int bb(int a, int b) { return a || b; }
+=== other: and value
+int aa(int a, int b) { int r = a && b; return r + 1; }
+---
+int bb(int a, int b) { int r = a ? b : a; return r + 1; }
+=== other: and value in one file
+int aa(int a, int b) { int r = a && b; return r + 1; }
+int bb(int a, int b) { int r = a ? b : a; return r + 1; }
+=== other: not not
+int aa(int a, int b) { return !!a + b; }
+---
+int bb(int a, int b) { return a + b; }
+=== other: not not in one file
+int aa(int a, int b) { return !!a + b; }
+int bb(int a, int b) { return a + b; }

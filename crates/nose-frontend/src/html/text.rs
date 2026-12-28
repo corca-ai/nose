@@ -243,6 +243,9 @@ pub(super) fn svelte_pieces(text: &str) -> Vec<Piece<'_>> {
         if text[..open].ends_with('{') {
             continue;
         }
+        if svelte_word(&text[at..]).is_none() {
+            continue;
+        }
         let end = closing_brace(text, open);
         let inside = &text[at..end];
         let inside = inside.strip_suffix('}').unwrap_or(inside);
@@ -257,13 +260,24 @@ pub(super) fn svelte_pieces(text: &str) -> Vec<Piece<'_>> {
     pieces
 }
 
-fn svelte_marker(inside: &str) -> Option<Piece<'static>> {
+/// The sigil and the word that make the text after a brace a block marker, and what follows them.
+fn svelte_word(inside: &str) -> Option<(char, &str, &str)> {
     let sigil = inside.chars().next()?;
     let body = &inside[sigil.len_utf8()..];
     let word_end = body
         .find(|c: char| !c.is_ascii_alphabetic())
         .unwrap_or(body.len());
     let (word, rest) = body.split_at(word_end);
+    let is_marker = match sigil {
+        '#' | '/' => matches!(word, "each" | "if" | "await" | "key"),
+        ':' => matches!(word, "else" | "then" | "catch"),
+        _ => false,
+    };
+    is_marker.then_some((sigil, word, rest))
+}
+
+fn svelte_marker(inside: &str) -> Option<Piece<'static>> {
+    let (sigil, word, rest) = svelte_word(inside)?;
     match (sigil, word) {
         ('#', "each") => Some(Piece::Open {
             kind: "repeat",
@@ -273,13 +287,12 @@ fn svelte_marker(inside: &str) -> Option<Piece<'static>> {
             kind: "if",
             header: compact_expression(rest),
         }),
-        ('#', "await" | "key") => Some(Piece::Open {
+        ('#', _) => Some(Piece::Open {
             kind: "if",
             header: compact_expression(inside),
         }),
-        (':', "else" | "then" | "catch") => Some(Piece::Branch(compact_expression(inside))),
-        ('/', "each" | "if" | "await" | "key") => Some(Piece::Close),
-        _ => None,
+        (':', _) => Some(Piece::Branch(compact_expression(inside))),
+        _ => Some(Piece::Close),
     }
 }
 

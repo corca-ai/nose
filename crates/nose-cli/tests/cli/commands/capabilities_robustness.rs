@@ -392,6 +392,22 @@ fn a_long_function_is_analyzed_in_time() {
         "constants.go",
         &format!("package q\n{constants}func F(x float64) float64 {{\n\tr := 0.0\n{sums}\treturn r\n}}\n"),
     );
+    let guards = lines(6000, &|k| {
+        format!("    if not check(a.x{k}):\n        return 'bad{k}'\n")
+    });
+    project.write(
+        "guards.py",
+        &format!("def validate(a):\n{guards}    return a\n"),
+    );
+    let data = "9f86d081884c7d65".repeat(20_000);
+    project.write(
+        "data.html",
+        &format!("<script type=text/plain>{data}</script>"),
+    );
+    project.write(
+        "braces.vue",
+        &format!("<template><p>{}</p></template>", "{{ ".repeat(80_000)),
+    );
     let start = std::time::Instant::now();
     project.query_semantic_min_json();
     assert!(start.elapsed().as_secs() < 30, "took {:?}", start.elapsed());

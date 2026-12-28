@@ -270,7 +270,8 @@ impl<'a> Builder<'a> {
             return None;
         }
         if suffix_len >= PATH_COND_FORMULA_THRESHOLD {
-            return Some(self.compact_path_cond_from(base, suffix_len));
+            let conditions = self.path[base..].to_vec();
+            return Some(self.compact_all(&conditions));
         }
         let mut pc: Option<ValueId> = None;
         // Indexed loop: `mk` needs `&mut self` and never touches `path`.
@@ -284,17 +285,17 @@ impl<'a> Builder<'a> {
         pc
     }
 
-    fn compact_path_cond_from(&mut self, base: usize, suffix_len: usize) -> ValueId {
+    /// One value for a long list of conditions that all hold.
+    pub(in crate::value_graph) fn compact_all(&mut self, conditions: &[ValueId]) -> ValueId {
         // Long generated decision tables can produce hundreds of nested path guards.
         // Preserve the exact ordered condition identity in one Formula key instead of
         // materializing an equally-large `And` DAG for every guarded sink.
         let mut h = combine(0x9A7C_0D1D, Op::And as u64);
-        h = combine(h, suffix_len as u64);
-        for i in base..self.path.len() {
-            h = combine(h, self.vhash[self.path[i] as usize]);
+        h = combine(h, conditions.len() as u64);
+        for &condition in conditions {
+            h = combine(h, self.vhash[condition as usize]);
         }
-        let conditions = self.path[base..].to_vec();
-        self.inherit_unproven(h, &conditions);
+        self.inherit_unproven(h, conditions);
         self.mk(ValOp::Formula(h), vec![])
     }
 

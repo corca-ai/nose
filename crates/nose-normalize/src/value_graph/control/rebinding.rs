@@ -10,7 +10,9 @@
 
 use super::super::*;
 use super::loop_results::{INDEX_EXIT_KEY, LOOP_EXIT_KEY};
-use crate::state_reads::{reads_own_state, runs_closures, runs_unknown_code, use_of_closure};
+use crate::state_reads::{
+    in_evaluation_order, reads_own_state, runs_closures, runs_unknown_code, use_of_closure,
+};
 use crate::variable_writes::{
     closure_writes, may_skip_operands, reference_argument, stored_references, written_variables,
 };
@@ -45,7 +47,7 @@ impl<'a> Builder<'a> {
         let mut all = OperandUse::default();
         let mut read_later = false;
         let readers = self.operand_readers.len();
-        for (position, &kid) in kids.iter().enumerate() {
+        for (position, kid) in in_evaluation_order(self.il, node) {
             read_later |= all.writes;
             let runs = self.il.kind(kid) == NodeKind::Lambda && runs_closures(self.il, node);
             let mut used = self.note_operand_writes(kid);

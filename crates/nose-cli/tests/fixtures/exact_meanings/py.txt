@@ -1212,3 +1212,87 @@ def bb(p):
         log(f)
     p.go(inner)
     return x
+=== other: A loop same callee
+def aa(o, p, xs):
+    for i in xs:
+        t = 0 if p.x > 1 else o.h(1)
+    return o.h(1)
+---
+def bb(o, p, xs):
+    for i in xs:
+        t = 0 if o.x > 1 else o.h(1)
+    return o.h(1)
+=== other: A if form
+def aa(o, a, b, xs):
+    for i in xs:
+        if a:
+            t = o.h(1)
+    return o.h(1)
+---
+def bb(o, a, b, xs):
+    for i in xs:
+        if b:
+            t = o.h(1)
+    return o.h(1)
+=== other: A and form
+def aa(o, a, b, xs):
+    for i in xs:
+        t = a and o.h(1)
+    return o.h(1)
+---
+def bb(o, a, b, xs):
+    for i in xs:
+        t = b and o.h(1)
+    return o.h(1)
+=== other: idx store
+def aa(p, xs):
+    u = p.y
+    xs[u] = p.h(0)
+    return xs
+---
+def bb(p, xs):
+    xs[p.y] = p.h(0)
+    return xs
+=== other: attr store
+def aa(p, o):
+    u = p.y
+    u.k = p.h(0)
+    return o
+---
+def bb(p, o):
+    p.y.k = p.h(0)
+    return o
+=== other: is
+def aa(a, b):
+    return [a is b, a]
+---
+def bb(a, b):
+    return [a == b, a]
+=== same: is none
+def aa(a, b):
+    if a is None: return b
+    return [a, b]
+---
+def bb(a, b):
+    if a == None: return b
+    return [a, b]
+=== other: is not
+def aa(a, b):
+    return [a is not b, a]
+---
+def bb(a, b):
+    return [a != b, a]
+=== other: loop two equal calls
+def aa(o, a, n):
+    for i in range(n):
+        if a:
+            o.h(1)
+    o.h(1)
+    return o.h(1)
+---
+def bb(o, a, n):
+    for i in range(n):
+        o.h(1)
+    if a:
+        o.h(1)
+    return o.h(1)
