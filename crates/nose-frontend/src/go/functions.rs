@@ -21,8 +21,7 @@ pub(super) fn lower_params(lo: &mut Lowering, params: TsNode, out: &mut Vec<Node
     }
     for decl in Lowering::named_children(params) {
         // a parameter_declaration may bind several names sharing one type
-        let mut cur = decl.walk();
-        let names: Vec<TsNode> = decl.children_by_field_name("name", &mut cur).collect();
+        let names: Vec<TsNode> = decl.children_by_field_name("name").collect();
         if names.is_empty() {
             // unnamed parameter (type only) or variadic — emit one anonymous Param
             let span = lo.span(decl);
@@ -48,7 +47,7 @@ pub(super) fn lower_named_results(lo: &mut Lowering, node: TsNode) -> Vec<NodeId
             "function_declaration" | "method_declaration" | "func_literal"
         )
     };
-    let function = std::iter::successors(node.parent(), TsNode::parent).find(is_function);
+    let function = node.parents().find(is_function);
     let results = function.and_then(|it| it.child_by_field_name("result"));
     let Some(results) = results.filter(|it| it.kind() == "parameter_list") else {
         return Vec::new();
@@ -56,8 +55,7 @@ pub(super) fn lower_named_results(lo: &mut Lowering, node: TsNode) -> Vec<NodeId
     let span = lo.span(node);
     let mut names = Vec::new();
     for declared in Lowering::named_children(results) {
-        let mut cursor = declared.walk();
-        for name in declared.children_by_field_name("name", &mut cursor) {
+        for name in declared.children_by_field_name("name") {
             let name = lo.scoped_name(name);
             names.push(lo.var(&name, span));
         }
@@ -76,10 +74,9 @@ pub(super) fn lower_var_decl(lo: &mut Lowering, node: TsNode) -> NodeId {
             continue;
         }
         let sspan = lo.span(spec);
-        let mut cur = spec.walk();
         let names: Vec<TsNode> = spec
-            .children_by_field_name("name", &mut cur)
-            .filter(TsNode::is_named)
+            .children_by_field_name("name")
+            .filter(|node| node.is_named())
             .collect();
         let mut values = spec
             .child_by_field_name("value")

@@ -52,7 +52,8 @@ impl Walk<'_> {
         {
             return false;
         }
-        let call = std::iter::successors(node.parent(), TsNode::parent)
+        let call = node
+            .parents()
             .find(|outer| outer.kind() == "call_expression");
         let callee = call.and_then(|call| call.named_child(0));
         callee.is_some_and(|callee| {
@@ -68,7 +69,8 @@ impl Walk<'_> {
             "[Int]" => "array_literal",
             _ => return false,
         };
-        let declaration = std::iter::successors(node.parent(), TsNode::parent)
+        let declaration = node
+            .parents()
             .take(2)
             .find(|outer| outer.kind() == "property_declaration");
         let value = declaration.and_then(|outer| outer.child_by_field_name("value"));
@@ -91,7 +93,7 @@ impl Walk<'_> {
         let only_int = function.is_some_and(|open| open.signature == Signature::OnlyInt);
         match statement.kind() {
             "local_variable_declaration" | "declaration" => statement
-                .children_by_field_name("declarator", &mut statement.walk())
+                .children_by_field_name("declarator")
                 .all(|declared| {
                     let value = declared.child_by_field_name("value");
                     value.is_some_and(|value| {
@@ -115,23 +117,22 @@ impl Walk<'_> {
         let Some(value) = value.filter(|value| value.kind() == "identifier") else {
             return false;
         };
-        let method = std::iter::successors(statement.parent(), TsNode::parent)
+        let method = statement
+            .parents()
             .find(|outer| outer.kind() == "method_declaration");
         let Some(parameters) = method.and_then(|m| m.child_by_field_name("parameters")) else {
             return false;
         };
-        let found = parameters
-            .named_children(&mut parameters.walk())
-            .any(|parameter| {
-                let part = |field| parameter.child_by_field_name(field).map(|n| self.text(n));
-                part("name") == Some(self.text(value)) && part("type") == Some("int[]")
-            });
+        let found = parameters.named_children().any(|parameter| {
+            let part = |field| parameter.child_by_field_name(field).map(|n| self.text(n));
+            part("name") == Some(self.text(value)) && part("type") == Some("int[]")
+        });
         found
     }
 
     /// Rust's `let Reading { today, .. } = row;` names the type that `row` has anyway.
     fn is_destructured(&self, node: TsNode) -> bool {
-        let mut parents = self.tree.parents(node);
+        let mut parents = node.parents();
         parents.next().is_some_and(|p| p.kind() == "struct_pattern")
             && parents.next().is_some_and(|outer| {
                 outer.kind() == "let_declaration"

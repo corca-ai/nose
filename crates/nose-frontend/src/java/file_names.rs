@@ -1,7 +1,7 @@
 //! What a Java file declares, imports and assigns by name, read in one walk per file.
 
 use super::*;
-use crate::lower::flat_tree::FlatTree;
+use crate::lower::FlatTree;
 use crate::lower::NameAt;
 use std::sync::OnceLock;
 
@@ -15,17 +15,14 @@ pub(crate) struct JavaFileNames {
 impl JavaFileNames {
     /// The names of the file that holds `node`.
     pub(super) fn of<'l>(lo: &'l Lowering, node: TsNode) -> &'l Self {
-        let names = lo.java_file_names.get_or_init(|| {
-            Box::new(match lo.tree {
-                Some(tree) => Self::read(lo, tree),
-                None => Self::read(lo, &FlatTree::new(file_root(node))),
-            })
-        });
+        let names = lo
+            .java_file_names
+            .get_or_init(|| Box::new(Self::read(lo, node.tree())));
         names
     }
 
     fn read(lo: &Lowering, tree: &FlatTree) -> Self {
-        let root = tree.nodes[0];
+        let root = tree.node(0);
         let mut declared = JavaDeclaredTypes::default();
         let mut types = TypeNamesReader::new(lo, root);
         let mut assigned = Vec::new();

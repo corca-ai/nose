@@ -4,14 +4,9 @@ use super::*;
 use nose_il::Variable;
 
 impl<'a> Builder<'a> {
-    pub(super) fn valued_subtree_hash(&mut self, expr: NodeId) -> u64 {
-        let (il, interner) = (self.il, self.interner);
-        let hashes = match self.shared_valued_subtree_hashes {
-            Some(shared) => shared.get_or_init(|| valued_subtree_hashes(il, interner)),
-            None => self
-                .valued_subtree_hash
-                .get_or_insert_with(|| valued_subtree_hashes(il, interner)),
-        };
+    pub(super) fn valued_subtree_hash(&self, expr: NodeId) -> u64 {
+        let hashes = &self.node_facts().valued_subtree_hashes;
+        let hashes = hashes.get_or_init(|| valued_subtree_hashes(self.il, self.interner));
         hashes.get(expr.0 as usize).copied().unwrap_or(0)
     }
 

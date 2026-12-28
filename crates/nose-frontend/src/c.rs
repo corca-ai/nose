@@ -5,6 +5,7 @@
 //! chain; `function_definition` becomes a function unit. struct/union/enum are
 //! data definitions (not unit-ified). `*p` and `&x` peel to the operand; a cast is a tag on it.
 
+use crate::lower::TsNode;
 use crate::lower::{
     common_bin_op, first_named_non_comment, has_exact_value, is_comparison, last_named_non_comment,
     Lowering, NumberUse,
@@ -19,7 +20,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use tree_sitter::Node as TsNode;
 
 const C_INCLUDE_ALIAS_READ_LIMIT: u64 = 256 * 1024;
 

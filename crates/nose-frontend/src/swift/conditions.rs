@@ -50,13 +50,10 @@ fn lower_conditions(lo: &mut Lowering, node: TsNode, span: Span) -> NodeId {
 /// conditions carries no field; one inside a tuple pattern has the `condition` field.
 fn condition_clauses(node: TsNode) -> Vec<Vec<TsNode>> {
     let mut clauses: Vec<Vec<TsNode>> = Vec::new();
-    let mut cursor = node.walk();
-    let mut more = cursor.goto_first_child();
-    while more {
-        let child = cursor.node();
+    for child in node.children() {
         match child.kind() {
             "if" | "guard" | "while" => clauses = vec![Vec::new()],
-            "," if cursor.field_name().is_none() => clauses.push(Vec::new()),
+            "," if child.field_name().is_none() => clauses.push(Vec::new()),
             "{" | "else" if !clauses.is_empty() => break,
             kind if is_trivia(kind) => {}
             _ => {
@@ -65,7 +62,6 @@ fn condition_clauses(node: TsNode) -> Vec<Vec<TsNode>> {
                 }
             }
         }
-        more = cursor.goto_next_sibling();
     }
     clauses.retain(|clause| !clause.is_empty());
     clauses

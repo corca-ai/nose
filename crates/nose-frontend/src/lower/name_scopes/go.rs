@@ -5,7 +5,7 @@ pub(super) fn scan(scan: &mut Scan) {
     let tree = scan.tree;
     let mut package = 0;
     for at in tree.of_kinds(["package_clause", "import_spec"]) {
-        let node = tree.nodes[at];
+        let node = tree.node(at);
         if node.kind() == "package_clause" {
             package = unread_hash(package, scan.hash(node));
             continue;
@@ -79,9 +79,9 @@ fn has_twins(scan: &Scan) -> bool {
     let has_condition =
         |text: &str| text.starts_with("//go:build") || text.starts_with("// +build");
     is_for_system
-        || comments.any(|at| has_condition(scan.text(scan.tree.nodes[at])))
+        || comments.any(|at| has_condition(scan.text(scan.tree.node(at))))
         || scan.tree.of_kinds(["function_declaration"]).any(|at| {
-            let name = scan.tree.nodes[at].child_by_field_name("name");
+            let name = scan.tree.node(at).child_by_field_name("name");
             name.is_some_and(|name| scan.text(name) == "main")
         })
 }
@@ -96,13 +96,12 @@ fn define_own_names(scan: &mut Scan) {
         "type_spec",
         "type_alias",
     ]) {
-        let node = tree.nodes[at];
-        let mut around = tree.parents(node);
+        let node = tree.node(at);
+        let mut around = node.parents();
         if around.any(|it| matches!(it.kind(), "block" | "func_literal")) {
             continue;
         }
-        let mut cursor = node.walk();
-        let names: Vec<_> = node.children_by_field_name("name", &mut cursor).collect();
+        let names: Vec<_> = node.children_by_field_name("name").collect();
         for name in names {
             let own = unread_hash(file, scan.hash(name));
             let kind = match node.kind() {

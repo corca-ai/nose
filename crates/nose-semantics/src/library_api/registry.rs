@@ -2,8 +2,10 @@
 
 use super::*;
 
+mod by_hash;
 mod contract_ids;
-use contract_ids::library_api_contract_ids;
+pub use by_hash::library_api_contract_id_hash;
+pub(super) use by_hash::{library_api_callee_contract_for_hash, library_api_contract_id_from_hash};
 
 pub(super) fn library_api_contract_result_domain_for_arity(
     id: LibraryApiContractId,
@@ -62,12 +64,6 @@ pub fn admitted_library_api_result_domain_for_call_record(
         LibraryApiEvidenceStatus::Admitted
     )
     .then_some(domain)
-}
-
-pub(super) fn library_api_contract_id_from_hash(hash: u64) -> Option<LibraryApiContractId> {
-    library_api_contract_ids()
-        .into_iter()
-        .find(|id| library_api_contract_id_hash(*id) == hash)
 }
 
 pub(crate) fn admitted_library_api_near_operation_for_call_record(
@@ -135,16 +131,6 @@ pub(super) fn library_api_record_admitted_for_current_shape(
         library_api_contract_evidence_for_call(il, interner, call, id, callee, arity as usize),
         LibraryApiEvidenceStatus::Admitted
     )
-}
-
-pub(super) fn library_api_callee_contract_for_hash(
-    lang: Lang,
-    id: LibraryApiContractId,
-    hash: u64,
-) -> Option<LibraryApiCalleeContract> {
-    library_api_callee_contracts_for_id(lang, id)
-        .into_iter()
-        .find(|callee| library_api_callee_contract_hash(*callee) == hash)
 }
 
 fn library_api_callee_contracts_for_id(

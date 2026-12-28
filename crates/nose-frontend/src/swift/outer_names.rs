@@ -29,9 +29,8 @@ pub(super) fn name_use(source: &[u8], node: TsNode, child: TsNode, field: Option
 
 /// The `name` and `label` of the pattern `.name(label: x)`.
 fn names_case_or_label(pattern: TsNode, name: TsNode) -> bool {
-    let mut cursor = pattern.walk();
     let mut before = "";
-    let mut children = pattern.children(&mut cursor);
+    let mut children = pattern.children();
     while let Some(child) = children.next() {
         if child.id() == name.id() {
             return before == "." || children.next().is_some_and(|next| next.kind() == ":");
@@ -81,9 +80,8 @@ pub(super) fn declared_scope(path: &[TsNode], name: TsNode) -> Option<Scope> {
 
 /// The end of the comma-separated part of `node` that holds `name`.
 fn clause_end(node: TsNode, name: TsNode) -> usize {
-    let mut cursor = node.walk();
     let end = node
-        .children(&mut cursor)
+        .children()
         .find(|child| {
             child.start_byte() > name.start_byte() && matches!(child.kind(), "," | "{" | "else")
         })

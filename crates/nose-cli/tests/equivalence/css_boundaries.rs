@@ -169,6 +169,10 @@ fn value_tokens_keep_what_the_browser_reads() {
             ("src: url('\"x\"')", "src: url(\"x\")"),
             ("@apply px-4 py-2", "@apply hidden absolute"),
             ("@apply a; @apply b", "@apply b"),
+            (
+                "tab-size: --value(--t-*); tab-size: --value(integer)",
+                "tab-size: --value(integer)",
+            ),
             ("flex: 1 0px", "flex: 1 0"),
             ("--Foo: 1", "--foo: 1"),
             ("animation-name: Tan", "animation-name: tan"),

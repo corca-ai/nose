@@ -3,10 +3,10 @@ use super::declarations::{is_const_lexical_declaration, object_pattern_projectio
 use super::shadowing::js_binding_shadows_at;
 use super::syntax::static_string_key;
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{
     stable_symbol_hash, EvidenceAnchor, EvidenceKind, NodeKind, Span, SymbolEvidenceKind,
 };
-use tree_sitter::Node as TsNode;
 
 pub(super) fn record_commonjs_node_timers_promise_import_bindings(
     lo: &mut Lowering,

@@ -12,8 +12,7 @@
 //! exactly why "the file parsed" proves nothing — §CA), and any named leaf
 //! outside a declaration/comment poisons its lines as code.
 
-use crate::lower::{grammar, is_trivia, parse};
-use tree_sitter::Node;
+use crate::lower::{grammar, is_trivia, parse, TsNode};
 
 /// Per-line classification of one source file, 1-based and inclusive.
 pub struct DeclarationFacts {
@@ -28,16 +27,8 @@ pub struct DeclarationFacts {
 }
 
 impl DeclarationFacts {
-    fn mark(ranges: &mut Vec<(u32, u32)>, node: Node) {
-        let start = node.start_position().row as u32 + 1;
-        let end_pos = node.end_position();
-        // A node whose text ends in a newline "ends" at column 0 of the NEXT
-        // row; counting that row would over-claim the following line.
-        let mut end = end_pos.row as u32 + 1;
-        if end_pos.column == 0 && end > start {
-            end -= 1;
-        }
-        ranges.push((start, end));
+    fn mark(ranges: &mut Vec<(u32, u32)>, node: TsNode) {
+        ranges.push(node.lines());
     }
 
     fn covers(ranges: &[(u32, u32)], line: u32) -> bool {
@@ -132,7 +123,7 @@ pub fn declaration_facts(ext: &str, src: &str) -> Option<DeclarationFacts> {
     Some(facts)
 }
 
-fn walk(node: Node, key: u16, src: &[u8], facts: &mut DeclarationFacts) {
+fn walk(node: TsNode, key: u16, src: &[u8], facts: &mut DeclarationFacts) {
     if is_trivia(node.kind()) {
         DeclarationFacts::mark(&mut facts.comment, node);
         return;
@@ -148,13 +139,12 @@ fn walk(node: Node, key: u16, src: &[u8], facts: &mut DeclarationFacts) {
         }
         return;
     }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
+    for child in node.named_children() {
         walk(child, key, src, facts);
     }
 }
 
-fn is_declaration(node: Node, key: u16, src: &[u8]) -> bool {
+fn is_declaration(node: TsNode, key: u16, src: &[u8]) -> bool {
     let kind = node.kind();
     match key {
         grammar::PYTHON => matches!(
@@ -173,9 +163,8 @@ fn is_declaration(node: Node, key: u16, src: &[u8]) -> bool {
             // onto the import's line undetected (coevo S4-C1) — the binding
             // pattern must therefore be call-free.
             "lexical_declaration" | "variable_declaration" => {
-                let mut cursor = node.walk();
-                let declarators: Vec<Node> = node
-                    .named_children(&mut cursor)
+                let declarators: Vec<TsNode> = node
+                    .named_children()
                     .filter(|n| n.kind() == "variable_declarator")
                     .collect();
                 declarators.len() == 1
@@ -225,7 +214,7 @@ fn is_declaration(node: Node, key: u16, src: &[u8]) -> bool {
 /// expression, a defined function body)? Used to reject call-shaped
 /// declaration entries whose binding target smuggles execution — the
 /// early-return mark would otherwise skip the subtree. Bounded DAG walk.
-fn subtree_executes(node: Node) -> bool {
+fn subtree_executes(node: TsNode) -> bool {
     const EXECUTES: &[&str] = &[
         "call_expression",
         "call",
@@ -239,13 +228,12 @@ fn subtree_executes(node: Node) -> bool {
     if EXECUTES.contains(&node.kind()) {
         return true;
     }
-    let mut cursor = node.walk();
-    let children: Vec<Node> = node.named_children(&mut cursor).collect();
+    let children: Vec<TsNode> = node.named_children().collect();
     children.into_iter().any(subtree_executes)
 }
 
 /// `require('lit')` / `require("lit")` with exactly one plain string argument.
-fn is_require_call(node: Node, src: &[u8]) -> bool {
+fn is_require_call(node: TsNode, src: &[u8]) -> bool {
     node.kind() == "call_expression"
         && node
             .child_by_field_name("function")
@@ -256,18 +244,17 @@ fn is_require_call(node: Node, src: &[u8]) -> bool {
 
 /// The node's argument list holds exactly one plain string (no interpolation,
 /// no expressions riding along).
-fn lone_string_arguments(node: Node, list_kind: &str) -> bool {
+fn lone_string_arguments(node: TsNode, list_kind: &str) -> bool {
     let Some(args) = node
         .child_by_field_name("arguments")
         .filter(|args| args.kind() == list_kind || list_kind == "arguments")
     else {
         return false;
     };
-    let mut cursor = args.walk();
-    let named: Vec<Node> = args.named_children(&mut cursor).collect();
+    let named: Vec<TsNode> = args.named_children().collect();
     named.len() == 1
         && named[0].kind() == "string"
-        && named[0].named_children(&mut named[0].walk()).all(|part| {
+        && named[0].named_children().all(|part| {
             matches!(
                 part.kind(),
                 "string_content" | "string_fragment" | "string_start" | "string_end"

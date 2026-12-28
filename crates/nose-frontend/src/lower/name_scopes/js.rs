@@ -28,9 +28,9 @@ pub(super) fn scan(scan: &mut Scan) {
         "update_expression",
     ];
     for at in tree.of_kinds(kinds) {
-        let node = tree.nodes[at];
+        let node = tree.node(at);
         let name = node.child_by_field_name("name");
-        let mut around = tree.parents(node);
+        let mut around = node.parents();
         let is_change = name.is_none() && node.kind() != "import_statement";
         // An assignment in a function may be one to a variable of the file.
         if !is_change && around.any(|it| FUNCTIONS.contains(&it.kind())) {

@@ -255,7 +255,8 @@ nose finds more in this release, and its `exact` is stricter. The same code give
   closure, or an `&x` argument in C, Go, Rust and Swift.
 - Fix exact matches between JSX, Vue, Svelte or HTML fragments that differ in a condition, loop
   source, component name or rendered whitespace, and between CSS rules that differ in `!important`,
-  the order of overlapping properties, nested rules, at-rules, commas, strings or `@apply`.
+  the order of overlapping properties, nested rules, at-rules, commas, strings, `@apply` or an
+  earlier Tailwind `--value(..)` declaration.
 - C: keep stores to globals and `static` locals, and calls of functions known only by a prototype;
   functions that differ there no longer match exactly. In C, Go, JavaScript and TypeScript, a
   variable declared in a block no longer hides a store to an outer variable of the same name.
@@ -321,6 +322,9 @@ nose finds more in this release, and its `exact` is stricter. The same code give
   RUSTSEC-2026-0650 and RUSTSEC-2026-0659. The previous `serde` release was withdrawn.
 - Projects with large generated pages, such as API documentation in HTML, take less time to rank and
   score. The results are the same.
+- Read each syntax tree once into a compact list, and build the tables of library functions once per
+  run. Seven projects take about 20 % fewer CPU instructions than with
+  0.22.1, although more is compared. The results are the same.
 - Analyze projects with less work, above all large Java projects: `near` gives up a pair as soon as
   it cannot reach the threshold, each file is walked once for most checks, surfaces are
   classified once, and to find runs of JS and TS imports only the start of a file is parsed again.

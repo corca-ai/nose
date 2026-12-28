@@ -1,9 +1,8 @@
 use super::expressions::lower_expr;
 use super::globals::{lower_callee_expr, lower_constructor_expr, lower_own_property_guard_call};
+use crate::lower::TsNode;
 use crate::lower::{first_named_non_comment, Lowering};
-use crate::tree_sitter_ext::child_at;
 use nose_il::{NodeId, NodeKind, Payload, SourceCallKind, SourceFactKind, Span};
-use tree_sitter::Node as TsNode;
 
 pub(super) fn lower_call(lo: &mut Lowering, node: TsNode) -> NodeId {
     if let Some(guard) = lower_own_property_guard_call(lo, node) {
@@ -102,8 +101,8 @@ pub(super) fn lower_chain_base(
     base: TsNode,
     lowered: NodeId,
 ) -> NodeId {
-    let optional = (0..access.child_count())
-        .filter_map(|index| child_at(access, index))
+    let optional = access
+        .children()
         .find(|child| child.kind() == "optional_chain" || child.kind() == "?.");
     if let Some(optional) = optional {
         let mut span = lo.span(base);

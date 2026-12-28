@@ -3,11 +3,11 @@ use super::expressions::lower_expr;
 use super::shadowing::js_binding_shadows_at;
 use super::syntax::compact_js_expr;
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{
     stable_symbol_hash, EvidenceAnchor, EvidenceKind, GuardEvidenceKind, NodeId, NodeKind, Payload,
 };
 use nose_semantics::{qualified_global_symbol_contract, static_global_symbol_contract};
-use tree_sitter::Node as TsNode;
 
 pub(super) fn lower_own_property_guard_call(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
     let callee = node.child_by_field_name("function")?;

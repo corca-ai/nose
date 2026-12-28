@@ -4,7 +4,6 @@
 //! outlives the function. As a plain variable it would be renamed together with the locals, and
 //! then dropped as unused.
 
-use super::flat_tree::FlatTree;
 use super::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::Range;
@@ -171,25 +170,15 @@ fn name_uses(
     may_bind: impl Fn(&str) -> bool,
     name_use: impl Fn(TsNode, TsNode, Option<&str>) -> NameUse,
 ) -> Vec<NameAt> {
-    let own;
-    let whole = lo.tree;
-    let whole = whole.and_then(|tree| Some((tree, tree.position(function)?)));
-    let (tree, root) = match whole {
-        Some(whole) => whole,
-        None => {
-            own = FlatTree::new(function);
-            (&own, 0)
-        }
-    };
-    let grammar = function.language();
+    let tree = function.tree();
     // By the number of a kind. To spell the kind of each node is what the scan would spend its
     // time on.
     let mut may_bind_in: Vec<Option<bool>> = Vec::new();
     let mut uses = Vec::new();
-    for at in tree.named_in(root) {
-        let (item, child) = (tree.items[at], tree.nodes[at]);
+    for at in tree.named_in(function.id()) {
+        let (item, child) = (tree.items[at], tree.node(at));
         let above = item.parent as usize;
-        let (kind, parent) = (tree.items[above].kind as usize, tree.nodes[above]);
+        let (kind, parent) = (tree.items[above].kind as usize, tree.node(above));
         if may_bind_in.len() <= kind {
             may_bind_in.resize(kind + 1, None);
         }
@@ -197,7 +186,7 @@ fn name_uses(
             continue;
         }
         let start = item.start_byte as usize;
-        let declared = match name_use(parent, child, grammar.field_name_for_id(item.field)) {
+        let declared = match name_use(parent, child, child.field_name()) {
             NameUse::Other => continue,
             NameUse::Assigned => None,
             NameUse::Declared => Some(0..usize::MAX),

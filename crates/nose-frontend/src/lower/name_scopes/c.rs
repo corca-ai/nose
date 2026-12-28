@@ -18,8 +18,8 @@ pub(super) fn scan(scan: &mut Scan) {
         "enumerator",
     ];
     for at in tree.of_kinds(kinds) {
-        let node = tree.nodes[at];
-        let mut around = tree.parents(node);
+        let node = tree.node(at);
+        let mut around = node.parents();
         let is_local = around.any(|it| it.kind() == "compound_statement");
         match node.kind() {
             "preproc_include" => {
@@ -59,8 +59,7 @@ pub(super) fn scan(scan: &mut Scan) {
             }
             _ if is_local => {}
             _ => {
-                let mut cursor = node.walk();
-                for part in node.children_by_field_name("declarator", &mut cursor) {
+                for part in node.children_by_field_name("declarator") {
                     if let Some((name, false)) = declared(part) {
                         scan.define(0, name, DefinitionKind::Unknown);
                     }

@@ -37,11 +37,11 @@ pub(super) fn record_name_scopes(il: &mut Il, tree: &FlatTree, src: &[u8]) {
     };
     scan(&mut scopes);
     let found = scopes.finish();
-    il.edit().name_scopes = found;
+    *il.remarks_mut().name_scopes = found;
 }
 
-struct Scan<'a, 't> {
-    tree: &'a FlatTree<'t>,
+struct Scan<'a> {
+    tree: &'a FlatTree,
     src: &'a [u8],
     path: &'a str,
     /// In the order of the source.
@@ -50,7 +50,7 @@ struct Scan<'a, 't> {
     types: FxHashMap<(usize, u64), u64>,
 }
 
-impl<'a, 't> Scan<'a, 't> {
+impl<'a> Scan<'a> {
     fn text(&self, node: TsNode) -> &'a str {
         let src: &'a [u8] = self.src;
         std::str::from_utf8(&src[node.byte_range()]).unwrap_or("")
@@ -123,8 +123,7 @@ impl<'a, 't> Scan<'a, 't> {
 }
 
 fn child_of_kind<'t>(node: TsNode<'t>, kinds: &[&str]) -> Option<TsNode<'t>> {
-    let children = (0..node.child_count() as u32).filter_map(|at| node.child(at));
-    children.into_iter().find(|it| kinds.contains(&it.kind()))
+    node.children().find(|it| kinds.contains(&it.kind()))
 }
 
 /// Whether the modifiers before a declaration have one of these words.
@@ -142,11 +141,11 @@ fn hash_words(text: &str) -> u64 {
 
 /// Whether the value is written out: no name, no call.
 fn is_literal(node: TsNode) -> bool {
-    node.child_count() == 0 && !node.kind().contains("identifier")
+    node.is_leaf() && !node.kind().contains("identifier")
         || node.kind().contains("string")
         || node.kind() == "character_literal"
         || matches!(node.kind(), "unary_expression" | "prefix_expression")
             && node
                 .named_child(0)
-                .is_some_and(|inner| inner.child_count() == 0 && is_literal(inner))
+                .is_some_and(|inner| inner.is_leaf() && is_literal(inner))
 }

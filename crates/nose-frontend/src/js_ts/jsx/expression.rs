@@ -3,7 +3,7 @@
 
 use crate::html::text::{must_stay_apart, repeat_header, squeeze_markup};
 use crate::lower::Lowering;
-use tree_sitter::Node as TsNode;
+use crate::lower::TsNode;
 
 /// One rendered part of an expression.
 pub(super) enum Part<'t> {
@@ -80,11 +80,7 @@ fn repeat<'t>(lo: &Lowering, call: TsNode<'t>) -> Option<Vec<Part<'t>>> {
     }
     let element = Some(without_parentheses(body)).filter(|body| is_markup(*body))?;
     let mut iterable = plain(lo, callee.child_by_field_name("object")?)?;
-    let mut links = callee.walk();
-    if callee
-        .children(&mut links)
-        .any(|c| c.kind() == "optional_chain")
-    {
+    if callee.children().any(|c| c.kind() == "optional_chain") {
         iterable.push('?');
     }
     let binding = callback
@@ -212,10 +208,10 @@ impl<'a, 'l, 't> Speller<'a, 'l, 't> {
                 let name = self.sole_name(node).unwrap_or_default();
                 self.token(name);
             }
-            _ if node.child_count() == 0 => self.token(self.lo.text(node)),
+            _ if node.is_leaf() => self.token(self.lo.text(node)),
             kind => {
                 let is_block = kind == "statement_block";
-                for child in node.children(&mut node.walk()) {
+                for child in node.children() {
                     self.walk(child);
                     // A line break may be all that ends a statement.
                     if is_block && child.is_named() && !self.out.ends_with([';', '}']) {

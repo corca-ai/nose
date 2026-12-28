@@ -1,15 +1,20 @@
 use super::shadowing::js_binding_shadows_at;
 use super::syntax::{compact_js_expr, simple_js_ident, strip_outer_parens_owned};
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{
     stable_symbol_hash, EvidenceAnchor, EvidenceKind, GuardEvidenceKind, JsRecordGuardComparison,
     JsRecordGuardNullCheck, NodeId, NodeKind, Payload, SymbolEvidenceKind,
 };
 use nose_semantics::{js_array_is_array_contract, js_boolean_coercion_contract};
-use tree_sitter::Node as TsNode;
 
 pub(super) fn lower_record_shape_guard(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
-    let text = compact_js_expr(lo.text(node));
+    // One clause asks `Array.isArray`. Every level of a long `a && b && ...` comes here.
+    let source = lo.text(node);
+    if !source.contains("isArray") {
+        return None;
+    }
+    let text = compact_js_expr(source);
     let clauses: Vec<String> = text
         .split("&&")
         .map(strip_outer_parens_owned)

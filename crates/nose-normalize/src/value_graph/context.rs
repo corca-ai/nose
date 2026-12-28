@@ -1,6 +1,7 @@
 //! File-level value-graph context and immutable module seeding.
 
 use super::inline::InlineCandidate;
+use super::inside::NodeFacts;
 use super::*;
 use nose_il::UnitKind;
 
@@ -25,22 +26,20 @@ pub struct ValueFingerprintContext {
     /// with the same setting. Keep that second registry lazy because most files never
     /// need a change witness.
     witness_inline_candidates: OnceLock<Vec<InlineCandidate>>,
-    subtree_hashes: OnceLock<Vec<u64>>,
-    valued_subtree_hashes: OnceLock<Vec<u64>>,
+    facts: NodeFacts,
 }
 
 impl ValueFingerprintContext {
     pub fn new(il: &Il, interner: &Interner) -> Self {
         let module = ModuleSeedContext::new(il, interner);
-        let subtree_hashes = OnceLock::new();
-        let valued_subtree_hashes = OnceLock::new();
+        let facts = NodeFacts::default();
         let (function_bindings, inline_candidates) = {
             let mut b = Builder::new_with_local_scope_nodes(
                 il,
                 interner,
                 Cow::Borrowed(&module.local_scope),
             )
-            .with_shared_subtree_hashes(&subtree_hashes, &valued_subtree_hashes);
+            .with_shared_facts(&facts);
             b.seed_module_value_bindings_from_context(&module, None);
             (
                 b.collect_function_binding_hashes(),
@@ -52,8 +51,7 @@ impl ValueFingerprintContext {
             function_bindings,
             inline_candidates,
             witness_inline_candidates: OnceLock::new(),
-            subtree_hashes,
-            valued_subtree_hashes,
+            facts,
         }
     }
 }
@@ -193,7 +191,7 @@ impl ValueFingerprintContext {
                 interner,
                 Cow::Borrowed(&self.module.local_scope),
             )
-            .with_shared_subtree_hashes(&self.subtree_hashes, &self.valued_subtree_hashes);
+            .with_shared_facts(&self.facts);
             b.await_transparent = false;
             b.seed_module_value_bindings_from_context(&self.module, None);
             b.collect_inline_candidates()
@@ -223,16 +221,11 @@ impl<'a> Builder<'a> {
             interner,
             Cow::Borrowed(&context.module.local_scope),
         )
-        .with_shared_subtree_hashes(&context.subtree_hashes, &context.valued_subtree_hashes)
+        .with_shared_facts(&context.facts)
     }
 
-    pub(super) fn with_shared_subtree_hashes(
-        mut self,
-        hashes: &'a OnceLock<Vec<u64>>,
-        valued: &'a OnceLock<Vec<u64>>,
-    ) -> Self {
-        self.shared_subtree_hashes = Some(hashes);
-        self.shared_valued_subtree_hashes = Some(valued);
+    fn with_shared_facts(mut self, facts: &'a NodeFacts) -> Self {
+        self.shared_facts = Some(facts);
         self
     }
 }

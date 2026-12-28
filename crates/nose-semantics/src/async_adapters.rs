@@ -7,13 +7,13 @@ pub enum AsyncReceiverContract {
     ExactPromiseLike,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PromiseFactoryKind {
     Resolve,
     Reject,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PromiseAggregateKind {
     All,
     AllSettled,

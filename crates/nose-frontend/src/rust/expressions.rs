@@ -1,6 +1,5 @@
 use super::*;
 use crate::lower::last_named_non_comment;
-use crate::tree_sitter_ext::child_at;
 
 /// `x as u8` converts the value: it truncates, wraps, rounds or sign-extends.
 fn lower_cast(lo: &mut Lowering, node: TsNode) -> NodeId {
@@ -437,8 +436,7 @@ pub(super) fn lower_closure(lo: &mut Lowering, node: TsNode) -> NodeId {
     }
 }
 fn rust_closure_has_async_modifier(node: TsNode) -> bool {
-    (0..node.child_count())
-        .any(|index| child_at(node, index).is_some_and(|child| child.kind() == "async"))
+    node.children().any(|child| child.kind() == "async")
 }
 pub(super) fn lower_negative_literal(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);

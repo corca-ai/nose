@@ -164,9 +164,8 @@ fn for_clause(
     mut lower: impl FnMut(&mut Lowering, TsNode) -> Option<NodeId>,
 ) -> NodeId {
     let span = lo.span(node);
-    let mut cursor = node.walk();
     let parts: Vec<TsNode> = node
-        .children_by_field_name(field, &mut cursor)
+        .children_by_field_name(field)
         .filter(|part| part.is_named() && !is_comment(*part))
         .collect();
     let lowered: Vec<NodeId> = parts.into_iter().filter_map(|p| lower(lo, p)).collect();

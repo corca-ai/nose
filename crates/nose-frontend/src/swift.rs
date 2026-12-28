@@ -7,6 +7,7 @@
 //! `try` and `await` stay source-backed protocol boundaries until semantic
 //! contracts can prove those effects are erasable.
 
+use crate::lower::TsNode;
 use crate::lower::{common_bin_op, is_trivia, Lowering};
 use nose_il::{
     stable_symbol_hash, Builtin, EvidenceAnchor, EvidenceKind, FileId, Il, Interner, Lang,
@@ -19,7 +20,6 @@ use nose_semantics::{
     SWIFT_DICTIONARY_DEFAULT_SUBSCRIPT_BARRIER_MARKER, SWIFT_FLAT_MAP_DISPATCH_BARRIER_MARKER,
     SWIFT_NIL_LITERAL_CONFORMANCE_MARKER, SWIFT_NIL_LITERAL_PROOF_BARRIER_MARKER,
 };
-use tree_sitter::Node as TsNode;
 
 mod calls;
 mod conditions;

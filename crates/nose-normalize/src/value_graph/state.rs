@@ -370,19 +370,10 @@ impl<'a> Builder<'a> {
     /// Content hash of an IL subtree (surface kind + payload + children), cached for the
     /// whole graph. Used to key unlowered constructs by *what they are* rather than by
     /// position — so two behaviorally-different `Raw` nodes stay DISTINCT.
-    pub(super) fn subtree_hash(&mut self, expr: NodeId) -> u64 {
-        if let Some(shared) = self.shared_subtree_hashes {
-            return shared
-                .get_or_init(|| crate::subtree_hashes(self.il, self.interner))
-                .get(expr.0 as usize)
-                .copied()
-                .unwrap_or(0);
-        }
-        self.subtree_hash
-            .get_or_insert_with(|| crate::subtree_hashes(self.il, self.interner))
-            .get(expr.0 as usize)
-            .copied()
-            .unwrap_or(0)
+    pub(super) fn subtree_hash(&self, expr: NodeId) -> u64 {
+        let hashes = &self.node_facts().subtree_hashes;
+        let hashes = hashes.get_or_init(|| crate::subtree_hashes(self.il, self.interner));
+        hashes.get(expr.0 as usize).copied().unwrap_or(0)
     }
 
     pub(super) fn admitted_builtin_call(&self, node: NodeId, builtin: Builtin) -> bool {

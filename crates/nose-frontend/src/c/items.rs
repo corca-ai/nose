@@ -289,9 +289,7 @@ pub(super) fn lower_decl(lo: &mut Lowering, node: TsNode) -> NodeId {
     }
     let is_static = in_function && has_specifier(lo.src, node, "static");
     // Not the type, which can be a plain name as well.
-    let declarators: Vec<TsNode> = node
-        .children_by_field_name("declarator", &mut node.walk())
-        .collect();
+    let declarators: Vec<TsNode> = node.children_by_field_name("declarator").collect();
     for d in declarators {
         let (name, value) = match d.kind() {
             "init_declarator" => (

@@ -188,11 +188,15 @@ fn java_declared_type(lo: &Lowering, declared: &JavaDeclaredTypes, node: TsNode)
     };
     let nearest = nearest(names.get(&lo.sym(lo.text(name)))?, node.start_byte())?;
     let ty = nearest.ty.as_ref()?;
-    let root = file_root(node);
     let spelling = |bytes: &Range<usize>| {
-        let written = root.descendant_for_byte_range(bytes.start, bytes.end);
-        let written = written.filter(|written| written.byte_range() == *bytes);
-        written.map_or(String::new(), |written| lo.type_spelling(written))
+        let written = node
+            .tree()
+            .root_node()
+            .descendant_for_byte_range(bytes.start, bytes.end);
+        match written.byte_range() == *bytes {
+            true => lo.type_spelling(written),
+            false => String::new(),
+        }
     };
     let mut spelled = spelling(&ty.bytes);
     if ty.is_variadic {

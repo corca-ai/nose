@@ -457,8 +457,7 @@ pub(super) fn java_node_has_method_body(node: TsNode) -> bool {
 }
 
 fn java_members_have_method_body(container: TsNode) -> bool {
-    let mut cursor = container.walk();
-    let found = container.named_children(&mut cursor).any(|member| {
+    let found = container.named_children().any(|member| {
         match member.kind() {
             "method_declaration" | "constructor_declaration" => {
                 member.child_by_field_name("body").is_some()
@@ -482,16 +481,14 @@ fn java_node_behavior(node: TsNode) -> (bool, bool) {
     let Some(body) = node.child_by_field_name("body") else {
         return (false, false);
     };
-    let mut body_cursor = body.walk();
-    for member in body.named_children(&mut body_cursor) {
+    for member in body.named_children() {
         match member.kind() {
             "method_declaration" | "constructor_declaration" => {
                 has_method_body |= member.child_by_field_name("body").is_some();
             }
             "constant_declaration" => {
-                let mut declaration_cursor = member.walk();
                 has_runtime_initializer |= member
-                    .named_children(&mut declaration_cursor)
+                    .named_children()
                     .filter(|child| child.kind() == "variable_declarator")
                     .any(|declarator| declarator.child_by_field_name("value").is_some());
             }
@@ -555,8 +552,7 @@ fn is_private_or_final(source: &[u8], field: TsNode) -> bool {
     let children = Lowering::named_children(field);
     let modifiers = children.iter().find(|child| child.kind() == "modifiers");
     modifiers.is_some_and(|modifiers| {
-        let mut cursor = modifiers.walk();
-        let mut words = modifiers.children(&mut cursor);
+        let mut words = modifiers.children();
         words.any(|word| matches!(word.utf8_text(source), Ok("private" | "final")))
     })
 }

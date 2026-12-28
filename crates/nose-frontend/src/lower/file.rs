@@ -1,4 +1,3 @@
-use super::flat_tree::FlatTree;
 use super::global_names::record_global_names;
 use super::import_bases::record_import_bases;
 use super::library_api_post_lower::record_post_lower_library_api_evidence;
@@ -65,9 +64,8 @@ pub(crate) fn lower_file_with_setup(
     let root = tree.root_node();
     // A rule or an element is compared by its declarations; its selector is left out on purpose,
     // so no pass has to look for source that the IL lacks.
-    let flat = (!matches!(lang, Lang::Css | Lang::Html)).then(|| FlatTree::new(root));
+    let is_declarative = matches!(lang, Lang::Css | Lang::Html);
     let mut lo = Lowering::new(file, src, lang, interner);
-    lo.tree = flat.as_ref();
     setup(&mut lo);
     let module = lower_root(&mut lo, root);
     let meta = FileMeta {
@@ -84,13 +82,13 @@ pub(crate) fn lower_file_with_setup(
     record_post_lower_bound_order_guard_evidence(&mut il, interner);
     record_post_lower_library_api_evidence(&mut il, interner);
     record_suppressed_units(&mut il, root, src);
-    if let Some(flat) = &flat {
-        record_unread_source(&mut il, flat, src, interner, &aliases);
+    if !is_declarative {
+        record_unread_source(&mut il, &tree, src, interner, &aliases);
         show_locals_named_in_text(&mut il, interner);
-        record_global_names(&mut il, flat, src);
-        record_import_bases(&mut il, flat, src);
-        record_python_binding(&mut il, flat, src);
-        record_name_scopes(&mut il, flat, src);
+        record_global_names(&mut il, &tree, src);
+        record_import_bases(&mut il, &tree, src);
+        record_python_binding(&mut il, &tree, src);
+        record_name_scopes(&mut il, &tree, src);
     }
     Ok(il)
 }

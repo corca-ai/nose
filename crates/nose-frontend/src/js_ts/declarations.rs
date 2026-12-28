@@ -3,15 +3,14 @@ use super::node_timers::record_commonjs_node_timers_promise_import_bindings;
 use super::outer_names::with_outer_names;
 use super::syntax::static_string_key;
 use super::{lower_block, lower_stmt};
+use crate::lower::TsNode;
 use crate::lower::{first_named_non_comment, is_trivia, last_named_non_comment, Lowering};
-use crate::tree_sitter_ext::child_at;
 use nose_il::{
     LitClass, NodeId, NodeKind, Payload, RegionKind, SourceBindingKind, SourceFactKind,
     SourceGranularity, SourceProtocolKind, Span, UnitBodyKind, UnitDomain, UnitDomains,
     UnitEvidenceFlag, UnitKind, UnitOrigin, UnitSubkind,
 };
 use std::borrow::Cow;
-use tree_sitter::Node as TsNode;
 
 pub(super) fn lower_func(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
     with_outer_names(lo, node, |lo| {
@@ -280,7 +279,8 @@ fn lower_destructured_params(lo: &mut Lowering, function: TsNode) -> Vec<NodeId>
 
 fn lower_param(lo: &mut Lowering, param: TsNode, out: &mut Vec<NodeId>) {
     let span = lo.span(param);
-    let function = std::iter::successors(param.parent(), |node| node.parent())
+    let function = param
+        .parents()
         .take(2)
         .find(|node| node.child_by_field_name("parameters").is_some());
     let taken_apart = function
@@ -497,9 +497,7 @@ fn static_property_key(lo: &Lowering, node: TsNode) -> Option<String> {
 }
 
 pub(super) fn is_const_lexical_declaration(node: TsNode) -> bool {
-    node.kind() == "lexical_declaration"
-        && (0..node.child_count())
-            .any(|index| child_at(node, index).is_some_and(|child| child.kind() == "const"))
+    node.kind() == "lexical_declaration" && node.children().any(|child| child.kind() == "const")
 }
 
 fn is_func_value(kind: &str) -> bool {

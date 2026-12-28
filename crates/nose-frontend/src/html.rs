@@ -27,12 +27,12 @@ use self::text::{
 };
 use crate::css::add_declaration;
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{
     FileId, Il, Interner, Lang, NodeId, NodeKind, Payload, RegionKind, SourceGranularity, Span,
     Symbol, UnitBodyKind, UnitContainerKind, UnitDomain, UnitDomains, UnitEvidenceFlag, UnitKind,
     UnitOrigin, UnitSubkind,
 };
-use tree_sitter::Node as TsNode;
 
 pub(crate) fn lower(
     file: FileId,
@@ -70,7 +70,7 @@ fn lower_document(lo: &mut Lowering, root: TsNode, container_kind: UnitContainer
         container_kind,
         span,
     };
-    let nodes = root.named_children(&mut root.walk()).collect::<Vec<_>>();
+    let nodes = root.named_children().collect::<Vec<_>>();
     let kids = lower_content(lo, &nodes, 0, lo.src.len(), context);
     lo.add(NodeKind::Module, Payload::None, span, &kids)
 }
@@ -141,7 +141,7 @@ fn lower_element(
     let mut controls = Vec::new();
     let mut content = Vec::new();
     let (mut from, mut to) = (node.end_byte(), node.end_byte());
-    for c in node.named_children(&mut node.walk()) {
+    for c in node.named_children() {
         match c.kind() {
             "start_tag" | "self_closing_tag" => {
                 let lowered = lower_tag(lo, c, container_kind);

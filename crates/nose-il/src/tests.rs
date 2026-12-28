@@ -476,7 +476,7 @@ fn builtin_evidence_emitter_keeps_legacy_wire_name() {
 }
 
 /// `clear()` + re-push rewrites the indexed prefix without shrinking below
-/// the indexed length — the staleness sentinel must trigger a rebuild, not
+/// the indexed length — the edit must drop the index, not
 /// serve buckets for records that no longer exist.
 #[test]
 fn evidence_index_survives_clear_and_repush() {

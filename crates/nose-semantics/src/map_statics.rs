@@ -2,7 +2,7 @@
 
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum MapKeyViewKind {
     Collection,
     Iterator,
@@ -334,7 +334,7 @@ pub fn regex_test_contract(
     library_regex_test_contract(lang, method, arg_count).map(|contract| contract.result)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum StaticIndexMembershipKind {
     IndexOf,
     FindIndex,
@@ -375,7 +375,7 @@ pub fn static_index_membership_contract(
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ImportedNamespaceFunctionSemantic {
     ProductReduction { op: Op, identity: u32 },
 }

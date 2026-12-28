@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) fn scan(scan: &mut Scan) {
     let tree = scan.tree;
+    let is_program = tree.node(0).kind() == "program";
     for at in tree.of_kinds([
         "class",
         "module",
@@ -11,13 +12,12 @@ pub(super) fn scan(scan: &mut Scan) {
         "operator_assignment",
         "call",
     ]) {
-        let node = tree.nodes[at];
-        let around = scan.scope_around(node);
+        let node = tree.node(at);
         match node.kind() {
-            "class" | "module" => open(scan, node, around),
+            "class" | "module" => open(scan, node, scan.scope_around(node)),
             "method" => {
                 // A method of the file is one of every object in the program.
-                let is_of_file = node.parent().is_some_and(|it| it.kind() == "program");
+                let is_of_file = is_program && tree.items[at].parent == 0;
                 let name = node.child_by_field_name("name").filter(|_| is_of_file);
                 let kind = DefinitionKind::Function(node.start_byte() as u32);
                 name.into_iter().for_each(|name| scan.define(0, name, kind));
@@ -27,10 +27,15 @@ pub(super) fn scan(scan: &mut Scan) {
                     let value = node.child_by_field_name("right");
                     let is_first = node.kind() == "assignment";
                     let value = value.filter(|&value| is_first && is_fixed(scan, value));
-                    define_constants(scan, around, left, value);
+                    define_constants(scan, scan.scope_around(node), left, value);
                 }
             }
-            _ => call(scan, node, around),
+            _ if node.child_by_field_name("receiver").is_none() => {
+                let method = node.child_by_field_name("method");
+                let method = method.map_or("", |method| scan.text(method));
+                call(scan, node, method);
+            }
+            _ => {}
         }
     }
 }
@@ -53,18 +58,17 @@ fn open(scan: &mut Scan, node: TsNode, around: usize) {
 }
 
 /// `include A` gives a class the constants of `A`, and `using A` changes any method.
-fn call(scan: &mut Scan, node: TsNode, around: usize) {
-    let is_own = node.child_by_field_name("receiver").is_none();
-    let method = node.child_by_field_name("method").filter(|_| is_own);
-    match method.map(|method| scan.text(method)) {
-        Some("include" | "prepend") => {
+fn call(scan: &mut Scan, node: TsNode, method: &str) {
+    match method {
+        "include" | "prepend" => {
+            let around = scan.scope_around(node);
             let modules = node.child_by_field_name("arguments");
             let modules = modules.map_or(0, |modules| scan.hash(modules));
             if let Beyond::From(before) = scan.scopes[around].beyond {
                 scan.scopes[around].beyond = Beyond::From(unread_hash(before, modules));
             }
         }
-        Some("using") => scan.scopes[0].beyond = Beyond::Unknown,
+        "using" => scan.scopes[0].beyond = Beyond::Unknown,
         _ => {}
     }
 }

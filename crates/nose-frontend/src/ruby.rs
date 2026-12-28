@@ -6,12 +6,12 @@
 //! method calls → `Field`-call form. Ruby's implicit
 //! last-expression return is wrapped in `Return` to converge with explicit returns.
 
+use crate::lower::TsNode;
 use crate::lower::{common_bin_op, first_named_non_comment, last_named_non_comment, Lowering};
 use nose_il::{
     FileId, Il, Interner, Lang, LitClass, LoopKind, NodeId, NodeKind, Op, Payload,
     SourceProtocolKind, Span, Symbol, UnitKind,
 };
-use tree_sitter::Node as TsNode;
 
 mod blocks_calls;
 mod control;

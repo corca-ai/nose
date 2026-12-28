@@ -23,15 +23,9 @@ pub(super) fn scan(scan: &mut Scan) {
         "delete_statement",
     ];
     for at in tree.of_kinds(kinds) {
-        let node = tree.nodes[at];
+        let node = tree.node(at);
         let is_global = node.kind() == "global_statement";
-        if !is_global
-            && is_in(
-                tree,
-                node,
-                &["function_definition", "class_definition", "lambda"],
-            )
-        {
+        if !is_global && is_in(node, &["function_definition", "class_definition", "lambda"]) {
             continue;
         }
         match node.kind() {
@@ -65,8 +59,8 @@ pub(super) fn scan(scan: &mut Scan) {
     }
 }
 
-fn is_in(tree: &FlatTree, node: TsNode, kinds: &[&str]) -> bool {
-    tree.parents(node).any(|it| kinds.contains(&it.kind()))
+fn is_in(node: TsNode, kinds: &[&str]) -> bool {
+    node.parents().any(|it| kinds.contains(&it.kind()))
 }
 
 /// Mark every name in `node` as one that the file gives some value.
@@ -88,8 +82,7 @@ fn forget(scan: &mut Scan, node: TsNode) {
 fn import(scan: &mut Scan, node: TsNode) {
     let module = node.child_by_field_name("module_name");
     let module = module.map_or(0, |module| scan.hash(module));
-    let mut cursor = node.walk();
-    for part in node.children_by_field_name("name", &mut cursor) {
+    for part in node.children_by_field_name("name") {
         let path = part.child_by_field_name("name").unwrap_or(part);
         let meaning = DefinitionKind::Import(unread_hash(module, scan.hash(path)));
         let name = match part.child_by_field_name("alias") {

@@ -265,7 +265,7 @@ fn forget_import_bases(il: &mut Il, known: impl Fn(&Il, NodeId) -> bool) {
     let starts = nodes.filter(|&node| known(il, node));
     let starts: FxHashSet<u32> = starts.map(|node| il.node(node).span.start_byte).collect();
     if !starts.is_empty() {
-        let unread = &mut il.edit().unread;
+        let unread = il.remarks_mut().unread;
         unread.retain(|it| it.kind != UnreadKind::Place || !starts.contains(&it.start_byte));
     }
 }

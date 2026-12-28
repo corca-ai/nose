@@ -38,10 +38,10 @@ fn is_builtin(attribute: &str) -> bool {
     parts.skip(1).all(|part| is_builtin(part.trim_start()))
 }
 
-impl Imports<'_, '_> {
+impl Imports<'_> {
     pub(super) fn java(&mut self) {
         for at in self.tree.of_kind("import_declaration") {
-            let children = Lowering::named_children(self.tree.nodes[at]);
+            let children = Lowering::named_children(self.tree.node(at));
             let path = children.iter().find(|it| it.kind() == "scoped_identifier");
             let of_all = children.iter().any(|it| it.kind() == "asterisk");
             if let Some(&path) = path.filter(|_| !of_all) {
@@ -58,11 +58,11 @@ impl Imports<'_, '_> {
         let around = self.java_package();
         for at in self.tree.of_kinds(["annotation", "marker_annotation"]) {
             for name in self.tree.named_in(at) {
-                let node = self.tree.nodes[name];
+                let node = self.tree.node(name);
                 if !matches!(node.kind(), "identifier" | "type_identifier") {
                     continue;
                 }
-                let above = self.tree.nodes[self.tree.items[name].parent as usize];
+                let above = self.tree.node(self.tree.items[name].parent as usize);
                 let is = |field| above.child_by_field_name(field) == Some(node);
                 let is_member = match above.kind() {
                     "element_value_pair" => is("key"),
@@ -103,7 +103,7 @@ impl Imports<'_, '_> {
             .tree
             .of_kinds(["package_declaration", "import_declaration"])
         {
-            let node = self.tree.nodes[at];
+            let node = self.tree.node(at);
             let children = Lowering::named_children(node);
             let path = children
                 .iter()
@@ -126,7 +126,7 @@ impl Imports<'_, '_> {
     pub(super) fn attributes(&self) -> Vec<UnreadSource> {
         let mut uses = Vec::new();
         for at in self.tree.of_kind("attribute_item") {
-            let node = self.tree.nodes[at];
+            let node = self.tree.node(at);
             let text = self.text(node).trim_start_matches(['#', '[']);
             let is_name = |c: char| c.is_alphanumeric() || c == '_';
             let words = || text.split(|c| !is_name(c)).filter(|word| !word.is_empty());

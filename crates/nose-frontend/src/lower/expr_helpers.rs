@@ -1,5 +1,4 @@
 use super::*;
-use crate::tree_sitter_ext::child_at;
 
 /// Lower each named child of `node` with `lower_one`, keeping the `Some` results,
 /// and wrap them in a `kind` node (`Module` for a file root, `Block` for a body).
@@ -22,8 +21,7 @@ pub(crate) fn collect_into(
 }
 
 pub(crate) fn node_has_child_kind(node: TsNode, kind: &str) -> bool {
-    (0..node.child_count())
-        .any(|index| child_at(node, index).is_some_and(|child| child.kind() == kind))
+    node.children().any(|child| child.kind() == kind)
 }
 
 /// Lower the named children of a grammar's `arguments` field.
@@ -190,11 +188,10 @@ pub(crate) fn operand_copy_boundary(
     if lo.operand_copies < MAX_OPERAND_COPIES {
         return None;
     }
-    let mut cursor = node.walk();
     let operator = match node.child_by_field_name("operator") {
         Some(operator) => lo.text(operator).to_string(),
         None => node
-            .children(&mut cursor)
+            .children()
             .filter(|child| !child.is_named())
             .map(|child| child.kind())
             .collect(),

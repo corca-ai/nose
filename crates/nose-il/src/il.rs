@@ -9,12 +9,13 @@ use crate::unit::Unit;
 use serde::{Deserialize, Serialize};
 
 mod captures;
+mod chains;
 mod contents;
 mod evidence_index;
 mod waiting;
 mod walk;
 pub use captures::{Capture, Variable};
-pub use contents::IlContents;
+pub use contents::{IlContents, Remarks};
 use evidence_index::EvidenceIndex;
 mod evidence_edit;
 pub use evidence_edit::EvidenceEdit;
@@ -43,7 +44,7 @@ pub struct Il {
     unique_parent_index: std::sync::OnceLock<Vec<Option<NodeId>>>,
     /// Lazy byte-span → node-ids index (see [`Il::nodes_spanning`]).
     #[serde(skip)]
-    span_index: std::sync::OnceLock<rustc_hash::FxHashMap<(u32, u32), Vec<u32>>>,
+    span_index: std::sync::OnceLock<chains::Chains<(u32, u32)>>,
     /// Lazy nearest-scope → assign-node-ids index (see [`Il::assigns_in_scope`]).
     /// Keyed by the scope's node id (+1, with `0` for module level), each bucket
     /// in arena order. Invalidated alongside `scope_index`.
@@ -65,11 +66,10 @@ pub struct Il {
     /// Lazy file → defined names index (see [`Il::defined_names`]).
     #[serde(skip)]
     defined_name_index: std::sync::OnceLock<rustc_hash::FxHashMap<u32, scope_index::DefinedNames>>,
-    /// Lazy evidence lookup index (see [`Il::evidence_anchored_at`]). Appends to
-    /// `evidence` through `push_evidence` are picked up incrementally; editing
-    /// existing records invalidates the index automatically. Never serialized.
+    /// Lazy evidence lookup index (see [`Il::evidence_anchored_at`]). `push_evidence`
+    /// extends it; any other edit of `evidence` drops it. Never serialized.
     #[serde(skip)]
-    evidence_index: std::sync::RwLock<Option<EvidenceIndex>>,
+    evidence_index: std::sync::OnceLock<EvidenceIndex>,
 }
 
 impl std::ops::Deref for Il {
@@ -101,7 +101,7 @@ impl Clone for Il {
             param_cid_index: std::sync::OnceLock::new(),
             scope_binding_index: std::sync::OnceLock::new(),
             defined_name_index: std::sync::OnceLock::new(),
-            evidence_index: std::sync::RwLock::new(None),
+            evidence_index: std::sync::OnceLock::new(),
         }
     }
 }
@@ -142,7 +142,7 @@ impl Il {
             param_cid_index: std::sync::OnceLock::new(),
             scope_binding_index: std::sync::OnceLock::new(),
             defined_name_index: std::sync::OnceLock::new(),
-            evidence_index: std::sync::RwLock::new(None),
+            evidence_index: std::sync::OnceLock::new(),
         }
     }
 
@@ -159,29 +159,37 @@ impl Il {
         self.param_cid_index.take();
         self.scope_binding_index.take();
         self.defined_name_index.take();
-        self.invalidate_evidence_index();
+        self.evidence_index.take();
         &mut self.contents
+    }
+
+    /// Edit what the file says beside its nodes. No index depends on it.
+    pub fn remarks_mut(&mut self) -> Remarks<'_> {
+        Remarks {
+            suppressed: &mut self.contents.suppressed,
+            unread: &mut self.contents.unread,
+            global_names: &mut self.contents.global_names,
+            name_scopes: &mut self.contents.name_scopes,
+        }
     }
 
     /// Edit evidence without invalidating unrelated arena indexes.
     pub fn evidence_mut(&mut self) -> &mut Vec<EvidenceRecord> {
-        self.invalidate_evidence_index();
+        self.evidence_index.take();
         &mut self.contents.evidence
     }
 
     /// Edit one record without rebuilding lookups when its id and anchor stay
     /// unchanged. Prefer this for status, provenance, and dependency updates.
     pub fn evidence_record_mut(&mut self, index: usize) -> EvidenceEdit<'_> {
-        EvidenceEdit::new(
-            &mut self.contents.evidence[index],
-            self.evidence_index
-                .get_mut()
-                .expect("evidence index lock poisoned"),
-        )
+        EvidenceEdit::new(&mut self.contents.evidence[index], &mut self.evidence_index)
     }
 
     /// Append a record while preserving the incrementally extended evidence index.
     pub fn push_evidence(&mut self, record: EvidenceRecord) {
+        if let Some(index) = self.evidence_index.get_mut() {
+            index.push(&record);
+        }
         self.contents.evidence.push(record);
     }
 
@@ -349,7 +357,7 @@ impl Il {
             return id;
         }
         let id = EvidenceId(self.evidence.len() as u32);
-        self.contents.evidence.push(EvidenceRecord::new(
+        self.push_evidence(EvidenceRecord::new(
             id,
             anchor,
             kind,
@@ -397,15 +405,16 @@ impl Il {
         if record.dependencies.is_empty() {
             return true;
         }
-        self.with_evidence_index(|index| index.deps_walk(&self.evidence, &record.dependencies))
+        self.evidence_index()
+            .deps_walk(&self.evidence, &record.dependencies)
     }
 
     /// Evidence records whose anchor sits exactly at `span` (all anchor kinds
     /// match by exact span equality). Backed by the lazy evidence index, so a
     /// caller no longer pays a full `evidence` pass per query.
     pub fn evidence_anchored_at(&self, span: Span) -> impl Iterator<Item = &EvidenceRecord> {
-        self.with_evidence_index(|index| index.at_span(span))
-            .into_ids()
+        self.evidence_index()
+            .at_span(span)
             .map(move |idx| &self.evidence[idx as usize])
     }
 
@@ -416,22 +425,14 @@ impl Il {
     /// immutability discipline (see the `span_index` field).
     pub fn nodes_spanning(&self, span: Span) -> impl Iterator<Item = NodeId> + '_ {
         let index = self.span_index.get_or_init(|| {
-            let mut by_bytes: rustc_hash::FxHashMap<(u32, u32), Vec<u32>> =
-                rustc_hash::FxHashMap::default();
-            for (idx, node) in self.nodes.iter().enumerate() {
-                by_bytes
-                    .entry((node.span.start_byte, node.span.end_byte))
-                    .or_default()
-                    .push(idx as u32);
+            let mut by_bytes = chains::Chains::default();
+            by_bytes.reserve(self.nodes.len());
+            for node in &self.nodes {
+                by_bytes.push((node.span.start_byte, node.span.end_byte));
             }
             by_bytes
         });
-        index
-            .get(&(span.start_byte, span.end_byte))
-            .map(|ids| ids.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .map(|&idx| NodeId(idx))
+        index.of(&(span.start_byte, span.end_byte)).map(NodeId)
     }
 
     /// Indices into [`IlContents::evidence`] for records whose anchor sits exactly at
@@ -439,8 +440,7 @@ impl Il {
     /// [`Il::evidence_anchored_at`] (returning indices lets a caller re-borrow
     /// `evidence` mutably while walking the bucket).
     pub fn evidence_indices_anchored_at(&self, span: Span) -> Vec<u32> {
-        let records = self.with_evidence_index(|index| index.at_span(span));
-        records.into_ids().collect()
+        self.evidence_index().at_span(span).collect()
     }
 
     /// Evidence records with an [`EvidenceAnchor::Binding`] anchor carrying this
@@ -450,54 +450,16 @@ impl Il {
         &self,
         local_hash: u64,
     ) -> impl Iterator<Item = &EvidenceRecord> {
-        let indices = self.with_evidence_index(|index| {
-            index
-                .by_binding_hash
-                .get(&local_hash)
-                .cloned()
-                .unwrap_or_default()
-        });
+        let indices = self.evidence_index().by_binding_hash.get(&local_hash);
         indices
             .into_iter()
-            .map(move |idx| &self.evidence[idx as usize])
+            .flatten()
+            .map(move |&idx| &self.evidence[idx as usize])
     }
 
-    /// Drop the lazy evidence index. Appends are picked up automatically,
-    /// removals trigger a rebuild, and `status`/`dependencies` are read live —
-    /// call this only after rewriting a record's `anchor` or `id` in place.
-    pub fn invalidate_evidence_index(&mut self) {
-        *self
-            .evidence_index
-            .write()
-            .expect("evidence index lock poisoned") = None;
-    }
-
-    fn with_evidence_index<T>(&self, read: impl FnOnce(&EvidenceIndex) -> T) -> T {
-        {
-            let guard = self
-                .evidence_index
-                .read()
-                .expect("evidence index lock poisoned");
-            if let Some(index) = guard.as_ref() {
-                if index.indexed_len == self.evidence.len() && index.prefix_intact(&self.evidence) {
-                    return read(index);
-                }
-            }
-        }
-        let mut guard = self
-            .evidence_index
-            .write()
-            .expect("evidence index lock poisoned");
-        let index = guard.get_or_insert_with(EvidenceIndex::default);
-        if index.indexed_len > self.evidence.len() || !index.prefix_intact(&self.evidence) {
-            // Records were removed or the prefix was rewritten (e.g. a `retain`
-            // or `clear` + re-push); indices are stale — rebuild.
-            *index = EvidenceIndex::default();
-        }
-        if index.indexed_len != self.evidence.len() {
-            index.extend_from(&self.evidence);
-        }
-        read(index)
+    fn evidence_index(&self) -> &EvidenceIndex {
+        self.evidence_index
+            .get_or_init(|| EvidenceIndex::of(&self.evidence))
     }
 
     /// Render a subtree as an s-expression (used by `nose il --format sexpr`).

@@ -3,7 +3,7 @@
 //! This module names the semantic rows. Occurrence evidence admission and
 //! dependency validation stay in the parent module.
 
-use super::contract_keys::{library_api_callee_contract_key, library_api_contract_id_key};
+use super::contract_keys::library_api_callee_contract_key;
 use crate::{
     AsyncReceiverContract, FreeFunctionBuiltinContract, FreeFunctionHofContract,
     ImportedNamespaceFunctionContract, ImportedNamespaceFunctionSemantic,
@@ -23,7 +23,7 @@ use nose_il::{stable_symbol_hash, Builtin, DomainEvidence, HoFKind, Lang, Source
 mod ids;
 pub use ids::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum LibraryApiContractId {
     PropertyBuiltin(Builtin),
     PythonBuiltinCollectionFactory,
@@ -68,10 +68,6 @@ pub enum LibraryApiContractId {
     IteratorIdentityAdapter,
     StaticCollectionAdapter,
     MethodCall(MethodSemanticContract),
-}
-
-pub fn library_api_contract_id_hash(id: LibraryApiContractId) -> u64 {
-    stable_symbol_hash(&library_api_contract_id_key(id))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

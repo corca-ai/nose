@@ -1,6 +1,6 @@
+use crate::lower::TsNode;
 use crate::lower::{import_binding, import_namespace, Lowering};
 use nose_il::{NodeId, NodeKind, Payload};
-use tree_sitter::Node as TsNode;
 
 /// Each imported name has a place of its own, so that its evidence says which name it is about.
 pub(super) fn lower_static_import(lo: &mut Lowering, node: TsNode) -> Option<NodeId> {
@@ -56,7 +56,7 @@ fn named_child<'t>(node: TsNode<'t>, kind: &str) -> Option<TsNode<'t>> {
 
 /// Whether the keyword `word` stands in `node` itself, as in `import type { A } from "a"`.
 fn has_word(node: TsNode, word: &str) -> bool {
-    let mut children = (0..node.child_count() as u32).filter_map(|at| node.child(at));
+    let mut children = node.children();
     children.any(|child| child.kind() == word)
 }
 

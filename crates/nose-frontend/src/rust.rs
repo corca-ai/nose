@@ -9,6 +9,7 @@
 //! `fn` items become function units; `impl`,
 //! `trait`, `struct`, `enum` become class-like units so similar types cluster.
 
+use crate::lower::TsNode;
 use crate::lower::{first_named_non_comment, Lowering};
 use nose_il::{
     DomainEvidence, FileId, Il, Interner, Lang, LitClass, LoopKind, NodeId, NodeKind, Op, Payload,
@@ -16,7 +17,6 @@ use nose_il::{
     SourceProtocolKind, SourceRangeKind, Span, Symbol, UnitBodyKind, UnitDomain, UnitDomains,
     UnitEvidenceFlag, UnitKind, UnitOrigin, UnitSubkind,
 };
-use tree_sitter::Node as TsNode;
 
 mod expressions;
 mod functions;

@@ -1,5 +1,4 @@
 use super::*;
-use crate::tree_sitter_ext::child_at;
 
 pub(super) fn lower_items(lo: &mut Lowering, node: TsNode) -> NodeId {
     crate::lower::collect_into(lo, node, NodeKind::Module, lower_item)
@@ -229,10 +228,7 @@ fn swift_function_protocol_modifiers(node: TsNode) -> SwiftFunctionProtocolModif
         is_async: false,
         is_throwing: false,
     };
-    for index in 0..node.child_count() {
-        let Some(child) = child_at(node, index) else {
-            continue;
-        };
+    for child in node.children() {
         match child.kind() {
             "async" => modifiers.is_async = true,
             "throws" | "rethrows" | "throws_clause" => modifiers.is_throwing = true,
@@ -529,9 +525,8 @@ fn swift_dictionary_parameter_evidence(
     None
 }
 pub(super) fn parameter_binding_name(param: TsNode) -> Option<TsNode> {
-    let mut cursor = param.walk();
     let named: Vec<TsNode> = param
-        .children_by_field_name("name", &mut cursor)
+        .children_by_field_name("name")
         .filter(|child| matches!(child.kind(), "simple_identifier" | "self_expression"))
         .collect();
     named.last().copied().or_else(|| {

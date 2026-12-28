@@ -23,6 +23,7 @@ mod shadowing;
 mod syntax;
 mod types;
 
+use crate::lower::TsNode;
 use crate::lower::{first_named_non_comment, Lowering};
 use control::{
     lower_aug_assignment, lower_discarded_expr, lower_do_while, lower_for_c, lower_for_in,
@@ -36,7 +37,6 @@ use expressions::lower_expr;
 use imports::{is_exportable_decl, lower_static_import};
 use nose_il::{FileId, Il, Interner, Lang, NodeId, NodeKind, Payload, Span};
 pub(crate) use shadowing::JsShadowing;
-use tree_sitter::Node as TsNode;
 use types::lower_type_decl;
 
 /// JS, TS, and TSX share a parse path but use distinct grammars.

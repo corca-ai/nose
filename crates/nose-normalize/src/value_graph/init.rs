@@ -1,5 +1,6 @@
 //! Builder construction and initial mutable state.
 
+use super::inside::NodeFacts;
 use super::*;
 
 impl<'a> Builder<'a> {
@@ -37,10 +38,8 @@ impl<'a> Builder<'a> {
             eval_memo: Vec::new(),
             field_env: FxHashMap::default(),
             index_env: FxHashMap::default(),
-            subtree_hash: None,
-            shared_subtree_hashes: None,
-            shared_valued_subtree_hashes: None,
-            valued_subtree_hash: None,
+            own_facts: NodeFacts::default(),
+            shared_facts: None,
             vty: Vec::new(),
             reorder_safe_cache: FxHashMap::default(),
             opaque_comparisons: FxHashSet::default(),

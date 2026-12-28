@@ -7,13 +7,12 @@ use super::operators::{js_bin_op, js_source_operator};
 use super::record_guard::lower_record_shape_guard;
 use super::syntax::static_string_key;
 use super::types::is_ts_type;
+use crate::lower::TsNode;
 use crate::lower::{first_named_non_comment, Lowering};
-use crate::tree_sitter_ext::child_at;
 use nose_il::{
     LitClass, NodeId, NodeKind, Op, Payload, SourceFactKind, SourceLiteralKind, SourceOperatorKind,
     Span,
 };
-use tree_sitter::Node as TsNode;
 
 pub(super) fn lower_expr(lo: &mut Lowering, node: TsNode) -> NodeId {
     let span = lo.span(node);
@@ -131,10 +130,7 @@ fn lower_array(lo: &mut Lowering, node: TsNode) -> NodeId {
 
 fn js_array_has_elision(node: TsNode) -> bool {
     let mut slot_has_element = false;
-    for idx in 0..node.child_count() {
-        let Some(child) = child_at(node, idx) else {
-            continue;
-        };
+    for child in node.children() {
         match child.kind() {
             "," => {
                 if !slot_has_element {

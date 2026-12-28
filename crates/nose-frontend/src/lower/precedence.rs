@@ -1,8 +1,8 @@
 //! Groups binary operators by the precedence of the language, for grammars that do not.
 
 use super::Lowering;
+use crate::lower::TsNode;
 use nose_il::{NodeId, Span};
-use tree_sitter::Node as TsNode;
 
 /// Operators with a higher `level` are applied first.
 #[derive(Clone, Copy)]

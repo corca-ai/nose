@@ -8,6 +8,7 @@
 //! These writes are applied after the expression was evaluated. Where it is unknown whether or
 //! when a write happens, the variable gets a value of its own that still names the old one.
 
+use super::super::inside::{is_statement_list, Inside};
 use super::super::*;
 use super::loop_results::{INDEX_EXIT_KEY, LOOP_EXIT_KEY};
 use crate::state_reads::{
@@ -43,6 +44,13 @@ impl<'a> Builder<'a> {
     /// as in `(c = next()) && c != end`, and the operands that read state before a later one makes
     /// a call, as in `[t.at, t.next()]`.
     pub(super) fn note_operand_writes(&mut self, node: NodeId) -> OperandUse {
+        let inside = self.inside(node);
+        if !inside.has(Inside::WRITE | Inside::UNKNOWN_CODE | Inside::LAMBDA) {
+            return OperandUse {
+                reads: inside.has(Inside::READ),
+                ..OperandUse::default()
+            };
+        }
         let kids = self.il.children(node);
         let mut all = OperandUse::default();
         let mut read_later = false;
@@ -75,11 +83,7 @@ impl<'a> Builder<'a> {
         self.operand_readers.truncate(readers);
         all.writes = match self.il.kind(node) {
             NodeKind::Assign => true,
-            NodeKind::Func
-            | NodeKind::Lambda
-            | NodeKind::Block
-            | NodeKind::Loop
-            | NodeKind::Try => return OperandUse::default(),
+            kind if is_statement_list(kind) => return OperandUse::default(),
             _ => {
                 if read_later {
                     self.writing_operands.insert(node);
@@ -106,7 +110,10 @@ impl<'a> Builder<'a> {
             Payload::Op(op) => !matches!(op, Op::And | Op::Or),
             _ => false,
         };
-        let stored = |&kid: &NodeId| self.il.below(kid).any(|node| self.stores_to_memory(node));
+        let stored = |&kid: &NodeId| {
+            self.inside(kid).has(Inside::WRITE)
+                && self.il.below(kid).any(|node| self.stores_to_memory(node))
+        };
         let mut kids = self.il.children(expr).iter();
         let read_later = kids.any(stored) && kids.any(|&kid| self.reads_memory_below(kid));
         if !(may_reorder && read_later) {
@@ -216,6 +223,11 @@ impl<'a> Builder<'a> {
         certain: bool,
         env: &mut FxHashMap<u32, ValueId>,
     ) -> bool {
+        let inside = self.inside(node);
+        let may_run_closures = !self.captured_writes.is_empty() && inside.has(Inside::UNKNOWN_CODE);
+        if !inside.has(Inside::WRITE) && !may_run_closures {
+            return false;
+        }
         let il = self.il;
         let kids = il.children(node);
         let payload = self.il.node(node).payload;

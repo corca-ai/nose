@@ -5,10 +5,10 @@
 //! thousands of statements, is not rescanned per use.
 
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{contains_js_identifier, is_js_identifier_continue, Symbol};
 use rustc_hash::FxHashMap;
 use std::cell::{OnceCell, RefCell};
-use tree_sitter::Node as TsNode;
 
 const KEYWORDS: [&str; 5] = ["const", "let", "var", "function", "class"];
 
@@ -105,16 +105,10 @@ fn shadows_in_undecodable_file(src: &[u8], node: TsNode, ident: &str) -> bool {
 
 /// Every function in the tree around `node`, in source order.
 fn function_headers(src: &[u8], node: TsNode) -> Vec<FunctionHeader> {
-    let mut root = node;
-    while let Some(parent) = root.parent() {
-        root = parent;
-    }
     let braces: Vec<usize> = memchr::memchr_iter(b'{', src).collect();
     let mut functions: Vec<FunctionHeader> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
-    let mut cursor = root.walk();
-    loop {
-        let node = cursor.node();
+    for node in node.tree().root_node().all_inside() {
         if is_function(node.kind()) {
             let (start, end) = (node.start_byte(), node.end_byte());
             while open
@@ -132,15 +126,8 @@ fn function_headers(src: &[u8], node: TsNode) -> Vec<FunctionHeader> {
             });
             open.push(functions.len() - 1);
         }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return functions;
-            }
-        }
     }
+    functions
 }
 
 fn is_function(kind: &str) -> bool {

@@ -227,8 +227,7 @@ pub(super) fn lower_range_bounds(
     let mut end: Option<NodeId> = None;
     let mut inclusive = false;
     let mut seen_op = false;
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
+    for child in node.children() {
         match child.kind() {
             ".." => seen_op = true,
             "..=" | "..." => {

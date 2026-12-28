@@ -77,8 +77,7 @@ pub(super) fn peel_value_child(lo: &mut Lowering, node: TsNode) -> NodeId {
 }
 /// The named children and `nil`, the only value that is an unnamed token in the grammar.
 pub(super) fn value_children(node: TsNode) -> Vec<TsNode> {
-    let mut cursor = node.walk();
-    node.children(&mut cursor)
+    node.children()
         .filter(|child| (child.is_named() && !is_trivia(child.kind())) || child.kind() == "nil")
         .collect()
 }
@@ -208,8 +207,7 @@ pub(super) fn is_swift_identifier_continue(ch: char) -> bool {
 }
 
 pub(super) fn field_children<'a>(node: TsNode<'a>, field: &str) -> Vec<TsNode<'a>> {
-    let mut cursor = node.walk();
-    node.children_by_field_name(field, &mut cursor).collect()
+    node.children_by_field_name(field).collect()
 }
 pub(super) fn expr_list_children<'a>(node: TsNode<'a>) -> Vec<TsNode<'a>> {
     if node.kind() == "value_argument" {

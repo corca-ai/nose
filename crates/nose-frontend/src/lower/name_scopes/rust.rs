@@ -25,7 +25,7 @@ pub(super) fn scan(scan: &mut Scan) {
     let mut globs = Vec::new();
     let blocks = blocks_of_types(scan);
     for at in tree.of_kinds(ITEMS) {
-        let node = tree.nodes[at];
+        let node = tree.node(at);
         let around = scan.scope_around(node);
         let name = node.child_by_field_name("name").map(|name| scan.name(name));
         // An item in a function is known there alone.
@@ -140,7 +140,7 @@ fn members_of<'t>(scan: &Scan, body: TsNode<'t>) -> Vec<(u64, TsNode<'t>)> {
 fn blocks_of_types(scan: &Scan) -> FxHashMap<u64, u64> {
     let mut blocks = FxHashMap::default();
     for at in scan.tree.of_kind("impl_item") {
-        let node = scan.tree.nodes[at];
+        let node = scan.tree.node(at);
         let Some(of_type) = node.child_by_field_name("type") else {
             continue;
         };

@@ -1,6 +1,5 @@
 use super::*;
 use crate::lower::NameUse;
-use crate::tree_sitter_ext::child_at;
 
 pub(super) fn lower_func(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
     let source = lo.src;
@@ -69,12 +68,10 @@ fn lower_callable(lo: &mut Lowering, node: TsNode, method: bool) -> NodeId {
     func
 }
 fn rust_function_has_async_modifier(node: TsNode) -> bool {
-    (0..node.child_count()).any(|index| {
-        child_at(node, index).is_some_and(|child| {
-            child.kind() == "async"
-                || (child.kind() == "function_modifiers"
-                    && crate::lower::node_has_child_kind(child, "async"))
-        })
+    node.children().any(|child| {
+        child.kind() == "async"
+            || (child.kind() == "function_modifiers"
+                && crate::lower::node_has_child_kind(child, "async"))
     })
 }
 /// The assignments that take a parameter such as `(a, b)` apart go to `binds`; they belong in front
@@ -490,7 +487,7 @@ fn push_pattern_params(lo: &mut Lowering, pat: TsNode, out: &mut Vec<NodeId>) {
     match pat.kind() {
         "tuple_pattern" | "tuple_expression" => {
             // `_` is an anonymous token; it still holds its place in `|(_, v)|`.
-            for child in (0..pat.child_count()).filter_map(|index| child_at(pat, index)) {
+            for child in pat.children() {
                 if child.kind() == "_" {
                     out.push(lo.add(NodeKind::Param, Payload::None, lo.span(child), &[]));
                 } else if child.is_named() && !crate::lower::is_trivia(child.kind()) {

@@ -82,7 +82,7 @@ pub(super) fn record_unread_source(
         out: Vec::new(),
     };
     walk.run();
-    il.edit().unread = walk.out;
+    *il.remarks_mut().unread = walk.out;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -138,7 +138,7 @@ struct Token {
 }
 
 struct Walk<'a> {
-    tree: &'a FlatTree<'a>,
+    tree: &'a FlatTree,
     interner: &'a Interner,
     read: FxHashMap<(u32, u32), Read>,
     lowered: Lowered,
@@ -188,7 +188,7 @@ impl<'a> Walk<'a> {
 
     /// Open `node`, or record it and return `false` when it is a token.
     fn enter(&mut self, at: usize, item: FlatNode) -> bool {
-        let (node, field) = (self.tree.nodes[at], self.grammar.field(item.field));
+        let (node, field) = (self.tree.node(at), self.grammar.field(item.field));
         let has_children = item.end as usize > at + 1;
         // In JavaScript this is mostly a Flow type, which does nothing when the program runs.
         let inert = item.is_extra() && !self.typed();
@@ -246,10 +246,7 @@ impl<'a> Walk<'a> {
             start_byte: span.0,
             position,
             at: self.out.len(),
-            names: node
-                .children_by_field_name("name", &mut node.walk())
-                .count()
-                .max(1),
+            names: node.children_by_field_name("name").count().max(1),
             text: 0,
         });
         let dropped = role == Role::Code && !in_param && self.is_dropped(item, kind);

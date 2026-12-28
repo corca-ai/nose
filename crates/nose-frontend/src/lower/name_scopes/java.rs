@@ -14,7 +14,7 @@ pub(super) fn scan(scan: &mut Scan) {
     let mut package = None;
     let (mut every, mut every_member) = (Vec::new(), Vec::new());
     for at in tree.of_kinds(["package_declaration", "import_declaration"]) {
-        let node = tree.nodes[at];
+        let node = tree.node(at);
         let Some(path) = child_of_kind(node, &["scoped_identifier", "identifier"]) else {
             continue;
         };
@@ -65,7 +65,7 @@ pub(super) fn scan(scan: &mut Scan) {
         "method_declaration",
     ];
     for at in tree.of_kinds(of_types) {
-        let node = tree.nodes[at];
+        let node = tree.node(at);
         match node.kind() {
             "field_declaration" | "constant_declaration" => fields.push(node),
             "method_declaration" => define_method(scan, node),
@@ -85,7 +85,7 @@ pub(super) fn scan(scan: &mut Scan) {
 }
 
 fn define_type<'t>(
-    scan: &mut Scan<'_, 't>,
+    scan: &mut Scan,
     node: TsNode<'t>,
     package: Option<u64>,
     parents: &mut Vec<(usize, Vec<TsNode<'t>>)>,

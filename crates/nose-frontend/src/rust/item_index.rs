@@ -2,7 +2,7 @@
 //! tree-sitter finds parents and siblings by scanning, so each fact is collected once per file.
 
 use super::*;
-use crate::lower::flat_tree::FlatTree;
+use crate::lower::FlatTree;
 use memchr::memmem;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
@@ -27,7 +27,7 @@ pub(super) fn in_test_context(lo: &Lowering, function: TsNode) -> bool {
         .test_functions
         .get_or_init(|| {
             if memmem::find(lo.src, b"test").is_some() {
-                with_tree(lo, function, |tree| collect_test_functions(lo, tree))
+                collect_test_functions(lo, function.tree())
             } else {
                 FxHashSet::default()
             }
@@ -45,12 +45,12 @@ pub(super) fn struct_field_type<'tree>(
     let structs = lo
         .rust_items
         .struct_fields
-        .get_or_init(|| with_tree(lo, scope, |tree| collect_struct_fields(lo, tree)));
+        .get_or_init(|| collect_struct_fields(lo, scope.tree()));
     let (start, end) = (*structs
         .get(&scope.id())?
         .get(struct_name)?
         .get(field_name)?)?;
-    scope.named_descendant_for_byte_range(start, end)
+    Some(scope.named_descendant_for_byte_range(start, end))
 }
 
 /// Whether the file can name a `tokio` type at all.
@@ -68,27 +68,15 @@ pub(super) fn mentions_unsafe(lo: &Lowering) -> bool {
 }
 
 /// Read the tree of the file that `node` stands in.
-fn with_tree<T>(lo: &Lowering, mut node: TsNode, read: impl FnOnce(&FlatTree) -> T) -> T {
-    if let Some(tree) = lo.tree {
-        return read(tree);
-    }
-    while let Some(parent) = node.parent() {
-        node = parent;
-    }
-    read(&FlatTree::new(node))
-}
-
 fn collect_test_functions(lo: &Lowering, tree: &FlatTree) -> FxHashSet<usize> {
     let mut functions = FxHashSet::default();
-    let text = |at: usize| lo.text(tree.nodes[at]);
+    let text = |at: usize| lo.text(tree.node(at));
     // For each attribute the place it speaks for: what stands around it, or the item after it.
     let mut test_spans = Vec::new();
     for at in tree.of_kind("inner_attribute_item") {
         let around = tree.items[at].parent as usize;
-        if matches!(
-            tree.nodes[around].kind(),
-            "source_file" | "declaration_list"
-        ) && is_test_attribute(text(at))
+        if matches!(tree.node(around).kind(), "source_file" | "declaration_list")
+            && is_test_attribute(text(at))
         {
             test_spans.push((around, tree.items[around].end as usize));
         }
@@ -105,7 +93,7 @@ fn collect_test_functions(lo: &Lowering, tree: &FlatTree) -> FxHashSet<usize> {
             if !tree.items[next].is_named() {
                 continue;
             }
-            match tree.nodes[next].kind() {
+            match tree.node(next).kind() {
                 "attribute_item" | "line_comment" | "block_comment" => {}
                 _ => {
                     test_spans.push((next, tree.items[next].end as usize));
@@ -123,7 +111,7 @@ fn collect_test_functions(lo: &Lowering, tree: &FlatTree) -> FxHashSet<usize> {
                 end = end.max(next);
             }
             if at < end {
-                functions.insert(tree.nodes[at].id());
+                functions.insert(tree.node(at).id());
             }
         }
     }
@@ -144,12 +132,12 @@ fn collect_struct_fields(
 ) -> FxHashMap<usize, FxHashMap<String, FieldTypes>> {
     let mut scopes: FxHashMap<usize, FxHashMap<String, FieldTypes>> = FxHashMap::default();
     for at in tree.of_kind("struct_item") {
-        let (item, scope) = (tree.nodes[at], tree.items[at].parent as usize);
+        let (item, scope) = (tree.node(at), tree.items[at].parent as usize);
         let Some(name) = item.child_by_field_name("name") else {
             continue;
         };
         let known = scopes
-            .entry(tree.nodes[scope].id())
+            .entry(tree.node(scope).id())
             .or_default()
             .entry(lo.text(name).to_string())
             .or_default();

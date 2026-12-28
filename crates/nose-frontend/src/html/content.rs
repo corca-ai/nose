@@ -6,8 +6,8 @@ use super::text::{
 };
 use super::{lower_element, tag_name};
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{NodeId, NodeKind, Payload, Span, UnitContainerKind};
-use tree_sitter::Node as TsNode;
 
 #[derive(Clone, Copy)]
 pub(super) struct Context {

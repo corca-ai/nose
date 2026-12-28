@@ -3,12 +3,12 @@ mod expression;
 use self::expression::{is_markup, sole_child, Part};
 use crate::html::text::{add_text, attribute_value, flow_text, literal_braces, spread_value, Edge};
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{
     Lang, NodeId, NodeKind, Payload, RegionKind, SourceGranularity, Span, UnitBodyKind,
     UnitContainerKind, UnitDomain, UnitDomains, UnitEvidenceFlag, UnitKind, UnitOrigin,
     UnitSubkind,
 };
-use tree_sitter::Node as TsNode;
 
 pub(super) fn lower_jsx(lo: &mut Lowering, node: TsNode) -> NodeId {
     lower_element(lo, node, false)

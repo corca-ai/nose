@@ -1,7 +1,7 @@
 //! Which names a JavaScript function assigns and which it declares.
 
+use crate::lower::TsNode;
 use crate::lower::{Lowering, NameRules, NameUse, PatternUses, Scope};
-use tree_sitter::Node as TsNode;
 
 /// Lower `function` with the names that it assigns but does not declare kept as outer places.
 pub(super) fn with_outer_names<T>(

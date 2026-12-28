@@ -71,19 +71,13 @@ fn declaration(source: &[u8], node: TsNode) -> NameUse {
 
 /// Whether `static`, `extern` or `const` stands in front of `declaration`.
 pub(super) fn has_specifier(source: &[u8], declaration: TsNode, specifier: &str) -> bool {
-    let mut cursor = declaration.walk();
-    let mut more = cursor.goto_first_child();
+    let children = declaration.children();
     // The variables follow, and there can be many.
-    while more && cursor.field_name() != Some("declarator") {
-        let child = cursor.node();
-        if matches!(child.kind(), "storage_class_specifier" | "type_qualifier")
+    let mut before = children.take_while(|child| child.field_name() != Some("declarator"));
+    before.any(|child| {
+        matches!(child.kind(), "storage_class_specifier" | "type_qualifier")
             && child.utf8_text(source) == Ok(specifier)
-        {
-            return true;
-        }
-        more = cursor.goto_next_sibling();
-    }
-    false
+    })
 }
 
 /// Whether an `&` stands before `name` somewhere in the file, as where its address is taken.

@@ -26,7 +26,7 @@ pub(super) fn may_tell(lang: Lang, kind: &str) -> bool {
 impl Walk<'_> {
     /// Record what the node `at` says beyond its place in the IL.
     pub(super) fn tell(&mut self, at: usize) {
-        let kind = self.tree.nodes[at].kind();
+        let kind = self.tree.node(at).kind();
         let said = match kind {
             "integer_literal" => {
                 let text = self.source(self.tree.items[at].span()).unwrap_or("");
@@ -55,7 +55,7 @@ impl Walk<'_> {
     }
 
     fn kind_at(&self, at: usize) -> &'static str {
-        self.tree.nodes[at].kind()
+        self.tree.node(at).kind()
     }
 
     fn named_inside(&self, at: usize) -> impl Iterator<Item = usize> + '_ {
@@ -125,7 +125,7 @@ impl Walk<'_> {
 
     /// Whether `let` binds what a call made, which may do something when it is dropped.
     fn may_hold(&self, declaration: usize) -> bool {
-        let value = self.tree.nodes[declaration].child_by_field_name("value");
+        let value = self.tree.node(declaration).child_by_field_name("value");
         value.is_some_and(|value| {
             matches!(
                 value.kind(),
@@ -143,7 +143,7 @@ impl Walk<'_> {
     /// `b.go(a.lock().get())` holds the lock while `go` runs, and `let x = a.lock().get(); b.go(x)`
     /// does not: a temporary value lives as long as its statement.
     fn temporary_guard(&self, at: usize) -> Option<u64> {
-        let node = self.tree.nodes[at];
+        let node = self.tree.node(at);
         let arguments = node.child_by_field_name("arguments")?;
         let method = node.child_by_field_name("function")?;
         let name = method.child_by_field_name("field")?;
@@ -158,7 +158,7 @@ impl Walk<'_> {
             let unwraps = match self.kind_at(outer) {
                 "try_expression" | "await_expression" => true,
                 "field_expression" => {
-                    let name = self.tree.nodes[outer].child_by_field_name("field")?;
+                    let name = self.tree.node(outer).child_by_field_name("field")?;
                     listed(" unwrap expect await ", self.source(span(name))?)
                 }
                 "call_expression" => self.sibling(at, 0) == at,
@@ -225,7 +225,7 @@ impl Walk<'_> {
     }
 
     fn is_logical(&self, at: usize) -> bool {
-        let operator = self.tree.nodes[at].child_by_field_name("operator");
+        let operator = self.tree.node(at).child_by_field_name("operator");
         operator.is_some_and(|it| matches!(it.kind(), "||" | "&&"))
     }
 
@@ -241,7 +241,7 @@ impl Walk<'_> {
                 .next()
                 .is_some_and(|it| self.is_truth(it)),
             "binary_expression" => {
-                let operator = self.tree.nodes[at].child_by_field_name("operator");
+                let operator = self.tree.node(at).child_by_field_name("operator");
                 operator.is_some_and(|it| {
                     let kind = it.kind();
                     matches!(kind, "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">=")

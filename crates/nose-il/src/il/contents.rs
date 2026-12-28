@@ -46,6 +46,14 @@ pub struct IlContents {
     pub captures: Vec<Capture>,
 }
 
+/// The parts of [`IlContents`] that no index is made from.
+pub struct Remarks<'a> {
+    pub suppressed: &'a mut Vec<(u32, u32)>,
+    pub unread: &'a mut Vec<crate::UnreadSource>,
+    pub global_names: &'a mut Vec<u64>,
+    pub name_scopes: &'a mut Vec<crate::NameScope>,
+}
+
 impl IlContents {
     #[inline]
     pub fn node(&self, id: NodeId) -> &Node {

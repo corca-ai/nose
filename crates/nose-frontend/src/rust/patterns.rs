@@ -5,7 +5,6 @@
 
 use super::*;
 use crate::lower::{is_trivia, last_named_non_comment};
-use crate::tree_sitter_ext::child_at;
 
 /// One step from a matched value to the part that a sub-pattern matches.
 #[derive(Clone, PartialEq)]
@@ -244,7 +243,7 @@ fn pattern_parts<'a>(lo: &Lowering, pattern: TsNode<'a>) -> Vec<(Step, TsNode<'a
         .map(|path| path.id());
     let mut parts = Vec::new();
     let mut after_rest = false;
-    for child in (0..pattern.child_count()).filter_map(|index| child_at(pattern, index)) {
+    for child in pattern.children() {
         let is_part = child.is_named() && Some(child.id()) != path && !is_trivia(child.kind());
         if child.kind() == "remaining_field_pattern" {
             after_rest = true;
@@ -312,7 +311,7 @@ pub(super) fn rust_part_tests(
 /// `_` is an anonymous token, so it needs its own node for `[1, _]` to differ from `[_, 1]`.
 pub(super) fn lower_slice_pattern(lo: &mut Lowering, node: TsNode) -> NodeId {
     let mut kids = Vec::new();
-    for child in (0..node.child_count()).filter_map(|index| child_at(node, index)) {
+    for child in node.children() {
         if child.kind() == "_" {
             let tag = lo.sym(rust_pattern_tag("wildcard_pattern"));
             let span = lo.span(child);

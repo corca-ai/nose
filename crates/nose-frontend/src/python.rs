@@ -7,6 +7,7 @@
 //! for it), and ternary lowers to an expression-position `If`. `await e` stays
 //! as a source-backed async boundary until a protocol contract proves erasure.
 
+use crate::lower::TsNode;
 use crate::lower::{Lowering, OperatorPart, Precedence};
 use nose_il::{
     stable_symbol_hash, Builtin, EvidenceAnchor, EvidenceKind, FileId, HoFKind, Il,
@@ -14,7 +15,6 @@ use nose_il::{
     SourceBindingKind, SourceComprehensionKind, SourceFactKind, SourceOperatorKind, Span, Symbol,
     UnitKind,
 };
-use tree_sitter::Node as TsNode;
 
 mod comprehensions;
 mod control;

@@ -98,13 +98,7 @@ where
     // One scan serves the nested functions too, however deep they are.
     let outermost = lo.global_decls.is_empty();
     if outermost {
-        let whole = lo
-            .tree
-            .and_then(|tree| Some((tree, tree.position(function)?)));
-        match whole {
-            Some((tree, root)) => scan_names(lo, tree, root, rules),
-            None => scan_names(lo, &FlatTree::new(function), 0, rules),
-        }
+        scan_names(lo, function.tree(), function.id(), rules);
     }
     let outer = names_assigned_in(&lo.name_uses, function);
     let lowered = with_names(lo, outer, lower);
@@ -120,7 +114,6 @@ where
     U: Fn(TsNode, TsNode, Option<&str>) -> NameUse,
     S: Fn(&[TsNode], TsNode) -> Option<Scope>,
 {
-    let grammar = tree.nodes[root].language();
     let mut uses = Vec::new();
     let mut seen = Vec::new();
     let mut kinds = std::mem::take(&mut lo.name_kinds);
@@ -133,14 +126,14 @@ where
             continue;
         }
         at += 1;
-        let (above, node) = (item.parent as usize, tree.nodes[at - 1]);
-        let parent = tree.nodes[above];
+        let (above, node) = (item.parent as usize, tree.node(at - 1));
+        let parent = tree.node(above);
         let is_name = kinds.of(item.kind, node).is_name;
         let asks = match rules.may_bind {
             Some(may_bind) => kinds.may_bind(tree.items[above].kind, parent, may_bind),
             None => is_name,
         };
-        let field = || grammar.field_name_for_id(item.field);
+        let field = || tree.field_name(item.field);
         let found = match asks {
             true => (rules.name_use)(parent, node, field()),
             false => NameUse::Other,
@@ -163,7 +156,7 @@ where
             NameUse::Other => {
                 let reads = is_name && kinds.of(item.kind, node).is_variable && {
                     let outer =
-                        (above != root).then(|| tree.nodes[tree.items[above].parent as usize]);
+                        (above != root).then(|| tree.node(tree.items[above].parent as usize));
                     match kinds.of(tree.items[above].kind, parent).reads {
                         Reads::Always => true,
                         Reads::Never => false,
@@ -196,13 +189,13 @@ where
 }
 
 /// The nodes from `root` to `last` in the order of the source.
-fn nodes_around<'t>(tree: &FlatTree<'t>, root: usize, last: usize, out: &mut Vec<TsNode<'t>>) {
+fn nodes_around<'t>(tree: &'t FlatTree, root: usize, last: usize, out: &mut Vec<TsNode<'t>>) {
     out.clear();
     let mut at = last;
-    out.push(tree.nodes[at]);
+    out.push(tree.node(at));
     while at != root {
         at = tree.items[at].parent as usize;
-        out.push(tree.nodes[at]);
+        out.push(tree.node(at));
     }
     out.reverse();
 }

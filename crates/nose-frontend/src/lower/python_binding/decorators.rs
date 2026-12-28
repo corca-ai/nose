@@ -10,7 +10,7 @@ pub(super) fn record_scoped(tree: &FlatTree, src: &[u8], found: &mut Vec<UnreadS
     let known: FxHashSet<u32> = known.map(|piece| piece.start_byte).collect();
     let mut bindings = None;
     for at in tree.of_kind("decorated_definition") {
-        let function = tree.nodes[at].child_by_field_name("definition");
+        let function = tree.node(at).child_by_field_name("definition");
         let Some(function) = function.filter(|it| it.kind() == "function_definition") else {
             continue;
         };
@@ -21,7 +21,7 @@ pub(super) fn record_scoped(tree: &FlatTree, src: &[u8], found: &mut Vec<UnreadS
         let bindings = bindings.get_or_insert_with(|| Bindings::of(tree, src));
         let mut spelling = String::new();
         let inside = tree.named_in(at);
-        let mut decorators = inside.filter(|&it| tree.nodes[it].kind() == "decorator");
+        let mut decorators = inside.filter(|&it| tree.node(it).kind() == "decorator");
         if decorators.all(|it| bindings.are_stable(tree, it, src, &mut spelling)) {
             found.push(UnreadSource {
                 start_byte,
@@ -38,37 +38,35 @@ pub(super) fn text<'s>(tree: &FlatTree, at: usize, src: &'s [u8]) -> &'s str {
 }
 
 /// The field of the parent that holds the node.
-fn field<'t>(tree: &FlatTree<'t>, at: usize) -> &'t str {
-    let grammar = tree.nodes[at].language();
-    let name = grammar.field_name_for_id(tree.items[at].field);
-    name.unwrap_or("")
+fn field(tree: &FlatTree, at: usize) -> &'static str {
+    tree.node(at).field_name().unwrap_or("")
 }
 
 /// How many values the code gives to the name or the place at `at` there: none, one, or any number
 /// when it says `global` or deletes it.
 pub(super) fn bound_times(tree: &FlatTree, mut at: usize) -> usize {
-    let is_name = tree.nodes[at].kind() == "identifier";
+    let is_name = tree.node(at).kind() == "identifier";
     loop {
         let above = tree.items[at].parent as usize;
-        let field = field(tree, at);
-        return match tree.nodes[above].kind() {
+        let is_in = |name| field(tree, at) == name;
+        return match tree.node(above).kind() {
             "pattern_list" | "tuple_pattern" | "list_pattern" | "list_splat_pattern"
             | "as_pattern_target" => {
                 at = above;
                 continue;
             }
-            "assignment" | "augmented_assignment" | "for_statement" => usize::from(field == "left"),
-            "as_pattern" => usize::from(field == "alias"),
+            "assignment" | "augmented_assignment" | "for_statement" => usize::from(is_in("left")),
+            "as_pattern" => usize::from(is_in("alias")),
             "function_definition" | "class_definition" | "named_expression" => {
-                usize::from(field == "name")
+                usize::from(is_in("name"))
             }
-            "aliased_import" => usize::from(field == "alias"),
+            "aliased_import" => usize::from(is_in("alias")),
             // `import a.b` binds `a`.
             "dotted_name" => {
-                let import = tree.nodes[tree.items[above].parent as usize].kind();
+                let import = tree.node(tree.items[above].parent as usize).kind();
                 let binds = match import {
                     "import_statement" => tree.items[above].start_byte == tree.items[at].start_byte,
-                    "import_from_statement" => self::field(tree, above) == "name",
+                    "import_from_statement" => field(tree, above) == "name",
                     _ => false,
                 };
                 usize::from(is_name && binds)
@@ -100,7 +98,7 @@ impl<'s> Bindings<'s> {
     fn are_stable(&self, tree: &FlatTree, root: usize, src: &[u8], spelling: &mut String) -> bool {
         let mut at = root;
         while at < tree.items[root].end as usize {
-            let (item, kind) = (tree.items[at], tree.nodes[at].kind());
+            let (item, kind) = (tree.items[at], tree.node(at).kind());
             let word = text(tree, at, src);
             let is_name = matches!(kind, "identifier" | "attribute" | "subscript");
             let times = self

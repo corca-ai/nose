@@ -7,6 +7,7 @@
 //! earlier result of the same call is held in a variable. A marker is no sink: it neither
 //! counts as a use of the call nor gives a unit content of its own.
 
+use super::inside::Inside;
 use super::*;
 use crate::state_reads::{checks_operations, fails_itself, may_fail, runs_unknown_code};
 use std::rc::Rc;
@@ -16,6 +17,7 @@ mod loops;
 mod nullable;
 mod paths;
 mod placing;
+pub(super) use nullable::{asked_for_null, reads_member};
 
 use conditions::are_conditions;
 use paths::{PathId, Paths};
@@ -298,11 +300,15 @@ impl<'a> Builder<'a> {
         env: &FxHashMap<u32, ValueId>,
     ) -> Vec<(NodeId, ValueId)> {
         let mut failing = Vec::new();
+        if !self.inside(expr).has(Inside::FAILURE | Inside::MEMBER) {
+            return failing;
+        }
         if !may_fail(self.il, expr) && !self.reads_nullable(expr) {
             return failing;
         }
         for node in self.nodes_run_by(expr) {
-            let nullable = self.reads_member(node) && self.is_nullable(self.il.children(node)[0]);
+            let nullable =
+                reads_member(self.il, node) && self.is_nullable(self.il.children(node)[0]);
             if nullable || fails_itself(self.il, node) && !self.reads_go_map(node) {
                 let value = self.eval(node, env);
                 let fails = match self.nodes[value as usize].op {

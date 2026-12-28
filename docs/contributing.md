@@ -114,8 +114,8 @@ can distinguish expected semantic expansion cost from accidental degradation.
 ### Vendored parser dependency
 
 `vendor/tree-sitter` is a checksum-verified copy of the pinned upstream crate
-with one C progress-reporting delta. Its `NOSE_PATCH.md` records the original
-archive, upstream commit, license and exact changed file. The local Cargo patch
+with two small C deltas, for progress reports and for listing the children of a node. Its `NOSE_PATCH.md` records the original
+archive, upstream commit, license and exact changed files. The local Cargo patch
 builds it into the same self-contained binary. Upstream source is excluded from
 the application Rust workspace's formatting/lint ratchets, while ordinary builds
 and frontend tests consume the patched dependency.

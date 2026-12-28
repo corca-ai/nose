@@ -46,11 +46,7 @@ pub(super) fn lower_if(lo: &mut Lowering, node: TsNode) -> NodeId {
 
     // Collect elif/else alternatives in source order.
     let mut else_node: Option<NodeId> = None;
-    let alternatives: Vec<TsNode> = {
-        let mut cur = node.walk();
-        node.children_by_field_name("alternative", &mut cur)
-            .collect()
-    };
+    let alternatives: Vec<TsNode> = { node.children_by_field_name("alternative").collect() };
     // Fold from the end so elifs nest into the else slot.
     for alt in alternatives.into_iter().rev() {
         match alt.kind() {
@@ -221,9 +217,8 @@ pub(super) fn alias_target(node: TsNode) -> Option<TsNode> {
 /// a variable stands for them. `except Exception` counts as catching everything, like a bare
 /// `except`.
 fn caught_types(lo: &mut Lowering, clause: TsNode) -> (Option<String>, Option<NodeId>) {
-    let mut cursor = clause.walk();
     let caught: Vec<TsNode> = clause
-        .children_by_field_name("value", &mut cursor)
+        .children_by_field_name("value")
         .map(|caught| match caught.kind() {
             "as_pattern" => first_semantic_named_child(caught).unwrap_or(caught),
             _ => caught,
@@ -255,25 +250,13 @@ fn caught_types(lo: &mut Lowering, clause: TsNode) -> (Option<String>, Option<No
 /// other name is a builtin, an import or a class, which its spelling identifies.
 fn reads_file_variable(lo: &Lowering, expression: TsNode) -> bool {
     let variables = lo.python_variables.get_or_init(|| {
-        let own;
-        let tree = match lo.tree {
-            Some(tree) => tree,
-            None => {
-                let mut root = expression;
-                while let Some(parent) = root.parent() {
-                    root = parent;
-                }
-                own = crate::lower::flat_tree::FlatTree::new(root);
-                &own
-            }
-        };
-        let grammar = expression.language();
-        let names = tree.of_kind("identifier").filter(|&at| {
-            let item = tree.items[at];
-            let parent = tree.nodes[item.parent as usize];
-            binds_name(parent.kind(), grammar.field_name_for_id(item.field))
+        let tree = expression.tree();
+        let names = tree.of_kind("identifier").map(|at| tree.node(at));
+        let names = names.filter(|name| {
+            let parent = name.parent().map_or("", TsNode::kind);
+            binds_name(parent, name.field_name())
         });
-        names.map(|at| lo.sym(lo.text(tree.nodes[at]))).collect()
+        names.map(|name| lo.sym(lo.text(name))).collect()
     });
     let mut pending = vec![expression];
     while let Some(node) = pending.pop() {

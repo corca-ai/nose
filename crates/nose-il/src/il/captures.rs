@@ -25,8 +25,8 @@ pub struct Variable {
 pub struct Mentions<'a> {
     il: &'a Il,
     waiting: Vec<(NodeId, u32)>,
-    /// Each function with the one around it. The first is where the walk started.
-    functions: Vec<(Option<NodeId>, u32)>,
+    /// The inner functions from number 1 on, each with the one around it.
+    functions: Vec<(NodeId, u32)>,
 }
 
 impl Iterator for Mentions<'_> {
@@ -37,8 +37,8 @@ impl Iterator for Mentions<'_> {
         let (node, around) = self.waiting.pop()?;
         let mut function = around;
         if self.il.kind(node) == NodeKind::Func {
+            self.functions.push((node, around));
             function = self.functions.len() as u32;
-            self.functions.push((Some(node), around));
         }
         let kids = self.il.children(node).iter().rev();
         self.waiting.extend(kids.map(|&kid| (kid, function)));
@@ -53,7 +53,8 @@ impl Iterator for Mentions<'_> {
 
 impl Mentions<'_> {
     fn captured(&self, mut function: u32, name: Symbol) -> Option<Variable> {
-        while let (Some(inner), around) = self.functions[function as usize] {
+        while function > 0 {
+            let (inner, around) = self.functions[function as usize - 1];
             let mut captures = self.il.captures_of(inner);
             if let Some(found) = captures.find(|it| it.name == name) {
                 return Some(Variable {
@@ -81,7 +82,7 @@ impl Il {
         Mentions {
             il: self,
             waiting: vec![(root, 0)],
-            functions: vec![(None, 0)],
+            functions: Vec::new(),
         }
     }
 

@@ -89,7 +89,7 @@ fn may_copy_array(lo: &Lowering, left: TsNode, right: TsNode) -> bool {
 
 /// The function around `node`, and those around that.
 fn functions_around(node: TsNode) -> impl Iterator<Item = TsNode> {
-    std::iter::successors(node.parent(), |node| node.parent()).filter(|node| {
+    node.parents().filter(|node| {
         matches!(
             node.kind(),
             "function_declaration" | "method_declaration" | "func_literal"
@@ -102,8 +102,7 @@ fn is_slice_parameter(lo: &Lowering, variable: TsNode) -> bool {
     let lists = functions_around(variable).filter_map(|it| it.child_by_field_name("parameters"));
     let mut parameters = lists.flat_map(Lowering::named_children);
     let declares = |parameter: &TsNode| {
-        let mut cursor = parameter.walk();
-        let mut names = parameter.children_by_field_name("name", &mut cursor);
+        let mut names = parameter.children_by_field_name("name");
         names.any(|it| lo.text(it) == name)
     };
     let kind = parameters
@@ -124,10 +123,7 @@ fn is_stored_into_below(lo: &Lowering, variable: TsNode) -> bool {
     memchr::memmem::find_iter(below, element.as_bytes()).any(|at| {
         let (from, to) = (start + at, start + at + element.len());
         let element = function.descendant_for_byte_range(from, to);
-        let Some(element) = element.filter(|it| it.kind() == "index_expression") else {
-            return false;
-        };
-        if element.start_byte() != from {
+        if element.kind() != "index_expression" || element.start_byte() != from {
             return false;
         }
         let mut outer = element.parent();

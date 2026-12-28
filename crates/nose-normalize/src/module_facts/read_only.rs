@@ -233,13 +233,64 @@ impl Uses<'_> {
 
 /// Methods of the built-in collections that leave the collection as it is. A method that
 /// is not here may change it.
-const READING_METHODS: &str = "\
-    __contains__ __getitem__ __iter__ __len__ all? any? at clone concat contains \
-    containsKey containsValue copy count dig each each_with_index empty? entries every \
-    fetch filter find findIndex first flatMap flat_map forEach get getOrDefault has \
-    hasOwnProperty has_key? include? includes index indexOf isEmpty items iter join key? \
-    keys last lastIndexOf length map reduce reject select size slice some stream values";
+const READING_METHODS: &[&str] = &[
+    "__contains__",
+    "__getitem__",
+    "__iter__",
+    "__len__",
+    "all?",
+    "any?",
+    "at",
+    "clone",
+    "concat",
+    "contains",
+    "containsKey",
+    "containsValue",
+    "copy",
+    "count",
+    "dig",
+    "each",
+    "each_with_index",
+    "empty?",
+    "entries",
+    "every",
+    "fetch",
+    "filter",
+    "find",
+    "findIndex",
+    "first",
+    "flatMap",
+    "flat_map",
+    "forEach",
+    "get",
+    "getOrDefault",
+    "has",
+    "hasOwnProperty",
+    "has_key?",
+    "include?",
+    "includes",
+    "index",
+    "indexOf",
+    "isEmpty",
+    "items",
+    "iter",
+    "join",
+    "key?",
+    "keys",
+    "last",
+    "lastIndexOf",
+    "length",
+    "map",
+    "reduce",
+    "reject",
+    "select",
+    "size",
+    "slice",
+    "some",
+    "stream",
+    "values",
+];
 
 fn only_reads(method: &str) -> bool {
-    READING_METHODS.split(' ').any(|known| known == method)
+    READING_METHODS.contains(&method)
 }

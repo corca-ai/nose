@@ -197,14 +197,6 @@ pub(super) fn java_type_names<'l>(lo: &'l Lowering, node: TsNode) -> &'l JavaTyp
     &JavaFileNames::of(lo, node).types
 }
 
-pub(super) fn file_root(node: TsNode) -> TsNode {
-    let mut root = node;
-    while let Some(parent) = root.parent() {
-        root = parent;
-    }
-    root
-}
-
 /// The callee name of a constructor call. Its suffix keeps it apart from a method `T(...)` and
 /// from a library constructor. When the file shows which class the name means, the callee carries
 /// the qualified name, the declared types of its plain arguments, which select the overload, and

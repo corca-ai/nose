@@ -136,8 +136,7 @@ impl Builder<'_> {
                 }
             }
             let node = &self.nodes[v as usize];
-            let (op, args) = (node.op.clone(), node.args.clone());
-            match (op, args.as_slice()) {
+            match (&node.op, node.args.as_slice()) {
                 (ValOp::Elem(_) | ValOp::Idx(_), [source, ..]) => {
                     stack.push((*source, at, false));
                 }
@@ -149,7 +148,9 @@ impl Builder<'_> {
                         stack.push((arm, inside, repeated));
                     }
                 }
-                (ValOp::Bin(op), &[left, right]) if op == Op::And as u32 || op == Op::Or as u32 => {
+                (&ValOp::Bin(op), &[left, right])
+                    if op == Op::And as u32 || op == Op::Or as u32 =>
+                {
                     stack.push((left, at, repeated));
                     let reached = if op == Op::And as u32 {
                         left

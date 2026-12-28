@@ -169,8 +169,16 @@ pub(super) fn admitted_library_span_call<C: LibraryApiContractParts>(
     })
 }
 
+/// No contract is admitted without evidence at the call. Most calls have none, and this costs less
+/// than to look for a contract.
+fn has_library_evidence(il: &Il, call: NodeId) -> bool {
+    let mut records = il.evidence_anchored_at(il.node(call).span);
+    records.any(|record| matches!(record.kind, EvidenceKind::LibraryApi(_)))
+}
+
+/// The callee and the arguments of a call that can be admitted.
 pub(super) fn call_parts(il: &Il, call: NodeId) -> Option<(NodeId, &[NodeId])> {
-    if il.kind(call) != NodeKind::Call {
+    if il.kind(call) != NodeKind::Call || !has_library_evidence(il, call) {
         return None;
     }
     let (callee, args) = il.children(call).split_first()?;
@@ -457,18 +465,15 @@ fn receiver_method_call_parts<'a>(
     interner: &'a Interner,
     call: NodeId,
 ) -> Option<(NodeId, NodeId, &'a str, usize)> {
-    if il.kind(call) != NodeKind::Call {
+    let (callee, args) = call_parts(il, call)?;
+    if il.kind(callee) != NodeKind::Field {
         return None;
     }
-    let (callee, args) = il.children(call).split_first()?;
-    if il.kind(*callee) != NodeKind::Field {
-        return None;
-    }
-    let Payload::Name(method) = il.node(*callee).payload else {
+    let Payload::Name(method) = il.node(callee).payload else {
         return None;
     };
-    let receiver = *il.children(*callee).first()?;
-    Some((*callee, receiver, interner.resolve(method), args.len()))
+    let receiver = *il.children(callee).first()?;
+    Some((callee, receiver, interner.resolve(method), args.len()))
 }
 
 fn free_name_call_parts<'a>(

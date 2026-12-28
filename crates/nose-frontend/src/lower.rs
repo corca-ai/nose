@@ -152,7 +152,6 @@ use nose_semantics::{
     RUST_STDLIB_OPTION_PRODUCER_ID, RUST_STDLIB_RESULT_PRODUCER_ID, RUST_STDLIB_VEC_PRODUCER_ID,
     SWIFT_STDLIB_COLLECTION_FACTORY_PRODUCER_ID,
 };
-use tree_sitter::Node as TsNode;
 
 mod bound_places;
 mod builder;
@@ -163,7 +162,7 @@ mod evidence;
 mod exits;
 mod expr_helpers;
 mod file;
-pub(crate) mod flat_tree;
+mod flat_tree;
 mod global_names;
 mod import_bases;
 mod imports;
@@ -197,6 +196,7 @@ pub(crate) use exits::{
 };
 pub(crate) use expr_helpers::*;
 pub(crate) use file::*;
+pub(crate) use flat_tree::{FlatTree, TsNode};
 pub(crate) use imports::*;
 pub(crate) use number_types::{has_exact_value, is_comparison, NumberUse};
 pub(crate) use outer_names::{
@@ -223,8 +223,6 @@ pub(crate) struct Lowering<'a> {
     src_text: Option<&'a str>,
     pub lang: Lang,
     pub interner: &'a Interner,
-    /// The syntax tree of the whole file, unless a test lowers a part.
-    pub(crate) tree: Option<&'a flat_tree::FlatTree<'a>>,
     pub language_core_provenance: EvidenceProvenance,
     pub language_source_fact_provenance: EvidenceProvenance,
     pub units: Vec<Unit>,
@@ -287,7 +285,6 @@ impl<'a> Lowering<'a> {
             src_text: std::str::from_utf8(src).ok(),
             lang,
             interner,
-            tree: None,
             language_core_provenance: builtin_evidence_provenance(core_pack_id, core_producer_id),
             language_source_fact_provenance: builtin_evidence_provenance(
                 source_pack_id,
@@ -348,15 +345,7 @@ impl<'a> Lowering<'a> {
 
     /// Build a [`Span`] from a CST node (1-based inclusive lines).
     pub(crate) fn span(&self, n: TsNode) -> Span {
-        let start_line = n.start_position().row as u32 + 1;
-        // A node whose text ends in a newline "ends" at column 0 of the NEXT
-        // row; counting that row would over-claim a line past the node's
-        // content (and, for file-spanning units, past EOF — see #419).
-        let end_pos = n.end_position();
-        let mut end_line = end_pos.row as u32 + 1;
-        if end_pos.column == 0 && end_line > start_line {
-            end_line -= 1;
-        }
+        let (start_line, end_line) = n.lines();
         Span::new(
             self.b.file(),
             n.start_byte() as u32,

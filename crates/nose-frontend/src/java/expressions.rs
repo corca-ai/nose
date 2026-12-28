@@ -242,9 +242,8 @@ fn lower_cast(lo: &mut Lowering, node: TsNode) -> NodeId {
         return lo.empty_block(span);
     };
     let value = lower_expr(lo, operand);
-    let mut cursor = node.walk();
     let types: Vec<String> = node
-        .children_by_field_name("type", &mut cursor)
+        .children_by_field_name("type")
         .filter(|ty| ty.is_named())
         .map(|ty| lo.type_spelling(ty))
         .collect();
@@ -347,7 +346,7 @@ fn java_is_converted(literal: TsNode) -> bool {
         "assignment_expression" => number.operator() != "=",
         "variable_declarator" => number.user.parent().is_some_and(is_primitive),
         "return_statement" => {
-            let around = std::iter::successors(number.user.parent(), TsNode::parent);
+            let around = number.user.parents();
             let mut callable =
                 around.filter(|it| matches!(it.kind(), "method_declaration" | "lambda_expression"));
             callable.next().is_some_and(is_primitive)

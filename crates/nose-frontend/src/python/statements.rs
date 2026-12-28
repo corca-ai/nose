@@ -146,8 +146,7 @@ pub(super) fn lower_static_import(lo: &mut Lowering, node: TsNode) -> Option<Nod
     let text = lo.text(node).trim();
     let mut assigns = Vec::new();
 
-    let mut cursor = node.walk();
-    let parts: Vec<TsNode> = node.children_by_field_name("name", &mut cursor).collect();
+    let parts: Vec<TsNode> = node.children_by_field_name("name").collect();
     if let Some(rest) = text.strip_prefix("from ") {
         let (module, names) = rest.split_once(" import ")?;
         let module = module.trim();

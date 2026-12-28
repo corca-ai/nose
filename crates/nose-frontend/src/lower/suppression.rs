@@ -1,6 +1,6 @@
 //! Match inline `nose-ignore` comments to the declarations they mark.
+use crate::lower::TsNode;
 use nose_il::{Il, UnitKind};
-use tree_sitter::Node as TsNode;
 
 const SUPPRESS_MARKER: &str = "nose-ignore";
 
@@ -36,7 +36,7 @@ pub(super) fn record_suppressed_units(il: &mut Il, root: TsNode, src: &[u8]) {
         .filter_map(|unit| {
             let span = il.node(unit.root).span;
             let node =
-                root.descendant_for_byte_range(span.start_byte as usize, span.end_byte as usize)?;
+                root.descendant_for_byte_range(span.start_byte as usize, span.end_byte as usize);
             let header = header(node, unit.kind);
             markers
                 .iter()
@@ -44,7 +44,7 @@ pub(super) fn record_suppressed_units(il: &mut Il, root: TsNode, src: &[u8]) {
                 .then_some((span.start_byte, span.end_byte))
         })
         .collect();
-    il.edit().suppressed.extend(spans);
+    il.remarks_mut().suppressed.extend(spans);
 }
 
 impl Marker {
@@ -65,49 +65,41 @@ fn contains_marker(src: &[u8]) -> bool {
 
 fn markers(root: TsNode, src: &[u8]) -> Vec<Marker> {
     let mut found = Vec::new();
-    let mut cursor = root.walk();
-    loop {
-        let node = cursor.node();
-        if node.kind().contains("comment") {
-            if contains_marker(&src[node.byte_range()]) {
-                let before = &src[..node.start_byte()];
-                let line = before
+    let mut waiting = vec![root];
+    while let Some(node) = waiting.pop() {
+        if !node.kind().contains("comment") {
+            let inside = waiting.len();
+            waiting.extend(node.children());
+            waiting[inside..].reverse();
+        } else if contains_marker(&src[node.byte_range()]) {
+            let before = &src[..node.start_byte()];
+            let line = before
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |i| i + 1);
+            found.push(Marker {
+                first_row: node.start_row(),
+                last_row: last_row(node, src),
+                // A JSX comment sits in braces: `{/* nose-ignore */}`.
+                leads_line: before[line..]
                     .iter()
-                    .rposition(|&b| b == b'\n')
-                    .map_or(0, |i| i + 1);
-                found.push(Marker {
-                    first_row: node.start_position().row,
-                    last_row: last_row(node, src),
-                    // A JSX comment sits in braces: `{/* nose-ignore */}`.
-                    leads_line: before[line..]
-                        .iter()
-                        .all(|&b| b.is_ascii_whitespace() || b == b'{'),
-                });
-            }
-        } else if cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return found;
-            }
+                    .all(|&b| b.is_ascii_whitespace() || b == b'{'),
+            });
         }
     }
+    found
 }
 
 /// Some grammars include the line break in a line comment.
 fn last_row(node: TsNode, src: &[u8]) -> usize {
-    let end = node.end_position();
-    if end.column == 0 && end.row > node.start_position().row && src[node.end_byte() - 1] == b'\n' {
-        end.row - 1
-    } else {
-        end.row
-    }
+    let end = node.end_row();
+    let ends_line = node.start_row() < end && src[node.end_byte() - 1] == b'\n';
+    end - usize::from(ends_line)
 }
 
 fn header(node: TsNode, kind: UnitKind) -> Header {
     let mut declaration = node;
-    let mut name_row = node.start_position().row;
+    let mut name_row = node.start_row();
     if kind == UnitKind::Class {
         // Class units can start at the body, which a single member can fill completely.
         while let Some(parent) = declaration
@@ -121,25 +113,25 @@ fn header(node: TsNode, kind: UnitKind) -> Header {
             .filter(|parent| is_field(*parent, "body", declaration))
         {
             declaration = class;
-            name_row = class.start_position().row;
+            name_row = class.start_row();
         }
     }
     if let Some(name) = declaration.child_by_field_name("name") {
-        name_row = name_row.max(name.start_position().row);
+        name_row = name_row.max(name.start_row());
     }
     // `const f =`, `export` and decorators wrap the unit without adding another one.
     while let Some(parent) = declaration.parent().filter(|p| wraps(*p, declaration)) {
         declaration = parent;
     }
-    let mut first_row = declaration.start_position().row;
+    let mut first_row = declaration.start_row();
     while let Some(attribute) = declaration.prev_named_sibling().filter(|sibling| {
         matches!(
             sibling.kind(),
             "attribute_item" | "attribute" | "annotation" | "decorator"
-        ) && sibling.end_position().row + 1 >= first_row
+        ) && sibling.end_row() + 1 >= first_row
     }) {
         declaration = attribute;
-        first_row = attribute.start_position().row;
+        first_row = attribute.start_row();
     }
     Header {
         first_row,

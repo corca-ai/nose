@@ -7,6 +7,7 @@
 //! class-like units and `method`/`constructor` become function units. Type
 //! annotations and generics are not modeled (Java is statically typed).
 
+use crate::lower::TsNode;
 use crate::lower::{
     common_bin_op, first_named_non_comment, has_exact_value, is_comparison, last_named_non_comment,
     Lowering, NumberUse,
@@ -21,7 +22,6 @@ use nose_semantics::{
     library_java_collection_constructor_contract, LibraryApiCalleeContract,
     LibraryCollectionFactoryResult,
 };
-use tree_sitter::Node as TsNode;
 
 mod constructors;
 mod control;

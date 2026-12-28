@@ -87,9 +87,8 @@ fn swift_all_satisfy_dispatch_may_overlap(lo: &Lowering, root: TsNode) -> bool {
 }
 
 fn swift_declaration_name_matches(lo: &Lowering, node: TsNode, expected: &str) -> bool {
-    let mut cursor = node.walk();
     let matches = node
-        .children_by_field_name("name", &mut cursor)
+        .children_by_field_name("name")
         .any(|name| swift_source_mentions_identifier(lo.text(name), expected));
     matches
 }
@@ -117,9 +116,8 @@ fn swift_all_satisfy_function_accepts_unary_predicate(function: TsNode) -> bool 
         // an unparenthesized function input is likewise unary.
         return true;
     }
-    let mut cursor = callback_parameters.walk();
     callback_parameters
-        .children_by_field_name("element", &mut cursor)
+        .children_by_field_name("element")
         .count()
         == 1
 }

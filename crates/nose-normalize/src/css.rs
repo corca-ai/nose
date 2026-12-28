@@ -204,6 +204,9 @@ fn selectors<'a>(
 struct Declaration<'a> {
     property: &'a str,
     important: bool,
+    /// Tailwind leaves out a declaration if its `--value(..)` or `--modifier(..)` finds nothing,
+    /// and then an earlier one counts.
+    may_be_left_out: bool,
     /// Hash of the property with its ordered value tokens.
     decl: u64,
     tokens: Vec<u64>,
@@ -237,9 +240,11 @@ fn declaration<'a>(il: &'a Il, interner: &'a nose_il::Interner, node: NodeId) ->
         .iter()
         .map(|token| stable_symbol_hash(token))
         .collect::<Vec<_>>();
+    let looks_up = |token: &&str| token.contains("--value(") || token.contains("--modifier(");
     Declaration {
         property,
         important: raw.last() == Some(&"!important"),
+        may_be_left_out: raw.iter().any(looks_up),
         decl: tokens
             .iter()
             .fold(stable_symbol_hash(property), |h, &t| combine(h, t)),
@@ -257,7 +262,7 @@ struct Winners<'a> {
 impl<'a> Winners<'a> {
     fn declare(&mut self, next: Declaration<'a>) {
         // `@apply a; @apply b` are two statements, not two values of one property.
-        let key = if next.property.starts_with('@') {
+        let key = if next.property.starts_with('@') || next.may_be_left_out {
             next.decl
         } else {
             stable_symbol_hash(next.property)

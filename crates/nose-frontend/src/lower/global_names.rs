@@ -63,10 +63,9 @@ pub(super) fn record_global_names(il: &mut Il, tree: &FlatTree, src: &[u8]) {
         if !known.contains(name) {
             continue;
         }
-        let above = tree.nodes[item.parent as usize].kind();
-        let grammar = tree.nodes[at].language();
-        let field = grammar.field_name_for_id(item.field).unwrap_or("");
-        let read = match tree.nodes[at].kind() {
+        let above = tree.node(item.parent as usize).kind();
+        let field = tree.node(at).field_name().unwrap_or("");
+        let read = match tree.node(at).kind() {
             // The body of a class is where the default of a parameter is read.
             "identifier" if is_patched(tree, at, name) => false,
             "identifier" if is_of_class(tree, at) => {
@@ -95,28 +94,28 @@ pub(super) fn record_global_names(il: &mut Il, tree: &FlatTree, src: &[u8]) {
     let names = names.filter_map(|(name, _)| std::str::from_utf8(name).ok());
     let mut names: Vec<u64> = names.map(stable_symbol_hash).collect();
     names.sort_unstable();
-    il.edit().global_names = names;
+    *il.remarks_mut().global_names = names;
 }
 
 /// Whether the JavaScript class or `console` gets a member here, as in `JSON.parse = f` and
 /// `Array.prototype.last = f`. To set `document.title` changes no meaning.
 fn is_patched(tree: &FlatTree, at: usize, name: &[u8]) -> bool {
-    let is_member = |at: usize| tree.nodes[at].kind() == "member_expression";
+    let is_member = |at: usize| tree.node(at).kind() == "member_expression";
     let mut member = tree.items[at].parent as usize;
     if !is_member(member) || !(name[0].is_ascii_uppercase() || name == b"console") {
         return false;
     }
-    let object = |member: usize| tree.nodes[member].child_by_field_name("object");
-    if object(member).map(|it| it.id()) != Some(tree.nodes[at].id()) {
+    let object = |member: usize| tree.node(member).child_by_field_name("object");
+    if object(member).map(|it| it.id()) != Some(tree.node(at).id()) {
         return false;
     }
     let mut outer = tree.items[member].parent as usize;
     if is_member(outer) {
         (member, outer) = (outer, tree.items[outer].parent as usize);
     }
-    let node = tree.nodes[outer];
+    let node = tree.node(outer);
     node.kind() == "assignment_expression"
-        && node.child_by_field_name("left").map(|it| it.id()) == Some(tree.nodes[member].id())
+        && node.child_by_field_name("left").map(|it| it.id()) == Some(tree.node(member).id())
 }
 
 /// Whether the name is defined in the body of a Python class, which its methods do not see.
@@ -127,7 +126,7 @@ fn is_of_class(tree: &FlatTree, at: usize) -> bool {
         if parent == child {
             return false;
         }
-        match tree.nodes[parent].kind() {
+        match tree.node(parent).kind() {
             // The name of a function belongs to what is around it.
             "function_definition" if child == at => {}
             "class_definition" => return child != at,

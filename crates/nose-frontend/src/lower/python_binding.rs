@@ -16,7 +16,7 @@ pub(super) fn record_python_binding(il: &mut Il, tree: &FlatTree, src: &[u8]) {
     let mut found = Vec::new();
     let mut decorated = Vec::new();
     for at in tree.of_kinds(["for_statement", "for_in_clause", "decorated_definition"]) {
-        let node = tree.nodes[at];
+        let node = tree.node(at);
         if node.kind() == "decorated_definition" {
             decorated.extend(builtin_decorators(node, src));
         } else {
@@ -29,7 +29,7 @@ pub(super) fn record_python_binding(il: &mut Il, tree: &FlatTree, src: &[u8]) {
     decorators::record_scoped(tree, src, &mut found);
     defaults::record(tree, src, &mut found);
     if !found.is_empty() {
-        let unread = &mut il.edit().unread;
+        let unread = il.remarks_mut().unread;
         unread.append(&mut found);
         unread.sort_by_key(|piece| piece.start_byte);
     }
@@ -103,8 +103,8 @@ fn defines_decorator(tree: &FlatTree, src: &[u8]) -> bool {
         if !DECORATORS.iter().any(|known| known.as_bytes() == name) {
             return false;
         }
-        let node = tree.nodes[at];
-        let above = tree.nodes[item.parent as usize];
+        let node = tree.node(at);
+        let above = tree.node(item.parent as usize);
         let is_use = above.kind() == "decorator"
             || above.kind() == "call" && above.child_by_field_name("function") == Some(node)
             || above.kind() == "attribute" && above.child_by_field_name("attribute") == Some(node);

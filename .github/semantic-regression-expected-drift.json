@@ -1705,6 +1705,333 @@
       "issue": "https://github.com/corca-ai/nose/pull/1016",
       "reason": "A byte-for-byte comparison of both release builds confirms that v0.22.1 changes only serialized version metadata.",
       "repo": "sidekiq"
+    },
+    {
+      "baseline_source_sha": "26f681b885f575163bee16f0ed30e85bd0160611",
+      "changed": {
+        "bytes": {
+          "baseline": [
+            40136
+          ],
+          "current": [
+            58535
+          ]
+        },
+        "families": {
+          "baseline": [
+            2
+          ],
+          "current": [
+            7
+          ]
+        },
+        "hashes": {
+          "baseline": [
+            "fdb5bdf337f24ca98d6db8e3fa5b97e497884fa2bb755a42e46b5bc07a44fcd7"
+          ],
+          "current": [
+            "82f9260dbedd5e9fef72990bd102b1ab910824131171b0b9e02b1b5ca2fa8f50"
+          ]
+        },
+        "surface_counts": {
+          "baseline": [
+            {
+              "default": 2
+            }
+          ],
+          "current": [
+            {
+              "default": 5,
+              "hidden": 2
+            }
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Audited family by family. Six new exact families whose members have the same text: methods that read fields of self, calls of one associated function, and two hidden calls of gl. The group of nine constructors new(..) is gone because its members build different types. Family ids, location ids and, where the value graph changed, review keys differ for the families that stay.",
+      "repo": "alacritty"
+    },
+    {
+      "baseline_source_sha": "26f681b885f575163bee16f0ed30e85bd0160611",
+      "changed": {
+        "bytes": {
+          "baseline": [
+            613148
+          ],
+          "current": [
+            670189
+          ]
+        },
+        "families": {
+          "baseline": [
+            148
+          ],
+          "current": [
+            165
+          ]
+        },
+        "hashes": {
+          "baseline": [
+            "7eff82662d016071a6a489274e87899d0e1d9352af70e4091f7050033be0b4d8"
+          ],
+          "current": [
+            "f565d3ff20019d352bf08bf0158f935b05332a34676d7dc8c4f60d1e38b3b734"
+          ]
+        },
+        "surface_counts": {
+          "baseline": [
+            {
+              "default": 2,
+              "generated": 145,
+              "hidden": 1
+            }
+          ],
+          "current": [
+            {
+              "default": 16,
+              "generated": 145,
+              "hidden": 4
+            }
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Audited family by family. All 148 families stay. Seventeen are new; 14 have members with the same text and three differ only in the names of the method or its parameters. Family ids, location ids and, where the value graph changed, review keys differ for the families that stay.",
+      "repo": "asciidoctor"
+    },
+    {
+      "baseline_source_sha": "26f681b885f575163bee16f0ed30e85bd0160611",
+      "changed": {
+        "bytes": {
+          "baseline": [
+            227689
+          ],
+          "current": [
+            394759
+          ]
+        },
+        "families": {
+          "baseline": [
+            28
+          ],
+          "current": [
+            76
+          ]
+        },
+        "hashes": {
+          "baseline": [
+            "bb615e8bec8ee8d6ca6010f1dec870505474954e3802415d98511353b0644cc1"
+          ],
+          "current": [
+            "2786e4b12703136bf4e6bc3e66d40bcb48d2a8e107a3ba8e721c986a530849a4"
+          ]
+        },
+        "surface_counts": {
+          "baseline": [
+            {
+              "default": 14,
+              "hidden": 14
+            }
+          ],
+          "current": [
+            {
+              "default": 54,
+              "hidden": 22
+            }
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Audited family by family. 53 new exact families; 45 have members with the same text, the others differ in names or in a comment. Five are gone or regrouped: Swift extensions with different members, and constructor bodies now reported as whole constructors. Family ids, location ids and, where the value graph changed, review keys differ for the families that stay.",
+      "repo": "fastlane"
+    },
+    {
+      "baseline_source_sha": "26f681b885f575163bee16f0ed30e85bd0160611",
+      "changed": {
+        "bytes": {
+          "baseline": [
+            1807176
+          ],
+          "current": [
+            3098425
+          ]
+        },
+        "families": {
+          "baseline": [
+            326
+          ],
+          "current": [
+            592
+          ]
+        },
+        "hashes": {
+          "baseline": [
+            "ca1c7ee2358baa71244a44e2db5a62655d2eec2f313627fa7c5c70653475362d"
+          ],
+          "current": [
+            "18e06ac80899385d4d22f84d2b7dc2af71ffc9f0b4a947e69591fcd512183698"
+          ]
+        },
+        "surface_counts": {
+          "baseline": [
+            {
+              "default": 114,
+              "divergence": 6,
+              "hidden": 206
+            }
+          ],
+          "current": [
+            {
+              "default": 308,
+              "divergence": 2,
+              "hidden": 282
+            }
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Audited family by family. 406 new or regrouped exact families; the members have the same text or differ in the names of methods, parameters and locals, in modifiers or in unread parameters. 140 are gone or regrouped: Java methods whose annotations differ, or whose declared types choose another overload, are no longer exact, and copies of a whole method replace those of its only statement. Family ids, location ids and, where the value graph changed, review keys differ for the families that stay.",
+      "repo": "junit5"
+    },
+    {
+      "baseline_source_sha": "26f681b885f575163bee16f0ed30e85bd0160611",
+      "changed": {
+        "bytes": {
+          "baseline": [
+            692784
+          ],
+          "current": [
+            851442
+          ]
+        },
+        "families": {
+          "baseline": [
+            151
+          ],
+          "current": [
+            189
+          ]
+        },
+        "hashes": {
+          "baseline": [
+            "5b9b37fe3a87e74549f9428e30613f295feaa74809ceb771e0f3605bbb9f9592"
+          ],
+          "current": [
+            "02aeb13c7e17cd12f7266e129c772e1aa849f84f90ba2ae1a8ecaa312bc08af2"
+          ]
+        },
+        "surface_counts": {
+          "baseline": [
+            {
+              "default": 102,
+              "divergence": 7,
+              "hidden": 42
+            }
+          ],
+          "current": [
+            {
+              "default": 138,
+              "divergence": 2,
+              "hidden": 49
+            }
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Audited family by family. New exact families have members with the same text, or differ in names, in the order of independent case labels, in a branch written the other way round, or in how a function is written. Those gone claimed too much: JSX whose text has different spaces, JSX and Vue conditions that differ, @nest rules, if or switch statements with different conditions, and loops that call different functions. Family ids, location ids and, where the value graph changed, review keys differ for the families that stay.",
+      "repo": "prettier"
+    },
+    {
+      "baseline_source_sha": "26f681b885f575163bee16f0ed30e85bd0160611",
+      "changed": {
+        "bytes": {
+          "baseline": [
+            54264
+          ],
+          "current": [
+            61355
+          ]
+        },
+        "families": {
+          "baseline": [
+            7
+          ],
+          "current": [
+            9
+          ]
+        },
+        "hashes": {
+          "baseline": [
+            "e39f3554f881622098884e8f238ed97683333999c948559b446eeafbd3032913"
+          ],
+          "current": [
+            "1e40ec170a551e318cfa7f372c0104af8ef4e2dd85a73ec82dde7182c8b98a65"
+          ]
+        },
+        "surface_counts": {
+          "baseline": [
+            {
+              "default": 2,
+              "hidden": 5
+            }
+          ],
+          "current": [
+            {
+              "default": 4,
+              "hidden": 5
+            }
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Audited family by family. All seven families stay. Two are new: the copied __eq__ of two authentication classes, and two test fixtures that differ only in names. Family ids, location ids and, where the value graph changed, review keys differ for the families that stay.",
+      "repo": "requests"
+    },
+    {
+      "baseline_source_sha": "26f681b885f575163bee16f0ed30e85bd0160611",
+      "changed": {
+        "bytes": {
+          "baseline": [
+            50295
+          ],
+          "current": [
+            151836
+          ]
+        },
+        "families": {
+          "baseline": [
+            6
+          ],
+          "current": [
+            34
+          ]
+        },
+        "hashes": {
+          "baseline": [
+            "0f05aaec4e180994865cbd75ccd39e1614548b3f1502132371b5c70ee0c1f7b9"
+          ],
+          "current": [
+            "b6527f2c08a84aa624f9b346b43fe1c71860babc303b5e6d4a20804b565e8e89"
+          ]
+        },
+        "surface_counts": {
+          "baseline": [
+            {
+              "default": 4,
+              "hidden": 2
+            }
+          ],
+          "current": [
+            {
+              "default": 25,
+              "hidden": 9
+            }
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Audited family by family. All six families stay. 28 are new; 22 have members with the same text and six differ only in names or in whether the statement stands in a method of its own. Family ids, location ids and, where the value graph changed, review keys differ for the families that stay.",
+      "repo": "sidekiq"
     }
   ],
   "schema": "nose.semantic_regression_expected_drift.v1"

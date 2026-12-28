@@ -1,3 +1,4 @@
+use super::flat_tree::FlatTree;
 use super::*;
 use std::borrow::Cow;
 
@@ -18,12 +19,12 @@ pub(crate) fn parse(
     key: u16,
     lang: impl FnOnce() -> tree_sitter::Language,
     src: &[u8],
-) -> anyhow::Result<tree_sitter::Tree> {
+) -> anyhow::Result<FlatTree> {
     let src = readable(key, src);
     with_parser(key, lang, |parser| {
         let tree = parse_within_limit(parser, &src)?;
         check_tree_budget(&tree)?;
-        Ok(tree)
+        Ok(FlatTree::new(key, &tree))
     })
 }
 
@@ -226,6 +227,9 @@ pub(crate) mod grammar {
     pub(crate) const SWIFT: u16 = 11;
 }
 
+/// How many keys [`grammar`] has.
+pub(super) const GRAMMARS: usize = 12;
+
 /// Comment / trivia node kinds across the supported grammars.
 pub(crate) fn is_trivia(kind: &str) -> bool {
     matches!(
@@ -235,9 +239,9 @@ pub(crate) fn is_trivia(kind: &str) -> bool {
 }
 
 /// [`is_trivia`] for a node. In every grammar a comment is an extra or has no children, so most
-/// nodes need no look at the name of their kind, which is checked to be UTF-8 each time.
+/// nodes need no look at the name of their kind.
 pub(crate) fn is_comment(node: TsNode) -> bool {
-    (node.is_extra() || node.child_count() == 0) && is_trivia(node.kind())
+    (node.is_extra() || node.is_leaf()) && is_trivia(node.kind())
 }
 
 /// Binary-operator tokens shared by ~every C-family language. Per-language
@@ -350,7 +354,7 @@ mod tests {
             let language = || tree_sitter_rust::LANGUAGE.into();
             parse(grammar::RUST, language, src.as_bytes())
         };
-        let error = rust("{}=>E(i(.x()}\n").unwrap_err().to_string();
+        let error = rust("{}=>E(i(.x()}\n").err().unwrap().to_string();
         assert!(error.contains("analysis limit"), "{error}");
         let tree = rust("fn f() -> i32 { 1 }\n").unwrap();
         assert!(!tree.root_node().has_error());

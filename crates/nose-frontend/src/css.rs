@@ -19,12 +19,12 @@ mod value;
 use self::value::head_text;
 pub(crate) use self::value::value_tokens;
 use crate::lower::Lowering;
+use crate::lower::TsNode;
 use nose_il::{
     FileId, Il, Interner, Lang, NodeId, NodeKind, Payload, RegionKind, SourceGranularity, Span,
     UnitBodyKind, UnitContainerKind, UnitDomain, UnitDomains, UnitEvidenceFlag, UnitKind,
     UnitOrigin, UnitSubkind,
 };
-use tree_sitter::Node as TsNode;
 
 pub(crate) fn lower(
     file: FileId,

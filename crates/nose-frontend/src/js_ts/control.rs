@@ -2,12 +2,12 @@ use super::declarations::lower_var_decl;
 use super::expressions::lower_expr;
 use super::operators::js_bin_op;
 use super::{lower_block, lower_stmt};
+use crate::lower::TsNode;
 use crate::lower::{first_named_non_comment, Lowering, SwitchArm};
 use nose_il::{
     Builtin, LitClass, LoopKind, NodeId, NodeKind, Op, Payload, SourceFactKind, SourceOperatorKind,
     Span,
 };
-use tree_sitter::Node as TsNode;
 
 pub(super) fn lower_aug_assignment(lo: &mut Lowering, node: TsNode) -> NodeId {
     if node

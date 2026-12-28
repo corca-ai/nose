@@ -3,7 +3,7 @@
 use super::*;
 use rustc_hash::FxHashSet;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SwiftCollectionFactoryKind {
     Array,
     Set,
@@ -35,7 +35,7 @@ pub fn swift_collection_factory_contract(
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SwiftMapFactoryKind {
     DictionaryUniqueKeysWithValues,
 }
@@ -65,7 +65,7 @@ pub fn swift_map_factory_contract(
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum JavaCollectionFactoryKind {
     ListOf,
     SetOf,
@@ -184,7 +184,7 @@ pub fn java_collection_factory_contract_by_hash(
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum JavaCollectionConstructorKind {
     EmptyList,
 }
@@ -263,7 +263,7 @@ pub fn java_collection_constructor_contract(
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum JavaMapFactoryKind {
     Of,
     OfEntries,

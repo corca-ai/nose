@@ -43,20 +43,20 @@ pub(super) fn record_import_bases(il: &mut Il, tree: &FlatTree, src: &[u8]) {
     if uses.is_empty() {
         return;
     }
-    let unread = &mut il.edit().unread;
+    let unread = il.remarks_mut().unread;
     unread.append(&mut uses);
     unread.sort_by_key(|piece| piece.start_byte);
 }
 
-struct Imports<'a, 't> {
-    tree: &'a FlatTree<'t>,
+struct Imports<'a> {
+    tree: &'a FlatTree,
     src: &'a [u8],
     names: FxHashMap<&'a str, Import>,
     path: &'a str,
     lang: Lang,
 }
 
-impl<'a> Imports<'a, '_> {
+impl<'a> Imports<'a> {
     fn text(&self, node: TsNode) -> &'a str {
         let bytes = self.src.get(node.byte_range()).unwrap_or_default();
         std::str::from_utf8(bytes).unwrap_or_default()
@@ -68,15 +68,14 @@ impl<'a> Imports<'a, '_> {
 
     fn python(&mut self) {
         for at in self.tree.of_kind("import_from_statement") {
-            let node = self.tree.nodes[at];
+            let node = self.tree.node(at);
             let module = node.child_by_field_name("module_name");
             let Some(module) = module.filter(|it| it.kind() == "relative_import") else {
                 continue;
             };
             let dots = self.text(module).bytes().take_while(|&b| b == b'.').count();
             let base = Some(ImportBase::above(dots.saturating_sub(1)));
-            let mut cursor = node.walk();
-            for name in node.children_by_field_name("name", &mut cursor) {
+            for name in node.children_by_field_name("name") {
                 let name = name.child_by_field_name("alias").unwrap_or(name);
                 self.add(self.text(name), base, None);
             }
@@ -91,7 +90,7 @@ impl<'a> Imports<'a, '_> {
             .tree
             .of_kinds(["default_parameter", "typed_default_parameter"])
         {
-            let value = self.tree.nodes[at].child_by_field_name("value");
+            let value = self.tree.node(at).child_by_field_name("value");
             let mut stack: Vec<TsNode> = value.into_iter().collect();
             while let Some(node) = stack.pop() {
                 match node.kind() {
@@ -133,11 +132,10 @@ impl<'a> Imports<'a, '_> {
             .tree
             .of_kinds(["import_statement", "import_from_statement"])
         {
-            let node = self.tree.nodes[at];
+            let node = self.tree.node(at);
             let module = node.child_by_field_name("module_name");
             let module = module.map_or("", |module| self.text(module));
-            let mut cursor = node.walk();
-            for part in node.children_by_field_name("name", &mut cursor) {
+            for part in node.children_by_field_name("name") {
                 let alias = part.child_by_field_name("alias");
                 let path = part.child_by_field_name("name").unwrap_or(part);
                 let path = stable_symbol_hash(&format!("{module}:{}", self.text(path)));
@@ -153,7 +151,7 @@ impl<'a> Imports<'a, '_> {
 
     fn js(&mut self) {
         for at in self.tree.of_kind("import_statement") {
-            let source = self.tree.nodes[at].child_by_field_name("source");
+            let source = self.tree.node(at).child_by_field_name("source");
             let source = source.map_or("", |source| self.text(source));
             let mut rest = source.trim_start_matches(['"', '\'']);
             if !rest.starts_with('.') {
@@ -164,9 +162,9 @@ impl<'a> Imports<'a, '_> {
                 (rest, levels) = (above, levels + 1);
             }
             for name in self.tree.named_in(at) {
-                if self.tree.nodes[name].kind() == "identifier" {
+                if self.tree.node(name).kind() == "identifier" {
                     let base = Some(ImportBase::above(levels));
-                    self.add(self.text(self.tree.nodes[name]), base, None);
+                    self.add(self.text(self.tree.node(name)), base, None);
                 }
             }
         }
@@ -174,8 +172,8 @@ impl<'a> Imports<'a, '_> {
 
     fn rust(&mut self) {
         for at in self.tree.of_kind("use_declaration") {
-            let node = self.tree.nodes[at];
-            let mut around = self.tree.parents(node);
+            let node = self.tree.node(at);
+            let mut around = node.parents();
             let is_inside = around.any(|it| it.kind() == "mod_item");
             let Some(tree) = node.child_by_field_name("argument") else {
                 continue;
@@ -248,11 +246,7 @@ impl<'a> Imports<'a, '_> {
     }
 
     fn is_in_attribute(&self, node: TsNode) -> bool {
-        self.lang == Lang::Rust
-            && self
-                .tree
-                .parents(node)
-                .any(|it| it.kind() == "attribute_item")
+        self.lang == Lang::Rust && node.parents().any(|it| it.kind() == "attribute_item")
     }
 
     /// Whether `super` of the file is what `super` of its neighbours is.
@@ -267,11 +261,11 @@ impl<'a> Imports<'a, '_> {
             return uses;
         }
         for at in self.tree.of_kinds(["identifier", "type_identifier"]) {
-            let node = self.tree.nodes[at];
+            let node = self.tree.node(at);
             let Some(import) = self.names.get(self.text(node)) else {
                 continue;
             };
-            let above = self.tree.nodes[self.tree.items[at].parent as usize];
+            let above = self.tree.node(self.tree.items[at].parent as usize);
             let is = |field| above.child_by_field_name(field) == Some(node);
             // `x.go`, `x::go` and `f(go=1)` do not use the import `go`.
             let is_member = match above.kind() {

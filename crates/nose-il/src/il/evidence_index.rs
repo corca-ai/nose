@@ -1,3 +1,4 @@
+use super::chains::Chains;
 use super::*;
 use rustc_hash::FxHashMap;
 
@@ -12,14 +13,7 @@ mod tests;
 #[derive(Debug, Default)]
 pub(super) struct EvidenceIndex {
     pub(super) indexed_len: usize,
-    /// `(id, anchor)` of the last indexed record, used to check the append
-    /// boundary. Arbitrary edits must invalidate through `Il`; this sentinel
-    /// alone cannot detect changes elsewhere in an existing prefix.
-    pub(super) sentinel: Option<(u32, EvidenceAnchor)>,
-    /// The first and the last record at each span; `next_at_span` links those between.
-    by_anchor_span: FxHashMap<(u32, u32, u32), (u32, u32)>,
-    /// For each record the next one at the same span, or [`NO_RECORD`].
-    next_at_span: Vec<u32>,
+    by_anchor_span: Chains<(u32, u32, u32)>,
     /// `Binding` anchors are queried by `local_hash` (not span) — see
     /// [`Il::evidence_binding_anchored`] — so they get their own bucket.
     pub(super) by_binding_hash: FxHashMap<u64, Vec<u32>>,
@@ -28,86 +22,33 @@ pub(super) struct EvidenceIndex {
     sparse_ids: FxHashMap<u32, u32>,
 }
 
-const NO_RECORD: u32 = u32::MAX;
-
-/// Records at one span. Nearly always there are only a few, and a pass asks for each node.
-#[derive(Default)]
-pub(super) struct Records {
-    first: [u32; 6],
-    len: usize,
-    more: Vec<u32>,
-}
-
-impl Records {
-    fn push(&mut self, record: u32) {
-        match self.first.get_mut(self.len) {
-            Some(place) => {
-                *place = record;
-                self.len += 1;
-            }
-            None => self.more.push(record),
-        }
-    }
-
-    pub(super) fn into_ids(self) -> impl Iterator<Item = u32> {
-        self.first.into_iter().take(self.len).chain(self.more)
-    }
-}
-
 impl EvidenceIndex {
+    pub(super) fn of(evidence: &[EvidenceRecord]) -> Self {
+        let mut index = Self::default();
+        index.by_anchor_span.reserve(evidence.len());
+        evidence.iter().for_each(|record| index.push(record));
+        index
+    }
+
+    /// Add the record that follows the last one.
+    pub(super) fn push(&mut self, record: &EvidenceRecord) {
+        let at = self.indexed_len as u32;
+        self.indexed_len += 1;
+        let span = record.anchor.span();
+        self.by_anchor_span
+            .push((span.file.0, span.start_byte, span.end_byte));
+        if let EvidenceAnchor::Binding { local_hash, .. } = record.anchor {
+            self.by_binding_hash.entry(local_hash).or_default().push(at);
+        }
+        if record.id.0 != at {
+            self.sparse_ids.entry(record.id.0).or_insert(at);
+        }
+    }
+
     /// The records at `span`, in evidence order.
-    pub(super) fn at_span(&self, span: Span) -> Records {
-        let mut records = Records::default();
+    pub(super) fn at_span(&self, span: Span) -> impl Iterator<Item = u32> + '_ {
         let key = (span.file.0, span.start_byte, span.end_byte);
-        let mut next = self.by_anchor_span.get(&key).map_or(NO_RECORD, |it| it.0);
-        while next != NO_RECORD {
-            records.push(next);
-            next = self.next_at_span[next as usize];
-        }
-        records
-    }
-
-    /// `false` when the already-indexed prefix no longer ends with the record
-    /// the index last saw — evidence was rewritten, not appended to.
-    pub(super) fn prefix_intact(&self, evidence: &[EvidenceRecord]) -> bool {
-        match self.sentinel {
-            None => true,
-            Some((id, anchor)) => self
-                .indexed_len
-                .checked_sub(1)
-                .and_then(|last| evidence.get(last))
-                .is_some_and(|record| record.id.0 == id && record.anchor == anchor),
-        }
-    }
-
-    pub(super) fn extend_from(&mut self, evidence: &[EvidenceRecord]) {
-        let more = evidence.len().saturating_sub(self.indexed_len);
-        self.next_at_span.reserve(more);
-        self.by_anchor_span.reserve(more);
-        for (idx, record) in evidence.iter().enumerate().skip(self.indexed_len) {
-            let span = record.anchor.span();
-            let at = idx as u32;
-            self.next_at_span.push(NO_RECORD);
-            self.by_anchor_span
-                .entry((span.file.0, span.start_byte, span.end_byte))
-                .and_modify(|(_, last)| {
-                    self.next_at_span[*last as usize] = at;
-                    *last = at;
-                })
-                .or_insert((at, at));
-            if let EvidenceAnchor::Binding { local_hash, .. } = record.anchor {
-                self.by_binding_hash
-                    .entry(local_hash)
-                    .or_default()
-                    .push(idx as u32);
-            }
-            let id = record.id.0;
-            if id as usize != idx {
-                self.sparse_ids.entry(id).or_insert(idx as u32);
-            }
-        }
-        self.indexed_len = evidence.len();
-        self.sentinel = evidence.last().map(|record| (record.id.0, record.anchor));
+        self.by_anchor_span.of(&key)
     }
 
     /// The same walk as the pre-index `evidence_dependencies_asserted`: every
@@ -119,31 +60,35 @@ impl EvidenceIndex {
         evidence: &[EvidenceRecord],
         dependencies: &[EvidenceId],
     ) -> bool {
-        let mut stack = dependencies.to_vec();
+        let mut waiting = Vec::new();
         let mut seen = Vec::new();
-        while let Some(id) = stack.pop() {
-            if seen.contains(&id) {
-                continue;
+        let mut next = Some(dependencies);
+        while let Some(dependencies) = next {
+            for &id in dependencies {
+                let Some(dep) = self.resolve(evidence, id) else {
+                    return false;
+                };
+                if dep.status != EvidenceStatus::Asserted {
+                    return false;
+                }
+                if !dep.dependencies.is_empty() && !seen.contains(&id) {
+                    seen.push(id);
+                    waiting.push(dep.dependencies.as_slice());
+                }
             }
-            seen.push(id);
-            // Mirror `evidence_record_by_id`: a positional id wins even when
-            // an earlier non-positional record has the same id.
-            let Some(dep) = evidence
-                .get(id.0 as usize)
-                .filter(|record| record.id == id)
-                .or_else(|| {
-                    self.sparse_ids
-                        .get(&id.0)
-                        .map(|&idx| &evidence[idx as usize])
-                })
-            else {
-                return false;
-            };
-            if dep.status != EvidenceStatus::Asserted {
-                return false;
-            }
-            stack.extend_from_slice(&dep.dependencies);
+            next = waiting.pop();
         }
         true
+    }
+
+    /// Mirror `evidence_record_by_id`: a positional id wins even when an earlier non-positional
+    /// record has the same id.
+    fn resolve<'e>(
+        &self,
+        evidence: &'e [EvidenceRecord],
+        id: EvidenceId,
+    ) -> Option<&'e EvidenceRecord> {
+        let positional = evidence.get(id.0 as usize).filter(|record| record.id == id);
+        positional.or_else(|| Some(&evidence[*self.sparse_ids.get(&id.0)? as usize]))
     }
 }

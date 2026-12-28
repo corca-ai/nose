@@ -1,6 +1,5 @@
 use super::*;
 use crate::lower::is_trivia;
-use crate::tree_sitter_ext::child_at;
 
 /// `name!(args)` → `Call(name, args...)` (best-effort; macro tokens that don't
 /// parse as expressions fall back to Raw children).
@@ -177,7 +176,7 @@ pub(super) fn collect_macro_atoms(
     has_labels: bool,
     kids: &mut Vec<NodeId>,
 ) {
-    let tokens = (0..tt.child_count()).filter_map(|index| child_at(tt, index));
+    let tokens = tt.children();
     let tokens: Vec<TsNode> = tokens.filter(|token| !is_trivia(token.kind())).collect();
     let kind = |at: usize| tokens.get(at).map_or("", |token| token.kind());
     let mut at = 0;
@@ -232,7 +231,7 @@ fn collect_macro_shape<'a>(
     has_labels: bool,
     shape: &mut Vec<&'a str>,
 ) {
-    let tokens = (0..tt.child_count()).filter_map(|index| child_at(tt, index));
+    let tokens = tt.children();
     let mut tokens = tokens.filter(|token| !is_trivia(token.kind())).peekable();
     while let Some(token) = tokens.next() {
         let is_label = has_labels && tokens.peek().is_some_and(|next| next.kind() == ":");

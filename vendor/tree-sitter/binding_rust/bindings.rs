@@ -424,6 +424,22 @@ extern "C" {
     #[doc = " Get the node's *named* child at the given index.\n\n See also [`ts_node_is_named`]."]
     pub fn ts_node_named_child(self_: TSNode, child_index: u32) -> TSNode;
 }
+#[doc = " The fields of a child: the one that a cursor tells, and another one if the\n grammar gives the child two. Zero stands for none."]
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct TSChildFields {
+    pub first: TSFieldId,
+    pub second: TSFieldId,
+}
+extern "C" {
+    #[doc = " Write the node's children to `children`, and the fields of each to `fields`.\n Both have room for `capacity` entries. Returns how many were written."]
+    pub fn ts_node_children(
+        self_: TSNode,
+        children: *mut TSNode,
+        fields: *mut TSChildFields,
+        capacity: u32,
+    ) -> u32;
+}
 extern "C" {
     #[doc = " Get the node's number of *named* children.\n\n See also [`ts_node_is_named`]."]
     pub fn ts_node_named_child_count(self_: TSNode) -> u32;

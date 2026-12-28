@@ -175,10 +175,7 @@ pub(super) fn lower_subscript(lo: &mut Lowering, node: TsNode) -> NodeId {
         .child_by_field_name("value")
         .map(|v| lower_expr(lo, v))
         .unwrap_or_else(|| lo.empty_block(span));
-    let mut cursor = node.walk();
-    let subscripts: Vec<TsNode> = node
-        .children_by_field_name("subscript", &mut cursor)
-        .collect();
+    let subscripts: Vec<TsNode> = node.children_by_field_name("subscript").collect();
     let idx: Vec<NodeId> = subscripts.iter().map(|&s| lower_expr(lo, s)).collect();
     let idx = match idx.as_slice() {
         [] => lo.empty_block(span),
@@ -223,8 +220,7 @@ pub(super) fn lower_slice(lo: &mut Lowering, node: TsNode) -> NodeId {
     // positional.
     let mut slots: Vec<NodeId> = Vec::new();
     let mut cur: Option<NodeId> = None;
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
+    for child in node.children() {
         if child.kind() == ":" {
             slots.push(
                 cur.take().unwrap_or_else(|| {
@@ -456,8 +452,7 @@ pub(super) fn lower_comparison(lo: &mut Lowering, node: TsNode) -> NodeId {
     let mut operand_nodes: Vec<TsNode> = Vec::new();
     let mut ops: Vec<(Op, bool, Option<SourceOperatorKind>)> = Vec::new();
     let mut pending: Vec<String> = Vec::new();
-    let mut cur = node.walk();
-    for c in node.children(&mut cur) {
+    for c in node.children() {
         if c.kind() == "line_continuation" {
             continue;
         }

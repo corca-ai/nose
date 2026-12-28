@@ -147,14 +147,12 @@ pub(super) struct Grammar {
 
 impl Grammar {
     pub(super) fn new(lang: Lang, tree: &FlatTree) -> Self {
-        let grammar = tree.nodes.first().map(TsNode::language);
-        let last = grammar.as_ref().map_or(0, |grammar| grammar.field_count());
-        let name = |id| grammar.as_ref()?.field_name_for_id(id);
-        let read = |id| Field::read(lang, name(id as u16).unwrap_or(""));
+        let names = tree.field_names().iter();
+        let read = |name: &Option<_>| Field::read(lang, name.unwrap_or(""));
         Self {
             lang,
             kinds: Vec::new(),
-            fields: (0..=last).map(read).collect(),
+            fields: names.map(read).collect(),
         }
     }
 

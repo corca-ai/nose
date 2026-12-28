@@ -18,7 +18,7 @@ pub(super) fn scan(scan: &mut Scan) {
     ];
     let mut properties = Vec::new();
     for at in tree.of_kinds(kinds) {
-        let node = tree.nodes[at];
+        let node = tree.node(at);
         let around = scan.scope_around(node);
         let Some(name) = node.child_by_field_name("name") else {
             continue;

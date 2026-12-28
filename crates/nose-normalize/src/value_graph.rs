@@ -44,6 +44,7 @@ mod index_state;
 mod init;
 mod inline;
 mod inline_direct_method;
+mod inside;
 mod model;
 mod objects;
 mod ops;

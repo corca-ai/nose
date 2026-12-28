@@ -1,6 +1,7 @@
 //! Private value-graph model types and builder state.
 
 use super::inline::InlineCandidate;
+use super::inside::NodeFacts;
 use super::*;
 
 pub(super) type ValueId = u32;
@@ -259,18 +260,10 @@ pub(super) struct Builder<'a> {
     /// indexed write (conservative aliasing). The write itself stays an ordered effect — this
     /// only versions READS. See `index_state.rs`.
     pub(super) index_env: FxHashMap<IndexStateKey, ValueId>,
-    /// Lazily-computed subtree hash per IL node (kind + payload + children), used to
-    /// key unlowered `Raw` constructs and lambda bodies by content. Computed once per
-    /// graph (the whole-IL pass is O(n)); `None` until first needed.
-    pub(super) subtree_hash: Option<Vec<u64>>,
-    /// Shared file-level subtree hashes supplied by [`ValueFingerprintContext`]. This
-    /// keeps contextual per-unit builders from recomputing the same whole-file pass.
-    pub(super) shared_subtree_hashes: Option<&'a OnceLock<Vec<u64>>>,
-    pub(super) shared_valued_subtree_hashes: Option<&'a OnceLock<Vec<u64>>>,
-    /// Literal-sensitive subtree hash used only for proven function binding identity.
-    /// The ordinary structural hash intentionally abstracts literals for shape work;
-    /// callee identity must distinguish `helper(x)+1` from `helper(x)+2`.
-    pub(super) valued_subtree_hash: Option<Vec<u64>>,
+    /// What is known about each IL node with all inside it, unless the units of the file share it.
+    pub(super) own_facts: NodeFacts,
+    /// The same from [`ValueFingerprintContext`], made once for all units.
+    pub(super) shared_facts: Option<&'a NodeFacts>,
     /// Kernel value domain per value node (kept in lockstep with `nodes`). Powers
     /// domain-aware canonicalization: `+` commutes only when concat is not proven,
     /// and numeric/boolean laws fire only when their domain preconditions are proven.

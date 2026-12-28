@@ -5,12 +5,12 @@
 //! constructs stay as source-backed protocol boundaries; `switch` becomes an
 //! `if`/`else if` chain; `true`/`false`/`nil` identifiers become literals.
 
+use crate::lower::TsNode;
 use crate::lower::{first_named_non_comment, last_named_non_comment, Lowering, SwitchArm};
 use nose_il::{
     Builtin, FileId, Il, Interner, Lang, LitClass, LoopKind, NodeId, NodeKind, Op, Payload,
     SourceProtocolKind, Span,
 };
-use tree_sitter::Node as TsNode;
 
 mod assignments;
 mod control;

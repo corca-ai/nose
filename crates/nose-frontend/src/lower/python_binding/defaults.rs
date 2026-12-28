@@ -8,16 +8,16 @@ use rustc_hash::FxHashMap;
 pub(super) fn record(tree: &FlatTree, src: &[u8], found: &mut Vec<UnreadSource>) {
     let mut read: FxHashMap<u32, Vec<&str>> = FxHashMap::default();
     for at in tree.of_kinds(["default_parameter", "typed_default_parameter"]) {
-        let value = tree.nodes[at].child_by_field_name("value");
-        let Some(value) = value.and_then(|value| tree.position(value)) else {
+        let value = tree.node(at).child_by_field_name("value");
+        let Some(value) = value.map(TsNode::id) else {
             continue;
         };
-        let is_name = |&at: &usize| tree.nodes[at].kind() == "identifier";
+        let is_name = |&at: &usize| tree.node(at).kind() == "identifier";
         let inside = value..tree.items[value].end as usize;
         let names = inside.filter(is_name).map(|at| text(tree, at, src));
         let names: Vec<&str> = names.collect();
         // A lambda gets its default values while the function around it runs.
-        let mut around = tree.parents(tree.nodes[at]);
+        let mut around = tree.node(at).parents();
         let function = around.find(|it| matches!(it.kind(), "function_definition" | "lambda"));
         let function = function.filter(|it| it.kind() == "function_definition");
         if let Some(function) = function.filter(|_| !names.is_empty()) {
@@ -73,12 +73,12 @@ struct Change {
 
 impl Change {
     fn at(tree: &FlatTree, at: usize) -> Self {
-        let node = tree.nodes[at];
-        let around = tree.parents(node);
+        let node = tree.node(at);
+        let around = node.parents();
         let mut around = around.filter(|it| it.kind() == "function_definition");
         // The name of a function belongs to what is around it.
         let function = around.find(|it| it.child_by_field_name("name") != Some(node));
-        let above = tree.nodes[tree.items[at].parent as usize].kind();
+        let above = tree.node(tree.items[at].parent as usize).kind();
         let bytes = |it: TsNode| (it.start_byte() as u32, it.end_byte() as u32);
         Self {
             start_byte: node.start_byte() as u32,
