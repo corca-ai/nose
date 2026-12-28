@@ -133,6 +133,39 @@ dispersion remain positive, while semantic size remains anti-predictive for G1
 candidate formula using it is still a dampener and only nudges G1 AUC by 0.003
 over shipped v5; keep params out of `hazard()`.
 
+## Refresh — 0.23.0 release candidate (re-mined 2026-12-28)
+
+Re-ran the full hazard release checklist because 0.23.0 finds more families and claims
+`exact` more strictly. No refresh was made for 0.18.0 to 0.22.1, and the twelve repositories
+have moved on since July, so the same snapshots were also mined with 0.22.1. Every event
+carries the `nose_ver` of its run.
+
+The **formula still holds**. All weights keep their sign and similar size, and the order of
+the formulas is the same: `v7` is again within 0.004 AUC of the shipped v5 on clean G1 and
+is worse on the G2 proxy. No re-calibration; `hazard()` is untouched for 0.23.0.
+
+| | 0.17.0 refresh | 0.22.1, same snapshots | 0.23.0 refresh | Δ vs 0.22.1 |
+|---|---:|---:|---:|---:|
+| events | 432,609 | 427,874 | 647,931 | +51% |
+| families | 14,784 | 15,150 | 25,367 | +67% |
+| ever-G1 | 28.7% | 28.5% | 30.5% | +2.0 pp |
+| ever-G2 proxy | 3.4% | 3.5% | 2.6% | informational only |
+| **v5 (shipped) G1 AUC** | **0.695** | **0.699** | **0.684** | -0.015 |
+| v7 G1 AUC | 0.698 | 0.703 | 0.686 | -0.017 |
+| v1 (size-led) G1 AUC | — | 0.684 | 0.684 | +0.000 |
+| logistic G1 AUC | 0.662 | 0.655 | 0.668 | +0.013 |
+
+v5 ranks the larger set of families slightly less well, and its lead over the original
+size-led formula on G1 is gone; on the G2 proxy it still leads (0.765 against 0.711). Look
+at this again if a later release adds more small families.
+
+Core weights: `mean_lines` +0.535, `invisibility` +0.340, `modules` +0.216, `members` +0.199,
+`mean_sem` -0.167, `params` +0.093.
+
+> Run the pipeline from the repository root. nose prints paths relative to the working
+> directory if the clones are below it, `mine.py` expects absolute ones, and without them
+> it labels every family as unchanged.
+
 ## Headline finding — the literature-derived formula was mis-specified
 
 Leave-one-repo-out logistic weights (stable, low variance across 12 held-out repos):

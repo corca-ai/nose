@@ -6,6 +6,8 @@ break.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-28
+
 ### Upgrading from 0.22
 
 nose finds more in this release, and its `exact` is stricter. The same code gives another report.
@@ -18,6 +20,7 @@ nose finds more in this release, and its `exact` is stricter. The same code give
 | A script that reads the exit status | An error, such as a missing file, is now 2. Only a gate that found something is 1. | Handle 2 as an error. |
 | A script that keeps family or member ids | All ids are different. | Collect them again. |
 | `--cache-dir` | The cache is rebuilt once. | Nothing. |
+| A semantic pack that allows only versions below 0.23.0 | nose exits with an error that names the pack. | Check the pack, raise `compatibility.nose`, and write its [lock](docs/semantic-packs.md) again if you use one. |
 
 ### All changes
 
