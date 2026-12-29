@@ -45,7 +45,7 @@
       "consumers": ["local and hosted quality-gate orchestration"],
       "retention_policy": "Keep current policy plus any receipt required to interpret a checked release or gate result.",
       "artifact_count": 7,
-      "inventory_sha256": "6bf8ebae4b37d3d1c6dca9d9ae23ce8bbe4828cf8d9acf682f0bb3293abfe797"
+      "inventory_sha256": "6fac5b05afeac1685d2fb08fbd8c8c777840cf6817f43efd3055639096dd4849"
     },
     {
       "id": "benchmark-root",
@@ -188,7 +188,7 @@
       "consumers": ["Type-4 frontier, query-regression, and adversarial gates"],
       "retention_policy": "Preserve current gold/frontier inputs and any sealed or closeout evidence.",
       "artifact_count": 29,
-      "inventory_sha256": "4d523d2cb756ecda09d46e8df22c05dee4ea8afd2ee15bdd5dbf94fdcd5eca78"
+      "inventory_sha256": "682faba88b847229171a2302dc98f8c6d92e9101e72b8db4a084177e87fbe999"
     },
     {
       "id": "documentation-policy",
@@ -210,7 +210,7 @@
       "consumers": ["documentation tests and semantic-pack examples"],
       "retention_policy": "Keep examples synchronized with supported schemas; keep receipts with the examples they bind.",
       "artifact_count": 10,
-      "inventory_sha256": "2096fd9326d8627d626fc7e4df6e285eb60b218a05d137ad793800f899ea2ba2"
+      "inventory_sha256": "f10dc85aeb6de00a2b3ddcbc76805ff5c278f990502b20a9cbb1e4464abfb54e"
     },
     {
       "id": "documentation-schemas",

@@ -1,46 +1,65 @@
 #!/usr/bin/env python3
-"""Check and exercise a cargo-dist archive on its native build runner."""
+"""Check and exercise a release archive on a machine of its own platform."""
 
 import argparse
 import hashlib
 import io
 import json
 import platform
+import stat
 import subprocess
 import tarfile
 import tempfile
+import zipfile
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
 from query_cache_output import comparable_output, self_test as output_self_test
 
 
-def unpack(archive: Path, destination: Path) -> Path:
+def members(archive: Path) -> Iterator[tuple[str, int, bytes | None]]:
+    """Yield the name, mode and content of each member; a directory has no content."""
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as source:
+            for info in source.infolist():
+                mode = info.external_attr >> 16
+                if stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    raise ValueError(f"unsupported archive member: {info.filename}")
+                yield info.filename, mode & 0o777 or 0o644, None if info.is_dir() else source.read(info)
+        return
+    with tarfile.open(archive) as source:
+        for member in source.getmembers():
+            if not (member.isfile() or member.isdir()):
+                raise ValueError(f"unsupported archive member: {member.name}")
+            content = source.extractfile(member)
+            yield member.name, member.mode & 0o777, content.read() if content else None
+
+
+def unpack(archive: Path, destination: Path, executable: str) -> Path:
     checksum = archive.with_name(archive.name + ".sha256").read_text().split()
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     if len(checksum) != 2 or checksum[0] != digest or checksum[1].lstrip("*") != archive.name:
         raise ValueError("archive checksum or checksum filename mismatch")
-    with tarfile.open(archive) as source:
-        for member in source.getmembers():
-            relative = PurePosixPath(member.name)
-            if relative.is_absolute() or ".." in relative.parts or not (member.isfile() or member.isdir()):
-                raise ValueError(f"unsupported archive member: {member.name}")
-            target = destination.joinpath(*relative.parts)
-            if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with source.extractfile(member) as content:
-                    target.write_bytes(content.read())
-                target.chmod(member.mode & 0o777)
-    binaries = list(destination.rglob("nose"))
+    for name, mode, content in members(archive):
+        relative = PurePosixPath(name)
+        if relative.is_absolute() or ".." in relative.parts or "\\" in name or ":" in name:
+            raise ValueError(f"unsupported archive member: {name}")
+        target = destination.joinpath(*relative.parts)
+        if content is None:
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            target.chmod(mode)
+    binaries = list(destination.rglob(executable))
     if len(binaries) != 1 or not binaries[0].is_file():
         raise ValueError("archive must contain exactly one nose executable")
     return binaries[0]
 
 
 def native_target() -> str:
-    arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}[platform.machine()]
-    suffix = {"Darwin": "apple-darwin", "Linux": "unknown-linux-gnu"}[platform.system()]
+    arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64", "AMD64": "x86_64"}[platform.machine()]
+    suffix = {"Darwin": "apple-darwin", "Linux": "unknown-linux-gnu", "Windows": "pc-windows-gnu"}[platform.system()]
     return f"{arch}-{suffix}"
 
 
@@ -79,16 +98,22 @@ def self_test() -> None:
     output_self_test()
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
-        for name in ("package/nose", "../escape", "/absolute"):
-            archive = root / "package.tar.xz"
-            with tarfile.open(archive, "w:xz") as target:
-                member = tarfile.TarInfo(name)
-                member.size = 1
-                target.addfile(member, io.BytesIO(b"x"))
+        cases = [(kind, name) for kind in ("tar.xz", "zip")
+                 for name in ("package/nose", "../escape", "/absolute", "C:/drive")]
+        for kind, name in cases:
+            archive = root / f"package.{kind}"
+            if kind == "zip":
+                with zipfile.ZipFile(archive, "w") as target:
+                    target.writestr(name, b"x")
+            else:
+                with tarfile.open(archive, "w:xz") as target:
+                    member = tarfile.TarInfo(name)
+                    member.size = 1
+                    target.addfile(member, io.BytesIO(b"x"))
             checksum = archive.with_name(archive.name + ".sha256")
             checksum.write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
             try:
-                unpack(archive, root / "unpacked")
+                unpack(archive, root / "unpacked" / kind, "nose")
             except ValueError:
                 assert name != "package/nose"
             else:
@@ -96,7 +121,7 @@ def self_test() -> None:
             if name == "package/nose":
                 checksum.write_text("0" * 64 + f"  {archive.name}\n")
                 try:
-                    unpack(archive, root / "bad-checksum")
+                    unpack(archive, root / "bad-checksum", "nose")
                 except ValueError:
                     pass
                 else:
@@ -119,14 +144,15 @@ def main() -> None:
         parser.error("--manifest, --archive, --target and --output are required")
     if args.target != native_target():
         raise ValueError("package smoke must run on the native target")
-    manifest = json.loads(args.manifest.read_text())
+    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     releases = [item for item in manifest["releases"] if item["app_name"] == "nose-cli"]
     if len(releases) != 1 or args.archive.name not in releases[0]["artifacts"]:
         raise ValueError("archive is not part of the selected release")
     version = releases[0]["app_version"]
     with tempfile.TemporaryDirectory(prefix="nose-package-smoke-") as temporary:
         root = Path(temporary)
-        binary = unpack(args.archive, root / "unpacked")
+        executable = "nose.exe" if "windows" in args.target else "nose"
+        binary = unpack(args.archive, root / "unpacked", executable)
         checks = exercise(binary, version, root)
         report = {"status": "passed", "version": version, "target": args.target,
                   "archive_sha256": hashlib.sha256(args.archive.read_bytes()).hexdigest(),

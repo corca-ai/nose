@@ -2032,6 +2032,118 @@
       "issue": "https://github.com/corca-ai/nose/pull/1035",
       "reason": "Audited family by family. All six families stay. 28 are new; 22 have members with the same text and six differ only in names or in whether the statement stands in a method of its own. Family ids, location ids and, where the value graph changed, review keys differ for the families that stay.",
       "repo": "sidekiq"
+    },
+    {
+      "baseline_source_sha": "753bc99480ef390e7ec5c3f5051144161a7b8cff",
+      "changed": {
+        "hashes": {
+          "baseline": [
+            "82f9260dbedd5e9fef72990bd102b1ab910824131171b0b9e02b1b5ca2fa8f50"
+          ],
+          "current": [
+            "b938ee9b76dfd30cd31f0cc164c07879de7e6b05dbe3280ff417f35e7e65c143"
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Release 0.23.0 changes only the version of nose in the output. A recursive comparison of both release builds confirms that every other field is the same.",
+      "repo": "alacritty"
+    },
+    {
+      "baseline_source_sha": "753bc99480ef390e7ec5c3f5051144161a7b8cff",
+      "changed": {
+        "hashes": {
+          "baseline": [
+            "f565d3ff20019d352bf08bf0158f935b05332a34676d7dc8c4f60d1e38b3b734"
+          ],
+          "current": [
+            "81fbfaf4d8eb1343fa4d3f4acfe4b1a1d3918e5ca426e4fecdf8cbf676453ec6"
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Release 0.23.0 changes only the version of nose in the output. A recursive comparison of both release builds confirms that every other field is the same.",
+      "repo": "asciidoctor"
+    },
+    {
+      "baseline_source_sha": "753bc99480ef390e7ec5c3f5051144161a7b8cff",
+      "changed": {
+        "hashes": {
+          "baseline": [
+            "2786e4b12703136bf4e6bc3e66d40bcb48d2a8e107a3ba8e721c986a530849a4"
+          ],
+          "current": [
+            "f38f3bff33a301ebed3674021023c1e101021d1f6be472bcc1d9cf10211f48a6"
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Release 0.23.0 changes only the version of nose in the output. A recursive comparison of both release builds confirms that every other field is the same.",
+      "repo": "fastlane"
+    },
+    {
+      "baseline_source_sha": "753bc99480ef390e7ec5c3f5051144161a7b8cff",
+      "changed": {
+        "hashes": {
+          "baseline": [
+            "18e06ac80899385d4d22f84d2b7dc2af71ffc9f0b4a947e69591fcd512183698"
+          ],
+          "current": [
+            "f3401284d47e6b12e5851b8a4820db2e4c663e48c6eb195b3d4b3408986f22fb"
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Release 0.23.0 changes only the version of nose in the output. A recursive comparison of both release builds confirms that every other field is the same.",
+      "repo": "junit5"
+    },
+    {
+      "baseline_source_sha": "753bc99480ef390e7ec5c3f5051144161a7b8cff",
+      "changed": {
+        "hashes": {
+          "baseline": [
+            "02aeb13c7e17cd12f7266e129c772e1aa849f84f90ba2ae1a8ecaa312bc08af2"
+          ],
+          "current": [
+            "93a4e5f32ef6587bea8700e2c3a6b994d89d56855f880e42380d6e23f20348c6"
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Release 0.23.0 changes only the version of nose in the output. A recursive comparison of both release builds confirms that every other field is the same.",
+      "repo": "prettier"
+    },
+    {
+      "baseline_source_sha": "753bc99480ef390e7ec5c3f5051144161a7b8cff",
+      "changed": {
+        "hashes": {
+          "baseline": [
+            "1e40ec170a551e318cfa7f372c0104af8ef4e2dd85a73ec82dde7182c8b98a65"
+          ],
+          "current": [
+            "5e3a09550fc1e81fcd69a290258d83f6790d8f2090bdec27db266ff9f268a2e7"
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Release 0.23.0 changes only the version of nose in the output. A recursive comparison of both release builds confirms that every other field is the same.",
+      "repo": "requests"
+    },
+    {
+      "baseline_source_sha": "753bc99480ef390e7ec5c3f5051144161a7b8cff",
+      "changed": {
+        "hashes": {
+          "baseline": [
+            "b6527f2c08a84aa624f9b346b43fe1c71860babc303b5e6d4a20804b565e8e89"
+          ],
+          "current": [
+            "0d3a515da11899dcc27d4d3a4d7e0031d990a879356c05ad371bf106a29d9c90"
+          ]
+        }
+      },
+      "issue": "https://github.com/corca-ai/nose/pull/1035",
+      "reason": "Release 0.23.0 changes only the version of nose in the output. A recursive comparison of both release builds confirms that every other field is the same.",
+      "repo": "sidekiq"
     }
   ],
   "schema": "nose.semantic_regression_expected_drift.v1"

@@ -304,8 +304,8 @@ records.
 Candidate pull requests build and upload the platform archives with
 `pr-run-mode = "upload"`. Package smoke checks validate checksums and run
 the macOS and Linux binaries on their native build runners. The Windows archive
-is cross-compiled on Linux; download it on Windows, verify its checksum, and run
-`nose capabilities` before merging release changes. These artifacts allow release
+is cross-compiled on Linux, so the `verify-windows-package` job downloads it on a
+Windows runner and does the same checks there; publishing waits for that job. These artifacts allow release
 verification before a publishing tag is pushed; the existing publication quality
 gate remains required. See the [0.21 candidate qualification](release-evidence-0.21.0.md)
 as a historical qualification example.
@@ -315,6 +315,6 @@ The Apple Silicon artifact uses the explicit `macos-15` runner in
 
 The cargo-dist pipeline lives in `dist-workspace.toml`; the artifact-building jobs in
 `.github/workflows/release.yml` are generated from it. The repository-owned quality-gate
-job at the top of that workflow is a local publishing guard; preserve it if regenerating
-the cargo-dist workflow. Publishing the formula needs the `HOMEBREW_TAP_TOKEN` secret
+job at the top of that workflow and `verify-windows-package` are local publishing guards;
+preserve them if regenerating the cargo-dist workflow. Publishing the formula needs the `HOMEBREW_TAP_TOKEN` secret
 (a token with push access to the tap), set on the repo/org.

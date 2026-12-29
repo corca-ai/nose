@@ -12,7 +12,7 @@
       "manifest_api_version": "nose.semantic-pack.v1",
       "pack_id": "org.corca.reference.java-vavr-list",
       "pack_version": "1.0.0",
-      "nose_compatibility": ">=0.19.0 <0.23.0",
+      "nose_compatibility": ">=0.19.0 <0.24.0",
       "semantic_digest": "sha256:e0abacf8a1f01dc5d1cc417b1bd7a47e9decfce0f9f700dd5322dd6ddd7cd597",
       "allowed_channels": [
         "near",
@@ -24,7 +24,7 @@
       ],
       "exact_receipt": {
         "path": "semantic-pack-receipts/vavr-list.v1.json",
-        "content_digest": "sha256:bc1976d6b8bb3c8bdeaeff61e420babe8359b36b12ad73d2fcd49c62cc559906"
+        "content_digest": "sha256:37baa1e301e94c15b001f197b28211e04caa816dd18f2a96c604b7de1be2030d"
       }
     }
   ]
