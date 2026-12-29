@@ -33,7 +33,7 @@ jobs:
           bin_dir="$RUNNER_TEMP/nose-aux-bin"
           ./scripts/bootstrap-tools.sh --only awiki,elan,shellcheck --bin-dir "$bin_dir"
           PATH="$bin_dir:$PATH" \
-            python3 scripts/aux_tools.py doctor --only awiki,elan,shellcheck
+            python3 scripts/aux_tools.py doctor --exact --only awiki,elan,shellcheck
           ./scripts/bootstrap-tools.sh --only awiki,elan,shellcheck --bin-dir "$bin_dir"
       - name: Exercise every supported asset plan
         run: |

@@ -2,8 +2,8 @@
 
 The checked [`tools/auxiliary-tools.json`](../tools/auxiliary-tools.json)
 manifest is the single policy authority for development tools that are not
-ordinary Cargo workspace dependencies. It owns the Python floor, exact `awiki`,
-ShellCheck, `cargo-deny`, `cargo-machete`, `cargo-llvm-cov`, and `elan` pins,
+ordinary Cargo workspace dependencies. It owns the Python floor, the checked `awiki`,
+ShellCheck, `cargo-deny`, `cargo-machete`, `cargo-llvm-cov`, and `elan` versions,
 the hosted prebuilt-binary installer ref, and checksummed macOS/Linux release
 assets. It also inventories unpinned host prerequisites such as Node.js; those
 must be present but are not installed or version-pinned by this repository.
@@ -24,7 +24,11 @@ Run the fast, read-only doctor before a full local gate:
 ./scripts/aux_tools.py doctor --only awiki,shellcheck
 ```
 
-The complete doctor checks command availability, exact auxiliary versions,
+A local tool passes at the checked version or a newer one, so an upgrade by a
+package manager does not block a push. Hosted CI installs exactly the checked
+versions and runs the doctor with `--exact`; its result decides.
+
+The complete doctor checks command availability, auxiliary versions,
 Python's minimum version, and the presence of the checked Rust development,
 Rust MSRV, and Lean toolchains. A focused `--only` check probes just the named
 auxiliary binaries. It executes version/list queries with short timeouts; it
@@ -53,7 +57,7 @@ surface:
 ./scripts/bootstrap-tools.sh --dry-run --platform linux-x86_64
 ```
 
-It is idempotent: a binary at the checked version is skipped. Release binaries
+It is idempotent: a binary at the checked version or a newer one is skipped. Release binaries
 are selected by OS and architecture, downloaded from a version-bound HTTPS
 asset, verified against the checked SHA-256 digest, safely extracted, and
 atomically written. Cargo tools are built with the checked development Rust
@@ -81,7 +85,7 @@ Hosted coverage, shell-lint, and supply-chain jobs ask
 `scripts/aux_tools.py ci-spec <group>` for their exact `tool@version` inputs.
 The action ref itself is exact and checked against the same manifest. Docs and
 formal jobs call the explicit bootstrap for their one release-archive tool,
-then run a focused doctor before the ordinary named gate. The Soundness Lab
+then run a focused `--exact` doctor before the ordinary named gate. The Soundness Lab
 uses the same pinned `elan` path.
 
 `./scripts/check-ci-local.sh --gate aux-tool-policy` runs isolated

@@ -89,7 +89,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           toolchain="$(cat lean-toolchain)"
           "$HOME/.local/bin/elan" toolchain install "$toolchain"
-          PATH="$HOME/.local/bin:$PATH" python3 scripts/aux_tools.py doctor --only elan
+          PATH="$HOME/.local/bin:$PATH" python3 scripts/aux_tools.py doctor --exact --only elan
       - name: index touched claims
         id: plan
         if: ${{ failure() || success() }}

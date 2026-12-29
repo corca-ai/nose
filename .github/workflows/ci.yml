@@ -85,7 +85,7 @@ jobs:
       - name: Resolve pinned shell tools
         id: shell-tools
         run: python3 scripts/aux_tools.py ci-spec shell-lint --github-output "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@v2.85.7
+      - uses: taiki-e/install-action@v2.91.12
         with:
           tool: ${{ steps.shell-tools.outputs.tools }}
       - name: gate · change-routing-selftest
@@ -109,7 +109,7 @@ jobs:
       - name: gate · aux-tool-policy
         run: ./scripts/check-ci-local.sh --gate aux-tool-policy
       - name: Diagnose pinned shell tools
-        run: python3 scripts/aux_tools.py doctor --only shellcheck
+        run: python3 scripts/aux_tools.py doctor --exact --only shellcheck
       - name: gate · shell-lint
         run: ./scripts/check-ci-local.sh --gate shell-lint
       - name: gate · format
@@ -314,11 +314,11 @@ jobs:
         id: coverage-tools
         run: python3 scripts/aux_tools.py ci-spec coverage --github-output "$GITHUB_OUTPUT"
       # Prebuilt, exact-version binary — no compile cost or moving setup state.
-      - uses: taiki-e/install-action@v2.85.7
+      - uses: taiki-e/install-action@v2.91.12
         with:
           tool: ${{ steps.coverage-tools.outputs.tools }}
       - name: Diagnose pinned coverage tools
-        run: python3 scripts/aux_tools.py doctor --only cargo-llvm-cov
+        run: python3 scripts/aux_tools.py doctor --exact --only cargo-llvm-cov
       # Line-coverage ratchet. The bar starts lenient; raise the shared
       # threshold over time as coverage improves.
       - name: gate · coverage
@@ -351,11 +351,11 @@ jobs:
         id: supply-chain-tools
         run: python3 scripts/aux_tools.py ci-spec supply-chain --github-output "$GITHUB_OUTPUT"
       # Prebuilt, exact-version binaries — no compile cost or moving setup state.
-      - uses: taiki-e/install-action@v2.85.7
+      - uses: taiki-e/install-action@v2.91.12
         with:
           tool: ${{ steps.supply-chain-tools.outputs.tools }}
       - name: Diagnose pinned supply-chain tools
-        run: python3 scripts/aux_tools.py doctor --only cargo-machete,cargo-deny
+        run: python3 scripts/aux_tools.py doctor --exact --only cargo-machete,cargo-deny
       - name: gate · supply-chain
         run: ./scripts/check-ci-local.sh --gate supply-chain
 
@@ -369,7 +369,7 @@ jobs:
           ./scripts/bootstrap-tools.sh --only awiki --bin-dir "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Diagnose pinned awiki
-        run: python3 scripts/aux_tools.py doctor --only awiki
+        run: python3 scripts/aux_tools.py doctor --exact --only awiki
       - name: gate · docs
         run: ./scripts/check-ci-local.sh --gate docs
 
@@ -388,7 +388,7 @@ jobs:
           toolchain="$(cat lean-toolchain)"
           "$HOME/.local/bin/elan" toolchain install "$toolchain"
       - name: Diagnose pinned elan
-        run: python3 scripts/aux_tools.py doctor --only elan
+        run: python3 scripts/aux_tools.py doctor --exact --only elan
       - name: gate · formal-obligations
         run: ./scripts/check-ci-local.sh --gate formal-obligations
       - name: gate · formal-lean
