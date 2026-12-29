@@ -198,6 +198,37 @@ jobs:
             ${{ env.BUILD_MANIFEST_NAME }}
             target/distrib/package-smoke-${{ matrix.targets[0] }}.json
 
+  # The Windows archive is cross-compiled on Linux, so it runs for the first time here.
+  verify-windows-package:
+    needs:
+      - build-local-artifacts
+    runs-on: "windows-2025"
+    permissions:
+      "contents": "read"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch the Windows archive
+        uses: actions/download-artifact@v8
+        with:
+          name: artifacts-build-local-x86_64-pc-windows-gnu
+          path: target/distrib/
+      - name: Verify native package
+        shell: bash
+        run: |
+          python scripts/check-release-package.py --self-test
+          python scripts/check-release-package.py \
+            --manifest target/distrib/x86_64-pc-windows-gnu-dist-manifest.json \
+            --archive target/distrib/nose-cli-x86_64-pc-windows-gnu.zip \
+            --target x86_64-pc-windows-gnu \
+            --output target/distrib/package-smoke-x86_64-pc-windows-gnu.json
+      - name: "Upload artifacts"
+        uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-package-smoke-x86_64-pc-windows-gnu
+          path: target/distrib/package-smoke-x86_64-pc-windows-gnu.json
+
   # Build and package all the platform-agnostic(ish) things
   build-global-artifacts:
     needs:
@@ -249,10 +280,11 @@ jobs:
     needs:
       - plan
       - build-local-artifacts
+      - verify-windows-package
       - build-global-artifacts
       - quality-gate
     # Only run if we're "publishing", and only if plan, local and global didn't fail (skipped is fine)
-    if: ${{ always() && needs.plan.result == 'success' && needs.quality-gate.result == 'success' && needs.plan.outputs.publishing == 'true' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') }}
+    if: ${{ always() && needs.plan.result == 'success' && needs.quality-gate.result == 'success' && needs.verify-windows-package.result == 'success' && needs.plan.outputs.publishing == 'true' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     runs-on: "ubuntu-22.04"

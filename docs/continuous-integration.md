@@ -12,8 +12,8 @@ An included source or directory that cannot be read causes a non-zero error exit
 It cannot turn an incomplete scan into a passing gate, including with a warm cache.
 Use explicit excludes for directories that should not participate in analysis.
 
-For live `--format json` gates, exit 1 can mean either completed findings or
-an analysis/tool failure. Treat a missing or invalid JSON report as failure,
+For live `--format json` gates, exit 1 means completed findings and exit 2 an
+analysis or tool failure. Treat a missing or invalid JSON report as failure,
 never as zero findings. Require `analysis.complete = true` before interpreting
 the report and gate exit; retain stderr for diagnosis. Budget exhaustion returns
 no findings. An explicit higher-work retry keeps the original roots and gate,

@@ -43,7 +43,8 @@ nose finds more in this release, and its `exact` is stricter. The same code give
 - Bind self-duplication approvals to region content and ownership instead of
   source positions. Unrelated line shifts retain approval; changed bodies need
   review even at unchanged positions. Keep new, missing and budget checks.
-- Cross-compile an x86_64 Windows GNU release archive on Linux.
+- Cross-compile an x86_64 Windows GNU release archive on Linux, and run it on Windows before each
+  release.
 - Reuse complete `--save-analysis` results with `--cache-dir` when all source
   contents, membership, analysis settings and the engine are unchanged.
   Large captures can skip repeated feature loading and global comparison.
