@@ -189,7 +189,6 @@ def validate_manifest(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 "id",
                 "command",
                 "version",
-                "policy",
                 "version_args",
                 "version_pattern",
                 "install",
@@ -199,7 +198,6 @@ def validate_manifest(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 "id",
                 "command",
                 "version",
-                "policy",
                 "version_args",
                 "version_pattern",
                 "install",
@@ -211,8 +209,6 @@ def validate_manifest(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
         command = require_string(tool["command"], f"{context}.command")
         version = require_string(tool["version"], f"{context}.version")
         version_tuple(version)
-        if tool["policy"] != "exact":
-            raise PolicyError(f"{context}.policy must be 'exact'")
         require_string_list(tool["version_args"], f"{context}.version_args")
         try:
             pattern = re.compile(
@@ -355,7 +351,7 @@ def evaluate_version(
     expected: str,
     pattern: str,
     output: str | None,
-    minimum: bool = False,
+    exact: bool = False,
 ) -> tuple[str, str | None]:
     if output is None:
         return "missing", None
@@ -367,9 +363,9 @@ def evaluate_version(
         expected_tuple = version_tuple(expected)
     except PolicyError:
         return "unrecognized", observed
-    if minimum:
-        return ("ok" if observed_tuple >= expected_tuple else "too-old"), observed
-    return ("ok" if observed_tuple == expected_tuple else "mismatch"), observed
+    if exact:
+        return ("ok" if observed_tuple == expected_tuple else "mismatch"), observed
+    return ("ok" if observed_tuple >= expected_tuple else "too-old"), observed
 
 
 def probe(command: str, args: list[str]) -> tuple[str | None, str | None]:
@@ -402,18 +398,19 @@ def shadowing_command(command: str, bin_dir: Path) -> str | None:
     return resolved
 
 
-def tool_result(tool: dict[str, Any]) -> dict[str, Any]:
+def tool_result(tool: dict[str, Any], exact: bool = False) -> dict[str, Any]:
     output, error = probe(tool["command"], tool["version_args"])
     status, observed = evaluate_version(
         expected=tool["version"],
         pattern=tool["version_pattern"],
         output=output,
+        exact=exact,
     )
     return {
         "id": tool["id"],
         "command": tool["command"],
         "status": status if error is None else "probe-error",
-        "expected": tool["version"],
+        "expected": tool["version"] if exact else f">={tool['version']}",
         "observed": observed,
         "action": None if status == "ok" and error is None else action_for(tool["id"]),
         "detail": error if error or output is None else f"runs {shutil.which(tool['command'])}",
@@ -472,9 +469,10 @@ def doctor_results(
     manifest: dict[str, Any],
     tools_by_id: dict[str, dict[str, Any]],
     only: str | None,
+    exact: bool = False,
 ) -> list[dict[str, Any]]:
     selected = parse_only(only, tools_by_id)
-    results = [tool_result(tools_by_id[tool_id]) for tool_id in selected]
+    results = [tool_result(tools_by_id[tool_id], exact) for tool_id in selected]
     if only is not None:
         return results
 
@@ -484,7 +482,6 @@ def doctor_results(
         expected=python_policy["minimum"],
         pattern=python_policy["version_pattern"],
         output=python_output,
-        minimum=True,
     )
     results.insert(
         0,
@@ -756,7 +753,7 @@ def bootstrap_toolchains(manifest: dict[str, Any], elan_path: Path) -> None:
     elan_result = tool_result_with_path(elan_tool, elan_path)
     if elan_result["status"] != "ok":
         raise PolicyError(
-            "the exact pinned elan must be bootstrapped before Lean toolchain setup"
+            "the pinned elan or a newer one must be bootstrapped before Lean toolchain setup"
         )
     lean_pin = (ROOT / "lean-toolchain").read_text(encoding="utf-8").strip()
     print(f"toolchain Lean {lean_pin}")
@@ -781,7 +778,7 @@ def bootstrap(
             else {"status": "missing", "observed": None}
         )
         if result["status"] == "ok":
-            print(f"skip      {tool_id} {tool['version']} (already at {destination})")
+            print(f"skip      {tool_id} {result['observed']} (already at {destination})")
             continue
         install = tool["install"]
         if args.dry_run:
@@ -801,7 +798,7 @@ def bootstrap(
             install_cargo_tool(tool, bin_dir, dev_pin)
         else:
             install_release_tool(tool, selected_platform, bin_dir)
-        installed = tool_result_with_path(tool, bin_dir / tool["command"])
+        installed = tool_result_with_path(tool, bin_dir / tool["command"], exact=True)
         if installed["status"] != "ok":
             raise PolicyError(
                 f"installed {tool_id} failed version verification: "
@@ -839,7 +836,9 @@ def bootstrap(
     return 0
 
 
-def tool_result_with_path(tool: dict[str, Any], command_path: Path) -> dict[str, Any]:
+def tool_result_with_path(
+    tool: dict[str, Any], command_path: Path, exact: bool = False
+) -> dict[str, Any]:
     try:
         completed = subprocess.run(
             [str(command_path), *tool["version_args"]],
@@ -859,6 +858,7 @@ def tool_result_with_path(tool: dict[str, Any], command_path: Path) -> dict[str,
         expected=tool["version"],
         pattern=tool["version_pattern"],
         output=output,
+        exact=exact,
     )
     return {
         "status": status if error is None else "probe-error",
@@ -902,20 +902,20 @@ def check_repository_policy(manifest: dict[str, Any]) -> None:
             "ci-spec supply-chain",
             "bootstrap-tools.sh --only awiki",
             "bootstrap-tools.sh --only elan",
-            "doctor --only awiki",
-            "doctor --only elan",
+            "doctor --exact --only awiki",
+            "doctor --exact --only elan",
             "gate · aux-tool-policy",
         ],
         ROOT / ".github" / "workflows" / "corpus-verify.yml": [
             "bootstrap-tools.sh --only elan",
-            "doctor --only elan",
+            "doctor --exact --only elan",
         ],
         ROOT / ".github" / "workflows" / "tool-updates.yml": [
             "matrix:",
             "ubuntu-latest",
             "macos-latest",
             "bootstrap-tools.sh --only awiki,elan,shellcheck",
-            "doctor --only awiki,elan,shellcheck",
+            "doctor --exact --only awiki,elan,shellcheck",
             "check-updates",
             "darwin-aarch64",
             "darwin-x86_64",
@@ -1028,17 +1028,13 @@ def latest_version(tool: dict[str, Any]) -> str:
 
 
 def command_list(manifest: dict[str, Any], tools_by_id: dict[str, dict[str, Any]]) -> int:
-    print(
-        f"{'tool':<18} {'policy':<12} {'version':<10} {'installer':<16}"
-    )
+    print(f"{'tool':<18} {'version':<10} {'installer':<16}")
     python_policy = manifest["python"]
-    print(
-        f"{'python':<18} {'minimum':<12} {python_policy['minimum']:<10} {'platform':<16}"
-    )
+    print(f"{'python':<18} {python_policy['minimum']:<10} {'platform':<16}")
     for tool_id in sorted(tools_by_id):
         tool = tools_by_id[tool_id]
         print(
-            f"{tool_id:<18} {tool['policy']:<12} {tool['version']:<10} "
+            f"{tool_id:<18} {tool['version']:<10} "
             f"{tool['install']['kind']:<16}"
         )
     return 0
@@ -1058,7 +1054,8 @@ def selftest(manifest: dict[str, Any], tools_by_id: dict[str, dict[str, Any]]) -
             evaluate_version(
                 expected="1.2.3",
                 pattern=r"tool (\d+\.\d+\.\d+)",
-                output="tool 1.2.2",
+                output="tool 1.2.4",
+                exact=True,
             )[0],
             "mismatch",
         ),
@@ -1068,6 +1065,7 @@ def selftest(manifest: dict[str, Any], tools_by_id: dict[str, dict[str, Any]]) -
                 expected="1.2.3",
                 pattern=r"tool (\d+\.\d+\.\d+)",
                 output="tool 1.2.3",
+                exact=True,
             )[0],
             "ok",
         ),
@@ -1077,7 +1075,6 @@ def selftest(manifest: dict[str, Any], tools_by_id: dict[str, dict[str, Any]]) -
                 expected="3.10.0",
                 pattern=r"Python (\d+\.\d+\.\d+)",
                 output="Python 3.9.18",
-                minimum=True,
             )[0],
             "too-old",
         ),
@@ -1087,7 +1084,6 @@ def selftest(manifest: dict[str, Any], tools_by_id: dict[str, dict[str, Any]]) -
                 expected="3.10.0",
                 pattern=r"Python (\d+\.\d+\.\d+)",
                 output="Python 3.14.0",
-                minimum=True,
             )[0],
             "ok",
         ),
@@ -1168,6 +1164,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="read-only diagnosis of local auxiliary tools and toolchains",
     )
     doctor_parser.add_argument("--only", help="comma-separated tool ids")
+    doctor_parser.add_argument(
+        "--exact", action="store_true", help="refuse newer versions too, as hosted CI does"
+    )
     doctor_parser.add_argument("--json", action="store_true", help="emit JSON")
 
     spec_parser = subparsers.add_parser(
@@ -1218,7 +1217,7 @@ def main() -> int:
             return command_list(manifest, tools_by_id)
         if args.command == "doctor":
             return print_doctor(
-                doctor_results(manifest, tools_by_id, args.only),
+                doctor_results(manifest, tools_by_id, args.only, args.exact),
                 args.json,
             )
         if args.command == "ci-spec":

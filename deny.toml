@@ -4,6 +4,8 @@
 [advisories]
 # Fail on any crate with a known security advisory (RUSTSEC) or that is yanked.
 yanked = "deny"
+# Check every dependency; since cargo-deny 0.22 the default is only our own ones.
+unmaintained = "all"
 ignore = []
 
 [licenses]

@@ -243,7 +243,7 @@ run_msrv_check() {
     local msrv
     local msrv_target_dir="${NOSE_MSRV_TARGET_DIR:-target/msrv}"
     msrv="$(grep -m1 '^rust-version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
-    if ! rustup toolchain list 2>/dev/null | grep -q "^${msrv}"; then
+    if ! grep -q "^${msrv}" < <(rustup toolchain list 2>/dev/null); then
         echo "missing Rust MSRV toolchain: ${msrv}" >&2
         echo "install it with: rustup toolchain install ${msrv}" >&2
         exit 127
